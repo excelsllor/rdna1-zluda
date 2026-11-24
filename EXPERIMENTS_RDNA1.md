@@ -194,6 +194,38 @@ GEMM/автотюн/квант: rawkward (2609.24628 — потери CUDA→HIP
 
 Классический testimonial портирования sparse-линейной алгебры (Coo/Csr/Ell/Hybrid, solvers) с CUDA на HIP. Нам полезны 4 вещи: (1) паттерн «common»-папки — общий код + arch-конфиг (warp size, launch_bounds) отдельно под бэкенд — валидирует наш A3-свитч и macro-dispatch; (2) их реализация subwarp cooperative groups поверх `__shfl_xor`/`__ballot`+маска (Size/Rank/LaneOffset/Mask, 32 vs 64 бит lane_mask) — прямой образец для наших shuffle/DPP-фолбэков и починки WGP-масок; (3) workflow hipify-скрипт + ручные правки + статистика портирования — образец для нашей HIPIFY-сверки покрытия (раздел 8); (4) сравнение perf HIP vs CUDA из одной кодовой базы — методология для наших roofline-гейтов D1. Sparse-фокус перекликается с нашим SpMV-пунктом (раздел 7).
 
+## 17. A-бэклог из исследований §3–§12 (сводка 2026-11-24)
+
+**A2 (PTX-фронт, шимы, диагностика):**
+- Карта PTX↔RDNA1 из Universal GPU ISA (2603.28793) — референс для добивки `ldmatrix`/shuffle/DPP-фолбэков (§11).
+- CAS-эмуляция atomics из chipStar — образец для `dp4a`/`m16n16`-фолбэков (§8).
+- Офлайн `tools/sass_inspect` (hetGPU `ptx/src/sass/`: cubin/DWARF-парсер, дизассемблер) + GCN-декомпилятор (2107.07809) — диагностика SASS-only кейсов за минуты, в рантайм не лезет (§9, §11).
+- PTXBench-схема приёмки шимов: allclose + «дошла ли инструкция до исполнения» + перф-гейт → расширить `ZLUDA_DUMP_DIR` (§11).
+- Ave-инварианты потока как compile-time guardrails для Triton lowering (§11).
+- Следить: апстрим #283 (линковка PTX), #698 (dp4a — образец цены новых PTX-фич); в troubleshooting — воркэраунд с переименованием `kernel_sm_*.cubin` и рецепт «`module_*.log` + греп `.ptx`» при `NOT_FOUND`; помнить расхождение debug/release при отсутствии PTX (§5).
+- SASS-детект с понятной ошибкой «no usable PTX» вместо молчаливого фейла (ветка `sm_version: 0` в `module.rs`) (§4).
+
+**A3 (wavefront, DPP, shuffle):**
+- Порядок починки WGP: сначала CFG/предикаты (hetGPU `normalize_*`, `bra_mlir_todo.md`), потом DPP-маски — наш err 22–41 может быть из CFG (§9).
+- WarpDRF (2610.07541): прогнать шимы через контракт варп-примитивов + Faial-DRF-чекер до правок DPP (§11).
+- rawkward-чеклист wave64 (2609.24628): loop flattening, 128-бит векторизованные загрузки, разбиение fused-кернелов (§11).
+- Ginkgo subwarp coop-groups: формулы Size/Rank/LaneOffset/Mask + 32-vs-64-бит lane_mask — прямой образец для shuffle/DPP (§12).
+- Triton arch-гейты уже зеркалированы (`wgp_cu_mode`); дальше — их `flat-work-group-size` формула и `matrix_instr_nonkdim=0` как дефолт RDNA1 (§8).
+
+**A4 (fast-math, numerics):**
+- SFU-Sim (2611.13879): бит-точные модели вместо `atol/rtol` наугад для сверки FMF-цепочек (§11).
+- 2609.11356: запрет autotune мешать bit-классы (наш fp16 err 0.03125 — тот же класс), чекер PTX↔GCN (§11).
+
+**A5 (async, pipelining):**
+- Twill (2512.18134): SWP+warp-specialization солвером — целевое расписание для `2×i64 + s.waitcnt` (§11).
+- Lean-PTX (2611.04447): чек-лист доказанных async-пайплайнов (§11).
+
+**A-инфра (процесс):**
+- Record/replay + checkpoint (hetGPU) → trace-снепшоты к `ZLUDA_DUMP_DIR`, воспроизводимые регрессии FA без живого GPU (§9).
+- `zluda_dump`-дисциплина: `module_*.log` + `.ptx` как обязательный артефакт багрепорта (§9, §5).
+- Заморозка тулчейна (ROCm 10.1 + comgr 3.4.0, §6) = стабильная кодогенная база для всех A-замеров.
+- Dot-потолок FA — в fallback MMA (E4), не в скалярной арифметике: итог A4.
+
 ## 13. Трек E — низкоуровневая оптимизация RDNA1
 
 | ID | Исследование | Приоритет · Зона | Суть |
