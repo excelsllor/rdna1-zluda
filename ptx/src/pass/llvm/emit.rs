@@ -3325,11 +3325,61 @@ impl<'a> MethodEmitContext<'a> {
         data: CpAsyncDetails,
         arguments: CpAsyncArgs<SpirvWord>,
     ) -> Result<(), TranslateError> {
-        // Asynchronous copies are not supported by all AMD hardware, so we just do a synchronous copy for now
+        // Asynchronous copies are not supported by all AMD hardware, so we just do a synchronous copy for now.
+        // RDNA1 A5: 16-byte copies go as 2xi64 (a single i128 legalizes
+        // poorly on gfx10); L2-only (.cg) loads get !nontemporal so the
+        // streaming tiles don't thrash L1.
         let to = self.resolver.value(arguments.src_to)?;
         let from = self.resolver.value(arguments.src_from)?;
         let cp_size = data.cp_size;
         let src_size = data.src_size.unwrap_or(cp_size.as_u64());
+        let streaming = matches!(
+            data.caching,
+            ptx_parser::CpAsyncCacheOperator::L2Only
+        );
+
+        if cp_size.as_u64() == 16 && src_size == 16 {
+            let i64_type = unsafe { LLVMInt64TypeInContext(self.context) };
+            let i8_type = unsafe { LLVMInt8TypeInContext(self.context) };
+            for part in 0..2u64 {
+                let mut offset = unsafe { LLVMConstInt(i64_type, part * 8, 0) };
+                let from_part = unsafe {
+                    LLVMBuildGEP2(
+                        self.builder,
+                        i8_type,
+                        from,
+                        &mut offset,
+                        1,
+                        LLVM_UNNAMED.as_ptr(),
+                    )
+                };
+                let mut offset = unsafe { LLVMConstInt(i64_type, part * 8, 0) };
+                let to_part = unsafe {
+                    LLVMBuildGEP2(
+                        self.builder,
+                        i8_type,
+                        to,
+                        &mut offset,
+                        1,
+                        LLVM_UNNAMED.as_ptr(),
+                    )
+                };
+                let load = unsafe {
+                    LLVMBuildLoad2(self.builder, i64_type, from_part, LLVM_UNNAMED.as_ptr())
+                };
+                unsafe {
+                    LLVMSetAlignment(load, 8);
+                }
+                if streaming {
+                    self.set_nontemporal(load);
+                }
+                let store = unsafe { LLVMBuildStore(self.builder, load, to_part) };
+                unsafe {
+                    LLVMSetAlignment(store, 8);
+                }
+            }
+            return Ok(());
+        }
 
         let from_type = unsafe { LLVMIntTypeInContext(self.context, (src_size as u32) * 8) };
 
@@ -3343,6 +3393,9 @@ impl<'a> MethodEmitContext<'a> {
         unsafe {
             LLVMSetAlignment(load, cp_size.as_u64() as u32);
         }
+        if streaming {
+            self.set_nontemporal(load);
+        }
 
         let extended = unsafe { LLVMBuildZExt(self.builder, load, to_type, LLVM_UNNAMED.as_ptr()) };
 
@@ -3351,6 +3404,24 @@ impl<'a> MethodEmitContext<'a> {
             LLVMSetAlignment(store, cp_size.as_u64() as u32);
         }
         Ok(())
+    }
+
+    fn set_nontemporal(&self, inst: LLVMValueRef) {
+        unsafe {
+            let kind = LLVMGetMDKindIDInContext(
+                self.context,
+                c"nontemporal".as_ptr(),
+                "nontemporal".len() as u32,
+            );
+            let one = LLVMConstInt(LLVMInt32TypeInContext(self.context), 1, 0);
+            let one_md = LLVMValueAsMetadata(one);
+            let node = LLVMMDNodeInContext2(
+                self.context,
+                &one_md as *const LLVMMetadataRef as *mut LLVMMetadataRef,
+                1,
+            );
+            LLVMSetMetadata(inst, kind, LLVMMetadataAsValue(self.context, node));
+        }
     }
 
     fn flush_denormals(
