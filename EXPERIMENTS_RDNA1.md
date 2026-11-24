@@ -93,6 +93,7 @@ MIOpen при старте: `Warning: CK grouped conv library not found for devi
 | 2026-11-24 | A3: `ZLUDA_WAVE64` (CU vs WGP, +wave64 в ключе) | CU: cuda_check/torch/trans_dot OK; WGP: собирается и бежит, НО trans_dot err 22–41, FA grad err 63–226 (DPP-маски и lane%4 в фолбэке заточены под wave32); matmul 7.82/6.69/4.22 без изменений; в БД ключи wave64:false/true изолированы | Дефолт остаётся CU; WGP — экспериментальный флаг; честный фикс DPP под wave64 — отдельная задача |
 | 2026-11-24 | A4: FMF contract+reassoc на fadd/fmul/fsub/llvm.fma (Normal; Constrained/div/minmax/setp не тронуты) | correctness/trans_dot/matmul без регресса; FA 3.09/11.00, grad err ≤0.0039 в допуске; FA fwd без изменений (3.09 vs 3.10) | Принято как корректность; перф-эффект ~0 — снимать DOT-потолок надо в fallback MMA, не во FMF |
 | 2026-11-24 | A5.1: cp.async 16Б → 2×i64 + `!nontemporal` на `.cg` (честный замер: коммит → новый SHA → свежие бинарники) | correctness/trans_dot OK; FA 0.46/1.14/3.13, fwd+bwd 1.36/3.62/11.02 = шум vs базы; matmul 7.81/6.68/4.22 | Принято как корректный lowering (i128 плох на gfx10); эффекта на FA нет — FA-конфиги не эмитят cp.async (только mm.ptx K-loop, 14 мест). Для перфа нужен pipelined-кернел с stages>1 |
+| 2026-11-24 | A5.2: `wait_group/wait_all` → `s.waitcnt(0)`, замер | FA fwd 0.45/1.14/3.15, fwd+bwd 1.39/3.68/11.12 vs базы 0.45/1.15/3.10 и 1.34/3.61/10.99: −1…−2% на fwd+bwd, grad в допуске | Откачен: чистый drain без async overlap — только цена. nop остаётся до настоящих async-копий |
 | 2026-11-24 | Проверка артефакта `correctness.py triton fp16 max err 68.36`: честно — временным коммитом A3-версии `emit.rs` (новый SHA → настоящие старые бинарники): бит-в-бит то же → баг старый. (Первая «проверка» через stash была некорректна — оба раза был A4-код.) Правило: коммит → сборка → замер | 68.3566665649414 до и после | A4 оправдан окончательно; K-loop mm (BLOCK=32) — known issue, чинить отдельно |
 | 2026-11-24 | A4: FMF contract+reassoc на fadd/fmul/fsub/llvm.fma (Normal; Constrained/div/minmax/setp не тронуты) | correctness/trans_dot/matmul без регресса; FA 3.09/11.00, grad err ≤0.0039 в допуске; FA fwd без изменений (3.09 vs 3.10) | Принято как корректность; перф-эффект ~0 на FA — снимать DOT-потолок надо в fallback MMA, не во FMF |
 | 2026-11-24 | Проверка A4 на артефакт `correctness.py triton fp16 max err 68.36`: pre-A4 сборка дала бит-в-бит то же число → баг старый, не от A4 | 68.3566665649414 до и после | A4 оправдан; баг K-loop mm (BLOCK=32) — known issue, чинить отдельно (не блокер: FA/trans_dot/dot в норме) |
@@ -192,3 +193,62 @@ GEMM/автотюн/квант: rawkward (2609.24628 — потери CUDA→HIP
 ## 12. Ginkgo CUDA→HIP (arXiv:2006.14290, 2020)
 
 Классический testimonial портирования sparse-линейной алгебры (Coo/Csr/Ell/Hybrid, solvers) с CUDA на HIP. Нам полезны 4 вещи: (1) паттерн «common»-папки — общий код + arch-конфиг (warp size, launch_bounds) отдельно под бэкенд — валидирует наш A3-свитч и macro-dispatch; (2) их реализация subwarp cooperative groups поверх `__shfl_xor`/`__ballot`+маска (Size/Rank/LaneOffset/Mask, 32 vs 64 бит lane_mask) — прямой образец для наших shuffle/DPP-фолбэков и починки WGP-масок; (3) workflow hipify-скрипт + ручные правки + статистика портирования — образец для нашей HIPIFY-сверки покрытия (раздел 8); (4) сравнение perf HIP vs CUDA из одной кодовой базы — методология для наших roofline-гейтов D1. Sparse-фокус перекликается с нашим SpMV-пунктом (раздел 7).
+
+## 13. Трек E — низкоуровневая оптимизация RDNA1
+
+| ID | Исследование | Приоритет · Зона | Суть |
+|---|---|---|---|
+| E1 | ILP — Instruction Level Parallelism | Высокий · ALU | Зависимые и независимые цепочки FMA; 1, 2, 4, 8, 16 независимых аккумуляторов; выяснить, чем вызваны 5 TFLOPS FP32 в Triton: latency, scheduling, occupancy или лишние инструкции |
+| E2 | VALU → SALU Promotion | Высокий · Компилятор | Значения, одинаковые для всех потоков wavefront, считать скалярными инструкциями; разгрузка VALU и VGPR |
+| E3 | Address Arithmetic Optimization | Средний · Компилятор | Проверить избыточную 64-битную адресную арифметику из PTX-трансляции; 32-битные смещения + аппаратные immediate offsets где доказано отсутствие переполнения |
+| E4 | LDS-Free MMA | Высокий · Матричные операции | Fallback MMA с обменом через DPP/shuffle/регистры без промежуточной записи операндов в LDS где возможно |
+| E5 | Register Bank Conflicts | Экспериментальный · ISA | Чувствительность к распределению физических VGPR, порядку операндов, регистровой раскладке; сравнение эквивалентных ISA-последовательностей |
+| E6 | Instruction Encoding Optimization | Средний · ISA | VOP2/VOP3, размер машинного кода, inline/literal constants, избыточные mov регистров |
+| E7 | Instruction Cache Pressure | Средний · Большие Triton-ядра | Влияние агрессивного inlining, unroll и программной эмуляции MMA на размер кода и эффективность I-cache |
+| E8 | Hybrid Precision Accumulation | Экспериментальный · FP16 | Короткие цепочки packed FP16 FMA + периодический перенос частичных сумм в FP32; отдельный приближённый режим, не прозрачная замена FP32 accumulation |
+
+## 14. Трек F — интеллектуальный компилятор
+
+| ID | Исследование | Суть |
+|---|---|---|
+| F1 | Superoptimization | Поиск коротких эквивалентных ISA-последовательностей |
+| F2 | Differential testing | Автоматическая сверка PTX и AMDGPU |
+| F3 | PTX fuzzing | Генерация тестов для поиска ошибок трансляции |
+| F4 | PGO | Оптимизация на основе профилей реальных приложений |
+| F5 | JIT specialization | Специализация под известные размеры и параметры |
+| F6 | Adaptive compilation | Быстрая компиляция холодных и глубокая оптимизация горячих ядер |
+| F7 | Symbolic verification | Математическая проверка эквивалентности lowering |
+| F8 | Automatic bottleneck classification | Определение ALU/LDS/VRAM/launch-bound ядер |
+| F9 | Instruction cost database | Экспериментальная модель стоимости инструкций gfx1010 |
+| F10 | PTX idiom recognition | Распознавание паттернов из нескольких инструкций |
+
+## 15. Трек G — runtime и управление GPU
+
+| ID | Исследование | Цель |
+|---|---|---|
+| G1 | Direct HSA dispatch | Исследовать сокращение runtime overhead |
+| G2 | Launch argument caching | Уменьшить CPU-работу при повторных запусках |
+| G3 | Stream lock profiling | Найти блокировки внутри runtime |
+| G4 | Persistent work queues | Снизить количество запусков GPU-ядер |
+| G5 | Transfer coalescing | Объединять совместимые мелкие передачи |
+| G6 | VRAM residency profiling | Обнаруживать вытеснение данных в системную память |
+| G7 | Copy engine utilization | Измерять реальные возможности overlap |
+| G8 | Multi-stream scheduling | Оптимизировать параллельное выполнение |
+| G9 | CUDA trace replay | Воспроизводить реальные нагрузки без запуска всего приложения |
+| G10 | Hot kernel replacement | Подменять проверенные горячие ядра специализированными версиями при соблюдении их контракта |
+
+## 16. Инструменты на изучение
+
+| Проект | Что искать |
+|---|---|
+| AMD Radeon GPU Analyzer (RGA) | ISA, VGPR, live register analysis |
+| Mesa ACO | Оптимизация AMD ISA |
+| Souper | LLVM superoptimization |
+| Alive2 | Проверка корректности LLVM-оптимизаций |
+| llvm-mca | Методология моделирования стоимости инструкций; проверить поддержку gfx1010 |
+| CLBlast | GEMM без обязательных матричных блоков |
+| OpenTuner | Многопараметрическая оптимизация |
+| TVM | Автоматический поиск вычислительных расписаний |
+| MLIR | Многоуровневая оптимизация IR |
+| Z3 | Символьная проверка целочисленных lowering |
+| AMD GPU ISA Documentation | Аппаратные инструкции и ограничения |

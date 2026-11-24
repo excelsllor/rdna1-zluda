@@ -737,8 +737,11 @@ impl<'a> MethodEmitContext<'a> {
             ast::Instruction::Sad { data, arguments } => self.emit_sad(data, arguments),
             ast::Instruction::Vshr { data, arguments } => self.emit_vshr(data, arguments),
             ast::Instruction::CpAsyncCommitGroup {} => Ok(()), // nop
-            ast::Instruction::CpAsyncWaitGroup { .. } => self.emit_s_waitcnt(), // RDNA1 A5.2
-            ast::Instruction::CpAsyncWaitAll { .. } => self.emit_s_waitcnt(), // RDNA1 A5.2
+            // RDNA1 A5.2 verdict: s.waitcnt(0) measured -1..-2% on FA fwd+bwd
+            // (pure drain cost under synchronous lowering, no async overlap to
+            // protect). Reverted to nop; revisit when true async copies land.
+            ast::Instruction::CpAsyncWaitGroup { .. } => Ok(()), // nop
+            ast::Instruction::CpAsyncWaitAll { .. } => Ok(()), // nop
             ast::Instruction::GridDepControl { .. } => Ok(()), // nop
             ast::Instruction::Prefetch { .. } => Ok(()),       // nop
             // replaced by a function call
@@ -3406,39 +3409,8 @@ impl<'a> MethodEmitContext<'a> {
         Ok(())
     }
 
-    fn emit_s_waitcnt(&mut self) -> Result<(), TranslateError> {
-        // RDNA1 A5.2: with synchronous cp.async lowering there is no async
-        // overlap to exploit, so this is a conservative full drain
-        // (vmcnt(0)+expcnt(0)+lgkmcnt(0)). It preserves barrier semantics if
-        // the backend reorders VMEM traffic, and will be required as-is once
-        // true async copies land. Measured on FA: keep iff not regressing.
-        let name =
-            unsafe { CStr::from_bytes_with_nul_unchecked(b"llvm.amdgcn.s.waitcnt\0") };
-        let void_type = unsafe { LLVMVoidTypeInContext(self.context) };
-        let i32_type = unsafe { LLVMInt32TypeInContext(self.context) };
-        let mut arg_types = [i32_type];
-        let fn_type =
-            unsafe { LLVMFunctionType(void_type, arg_types.as_mut_ptr(), 1, 0) };
-        let mut func = unsafe { LLVMGetNamedFunction(self.module, name.as_ptr()) };
-        if func == ptr::null_mut() {
-            func = unsafe { LLVMAddFunction(self.module, name.as_ptr(), fn_type) };
-        }
-        let zero = unsafe { LLVMConstInt(i32_type, 0, 0) };
-        let mut args = [zero];
+    fn set_nontemporal(&self, inst: LLVMValueRef) {
         unsafe {
-            LLVMBuildCall2(
-                self.builder,
-                fn_type,
-                func,
-                args.as_mut_ptr(),
-                1,
-                LLVM_UNNAMED.as_ptr(),
-            );
-        }
-        Ok(())
-    }
-
-    fn set_nontemporal(&self, inst: LLVMValueRef) {        unsafe {
             let kind = LLVMGetMDKindIDInContext(
                 self.context,
                 c"nontemporal".as_ptr(),
