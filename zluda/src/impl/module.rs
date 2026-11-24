@@ -257,6 +257,7 @@ fn get_best_ptx_and_compile(
         clock_rate: hip_properties.clockRate as u32,
         isa_version,
         is_debug: cfg!(debug_assertions),
+        compiler_inputs: compiler_inputs_version(),
     };
     let mut cache_with_key = match (text, global_state.cache_path.as_ref()) {
         (Some(text), Some(p)) => (|| {
@@ -306,6 +307,10 @@ struct ExtraCacheAttributes {
     is_debug: bool,
     clock_rate: u32,
     isa_version: u32,
+    // Hash of every compiler-side blob baked into compiled modules
+    // (IR shims, device libs, PTX impl bitcode). Any change to those inputs
+    // changes the cache key, so stale binaries can never be reused (RDNA1 A1).
+    compiler_inputs: String,
 }
 
 fn get_hip_properties<'a>() -> Result<hipDeviceProp_tR0600, CUerror> {
@@ -320,8 +325,21 @@ fn get_gcn_arch<'a>(props: &'a hipDeviceProp_tR0600) -> Result<&'a str, CUerror>
     gcn_arch.to_str().map_err(|_| CUerror::UNKNOWN)
 }
 
-fn get_cache_key<'a, 'b>(
-    isa: &'a str,
+/// Hash of every compiler-side blob baked into compiled modules
+/// (IR shims + device libs from llvm_zluda, PTX impl bitcode from ptx).
+/// Any change to those inputs changes the module cache key (RDNA1 A1).
+fn compiler_inputs_version() -> String {
+    let mut hasher = blake3::Hasher::new();
+    for blob in llvm_zluda::compile::baked_inputs() {
+        hasher.update(blob);
+    }
+    for blob in ptx::baked_bitcode() {
+        hasher.update(blob);
+    }
+    hasher.finalize().to_hex().to_string()
+}
+
+fn get_cache_key<'a, 'b>(    isa: &'a str,
     text: &str,
     attributes: &impl serde::Serialize,
 ) -> Option<zluda_cache::ModuleKey<'a>> {

@@ -39,6 +39,12 @@ static ZLUDA_PTX_IMPL_CONSTRAINED: &'static [u8] =
     include_bytes!("../../lib/zluda_ptx_impl_constrained.bc");
 const ZLUDA_PTX_PREFIX: &'static str = "__zluda_ptx_impl_";
 
+// Bitcode blobs linked into every compiled module.
+// Exposed so the module cache key can be versioned on their contents (RDNA1 A1).
+pub fn baked_bitcode() -> [&'static [u8]; 2] {
+    [ZLUDA_PTX_IMPL, ZLUDA_PTX_IMPL_CONSTRAINED]
+}
+
 quick_error! {
     #[derive(Debug, strum_macros::AsRefStr)]
     pub enum TranslateError {

@@ -65,6 +65,12 @@ entry:
 }
 "#;
 
+// Byte blobs baked into every compiled module (IR shims + device libs).
+// Exposed so the module cache key can be versioned on their contents (RDNA1 A1):
+// any edit here must invalidate previously cached binaries.
+pub fn baked_inputs() -> [&'static [u8]; 2] {
+    [LD_MATRIX_SHIMS, OCKL_MODULE]
+}
 
 // https://llvm.org/docs/AMDGPUUsage.html#address-spaces
 const CONSTANT_ADDRESS_SPACE: u32 = 4;
