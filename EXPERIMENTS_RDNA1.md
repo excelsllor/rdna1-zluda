@@ -191,9 +191,3 @@ GEMM/автотюн/квант: rawkward (2609.24628 — потери CUDA→HIP
 ## 12. Ginkgo CUDA→HIP (arXiv:2006.14290, 2020)
 
 Классический testimonial портирования sparse-линейной алгебры (Coo/Csr/Ell/Hybrid, solvers) с CUDA на HIP. Нам полезны 4 вещи: (1) паттерн «common»-папки — общий код + arch-конфиг (warp size, launch_bounds) отдельно под бэкенд — валидирует наш A3-свитч и macro-dispatch; (2) их реализация subwarp cooperative groups поверх `__shfl_xor`/`__ballot`+маска (Size/Rank/LaneOffset/Mask, 32 vs 64 бит lane_mask) — прямой образец для наших shuffle/DPP-фолбэков и починки WGP-масок; (3) workflow hipify-скрипт + ручные правки + статистика портирования — образец для нашей HIPIFY-сверки покрытия (раздел 8); (4) сравнение perf HIP vs CUDA из одной кодовой базы — методология для наших roofline-гейтов D1. Sparse-фокус перекликается с нашим SpMV-пунктом (раздел 7).
-
-## 10. Vulkan на Navi10 vs HIP (2026-11-24, полный отчёт — `VULKAN_RDNA1.md`)
-
-Замерено `vulkaninfo` на боксе: рантайм есть из коробки (Adrenalin 25.10, API 1.4.315, 184 расширения, слой валидации, RGP через `gpa_interface`). Compute-набор полный: subgroups 32/64, fp16/int8/int16, dot16 ускорен, лимит аллокации 2 ГБ. Но: 8-бит dot не ускорен, coopmat есть формально (эмуляция без матричных юнитов — толку ноль, как и в Tensile), mesh/RT нет. Библиотек уровня rocBLAS/MIOpen с ядрами под RDNA1 на Vulkan нет (Kompute — оркестратор, VkFFT — только FFT/1x1-3x3 conv, CLBlast — OpenCL без тюнинга под gfx1010).
-
-Вердикт: **Vulkan — не бэкенд ZLUDA** (потерять tuned rocBLAS/MIOpen/Triton-путь ради переписывания всего — разгромно отрицательно), **а соседний инструмент**: (1) llama.cpp-Vulkan параллельно стеку — готовый ML без ROCm, перф-якорь для B6 (собрать за вечер, `llama-bench pp512+tg128` vs HIP); (2) точечный кроссчек numerics B6-кандидатов (~200 строк harness) после A-трека; (3) VkFFT — только если понадобится FFT-кроссчек.
