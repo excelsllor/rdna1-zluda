@@ -91,6 +91,8 @@ MIOpen при старте: `Warning: CK grouped conv library not found for devi
 | 2026-11-24 | A1: `compiler_inputs` (blake3 шимов+ockl+ptx_impl) в ключе кэша; `build-fast.cmd` для итераций | cuda_check OK; torch_check OK; matmul 7.82/6.69/4.23 = без регресса; в `zluda2.db` 2 ключа: новый `...\"compiler_inputs\":\"242e278a...\"`, старый без поля осиротел | Инвалидация работает; принято |
 | 2026-11-24 | A2: `ZLUDA_DUMP_DIR` (linked.ll/opt.ll/asm/o) + шимы ldmatrix x1/x1_trans; M16n16/B8 — именованные TODO | load_ptx: x1→0, x1_trans→0, x2→0; дамп-файлы на месте; trans_dot err≤0.00098; matmul 7.82/6.69/4.22 = без регресса; m16n16 падает как раньше (MismatchedType из валидации операндов, fail-closed) | Принято; A1 окупился (смена шимов сама инвалидировала кэш) |
 | 2026-11-24 | A3: `ZLUDA_WAVE64` (CU vs WGP, +wave64 в ключе) | CU: cuda_check/torch/trans_dot OK; WGP: собирается и бежит, НО trans_dot err 22–41, FA grad err 63–226 (DPP-маски и lane%4 в фолбэке заточены под wave32); matmul 7.82/6.69/4.22 без изменений; в БД ключи wave64:false/true изолированы | Дефолт остаётся CU; WGP — экспериментальный флаг; честный фикс DPP под wave64 — отдельная задача |
+| 2026-11-24 | A4: FMF contract+reassoc на fadd/fmul/fsub/llvm.fma (Normal; Constrained/div/minmax/setp не тронуты) | correctness/trans_dot/matmul без регресса; FA 3.09/11.00, grad err ≤0.0039 в допуске; FA fwd без изменений (3.09 vs 3.10) | Принято как корректность; перф-эффект ~0 на FA — снимать DOT-потолок надо в fallback MMA, не во FMF |
+| 2026-11-24 | Проверка A4 на артефакт `correctness.py triton fp16 max err 68.36`: pre-A4 сборка дала бит-в-бит то же число → баг старый, не от A4 | 68.3566665649414 до и после | A4 оправдан; баг K-loop mm (BLOCK=32) — known issue, чинить отдельно (не блокер: FA/trans_dot/dot в норме) |
 | 2026-11-24 | Баг установки: копия library поверх стока → bf16 `CUDA error <unknown>`; лечится вычисткой и заливкой начисто | bf16: падение → **4.21 TF** | library смешивать нельзя, только замена целиком |
 | 2026-11-24 | FA-база `bench/triton_flash_canon.py`, 1 прогон (3 не гоняли — долго с JIT): fwd 0.45/1.15/3.10 мс, fwd+bwd 1.34/3.61/10.99 мс | совпало с RESULTS (0.48/1.08/3.09, 1.42/3.70/10.92); math-референс у нас медленнее (9.35 vs 7.66 на s=2048 — стоковый rocblas) | Triton-путь в порядке; math отстаёт из-за стока — ещё один голос за B1 |
 | | | | |
@@ -145,3 +147,33 @@ MIOpen при старте: `Warning: CK grouped conv library not found for devi
 3. **cuDNN-backend**: держать честный `NOT_SUPPORTED` + версии (детект torch не ломать), плюс `ConvolutionBiasActivationForward` как композиция `ConvolutionForward+OpTensor`. Низкая. SDPA/conv откатятся на math/MIOpen вместо падения.
 4. **SpMV**: клон SpMM-пути на `rocsparse_spmv*` (биндинги есть, `rocsparse-sys`), дескрипторы готовы. Низкая. Разблокирует `sparse.mv`/GNN.
 5. **VMM/pools/TMA**: TMA/Upload — честные стабы (HW нет); pools 1:1 (`hipMemPool*` есть в `hip_runtime-sys`) — низкая; VMM 5 функций — средняя+. Снимает падения `expandable_segments`/graphs.
+
+## 8. Аналоги-трансляторы: что взять (2026-11-24)
+
+Наш A3 уже совпал с решением Triton (`wgp_cu_mode`, `+cumode`) — валидация пути. Топ заимствований (все MIT/Apache, код брать можно; HIPIFY — только как справочник, SCALE — только идеи, код закрыт):
+
+1. **Triton arch-гейты lowering'а → C2**: `get_min_dot_size=(1,1,1)`, `matrix_instr_nonkdim=0`, `use_async_copy/pingpong/in_thread_transpose` по arch, формула `flat-work-group-size=num_warps*warp_size` (warp_size=32 для gfx≥10). Готовая autotune-сетка под gfx1010/warp32/no-mfma.
+2. **llama.cpp `mmq-config-gcn.cuh` → B6**: поархитектурные конфиги MMQ без матричных юнитов — стартовый autotune-грид квант-кернелов вместо тюнинга с нуля (вне ZLUDA, как в ROADMAP).
+3. **HIPIFY таблицы** → сверка покрытия (эпилоги Lt, cuDNN backend, driver API) скриптом за день; код не копипастить без проверки LICENSE.
+4. **chipStar паттерны → A2/B6**: atomics через CAS-цикл (образец для dp4a/m16n16 фолбэков), non-sync warp-примитивы, кэш «SPIR-V+опции+драйвер» (перекликается с A1).
+5. **lshqqytiger/ZLUDA** (живой форк, Apache/MIT): nightly cuDNN-рецепты, `ZLUDA_WAVE64_SLOW_MODE`, env-чеклист — в troubleshooting. hetGPU — только следить за публикациями.
+
+Не брать: SCALE-код (закрыт), gpuOcelot/Coriander-код (архаика, только идеи), обновление ROCm (см. раздел 6).
+
+## 9. hetGPU (Multi-V-VM, arXiv:2506.15993): разбор (2026-11-24)
+
+Сюрприз: hetGPU — это **форк vosen/ZLUDA** (Apache-2.0/MIT, ветка `tmatmul`, пуши 11.2026), т.е. код совместим с нашим. Статья описывает hetIR/SPMD-без-warp-size + JIT + миграцию, но цифр TFLOPS нет — только направление. Топ заимствований:
+
+1. Пасс-структура «инструкция→вызов функции» (`replace_instructions_with_*`, `expand_operands`) → A2-фолбэки (низкая–средняя).
+2. SASS-инструментарий (`ptx/src/sass/`: cubin/DWARF-парсер, дизассемблер, inliner) как **офлайн** `tools/sass_inspect` → диагностика SASS-only кейсов (#627, Blender) за минуты (средняя, в рантайм не лезет).
+3. Record/replay + checkpoint (`checkpoint*.rs`, `state_recovery.rs`) → расширить `ZLUDA_DUMP_DIR` trace-снепшотами для регрессий FA (средняя).
+4. **Нормализация CFG/предикатов (`bra_mlir_todo.md`, `normalize_*`) → чинить ДО любых правок DPP под wave64**: наш WGP-фейл (err 22–41) может быть из CFG, а не из масок (средняя).
+5. `zluda_dump`-дисциплина → обязательный артефакт багрепорта (низкая; наш A1-кэш уже современнее их).
+
+Не брать: Tenstorrent-бэкенд, hetIR-миграцию целиком, tosa/gemmini-ветки.
+
+## 10. Vulkan на Navi10 vs HIP (2026-11-24, полный отчёт — `VULKAN_RDNA1.md`)
+
+Замерено `vulkaninfo` на боксе: рантайм есть из коробки (Adrenalin 25.10, API 1.4.315, 184 расширения, слой валидации, RGP через `gpa_interface`). Compute-набор полный: subgroups 32/64, fp16/int8/int16, dot16 ускорен, лимит аллокации 2 ГБ. Но: 8-бит dot не ускорен, coopmat есть формально (эмуляция без матричных юнитов — толку ноль, как и в Tensile), mesh/RT нет. Библиотек уровня rocBLAS/MIOpen с ядрами под RDNA1 на Vulkan нет (Kompute — оркестратор, VkFFT — только FFT/1x1-3x3 conv, CLBlast — OpenCL без тюнинга под gfx1010).
+
+Вердикт: **Vulkan — не бэкенд ZLUDA** (потерять tuned rocBLAS/MIOpen/Triton-путь ради переписывания всего — разгромно отрицательно), **а соседний инструмент**: (1) llama.cpp-Vulkan параллельно стеку — готовый ML без ROCm, перф-якорь для B6 (собрать за вечер, `llama-bench pp512+tg128` vs HIP); (2) точечный кроссчек numerics B6-кандидатов (~200 строк harness) после A-трека; (3) VkFFT — только если понадобится FFT-кроссчек.

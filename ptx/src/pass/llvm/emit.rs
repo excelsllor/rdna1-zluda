@@ -3043,7 +3043,7 @@ impl<'a> MethodEmitContext<'a> {
             ),
         };
         let intrinsic = format!("{}.{}\0", prefix, LLVMTypeDisplay(data.type_));
-        self.emit_intrinsic_with_metadata(
+        let inst = self.emit_intrinsic_with_metadata(
             unsafe { CStr::from_bytes_with_nul_unchecked(intrinsic.as_bytes()) },
             Some(arguments.dst),
             vec![&data.type_.into()],
@@ -3063,6 +3063,15 @@ impl<'a> MethodEmitContext<'a> {
             ],
             metadata,
         )?;
+        // RDNA1 A4: see fadd. Constrained fma keeps strict semantics.
+        if matches!(self.fp.mode, FloatingPointMode::Normal) {
+            unsafe {
+                LLVMZludaSetFastMathFlags(
+                    inst,
+                    LLVMZludaFastMathAllowContract | LLVMZludaFastMathAllowReassoc,
+                )
+            };
+        }
         Ok(())
     }
 
@@ -4317,8 +4326,16 @@ impl FloatingPoint {
         src2: LLVMValueRef,
     ) -> Result<LLVMValueRef, TranslateError> {
         match self.mode {
+            // RDNA1 A4: allow mul+add contraction into FMA and reassociation
+            // of add/mul chains (FA softmax reductions). Constrained mode
+            // keeps strict semantics. NaN/Inf-sensitive ops are untouched.
             FloatingPointMode::Normal => Ok(resolver.with_result(dst, |dst| unsafe {
-                LLVMBuildFAdd(self.builder, src1, src2, dst)
+                let inst = LLVMBuildFAdd(self.builder, src1, src2, dst);
+                LLVMZludaSetFastMathFlags(
+                    inst,
+                    LLVMZludaFastMathAllowContract | LLVMZludaFastMathAllowReassoc,
+                );
+                inst
             })),
             FloatingPointMode::Constrained => self.emit_constrained(
                 resolver,
@@ -4342,8 +4359,14 @@ impl FloatingPoint {
         let src1 = resolver.value(src1)?;
         let src2 = resolver.value(src2)?;
         match self.mode {
+            // RDNA1 A4: see fadd.
             FloatingPointMode::Normal => Ok(resolver.with_result_option(dst, |dst| unsafe {
-                LLVMBuildFMul(self.builder, src1, src2, dst)
+                let inst = LLVMBuildFMul(self.builder, src1, src2, dst);
+                LLVMZludaSetFastMathFlags(
+                    inst,
+                    LLVMZludaFastMathAllowContract | LLVMZludaFastMathAllowReassoc,
+                );
+                inst
             })),
             FloatingPointMode::Constrained => self.emit_constrained(
                 resolver,
@@ -4388,8 +4411,14 @@ impl FloatingPoint {
         src2: LLVMValueRef,
     ) -> Result<LLVMValueRef, TranslateError> {
         match self.mode {
+            // RDNA1 A4: see fadd.
             FloatingPointMode::Normal => Ok(resolver.with_result(dst, |dst| unsafe {
-                LLVMBuildFSub(self.builder, src1, src2, dst)
+                let inst = LLVMBuildFSub(self.builder, src1, src2, dst);
+                LLVMZludaSetFastMathFlags(
+                    inst,
+                    LLVMZludaFastMathAllowContract | LLVMZludaFastMathAllowReassoc,
+                );
+                inst
             })),
             FloatingPointMode::Constrained => self.emit_constrained(
                 resolver,
