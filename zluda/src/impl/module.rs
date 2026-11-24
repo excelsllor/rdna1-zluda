@@ -6,6 +6,7 @@ use dark_api::FunctionArgInfo;
 use hip_runtime_sys::*;
 use rustc_hash::FxHashMap;
 use std::collections::hash_map;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::{
     borrow::Cow,
@@ -379,6 +380,21 @@ fn compile_and_cache(
     ast: ptx_parser::Module,
     cache_with_key: &mut Option<(zluda_cache::ModuleCache, zluda_cache::ModuleKey)>,
 ) -> Result<(Vec<u8>, u32, Option<Metadata32Bit>), CUerror> {
+    // Optional IR/asm dump for debugging new kernels (RDNA1 A2):
+    // set ZLUDA_DUMP_DIR to a directory, each compiled module then leaves
+    // zluda_<id>_linked.ll / _opt.ll / _asm / _o next to each other.
+    // Note: cached modules don't recompile, so dumps appear only on a cache
+    // miss — point at a fresh kernel (or clear the cache) when debugging.
+    static DUMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+    let dump_hook: Option<Box<dyn Fn(&Vec<u8>, String)>> =
+        std::env::var("ZLUDA_DUMP_DIR").ok().map(|dir| {
+            let id = DUMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let dir = std::path::PathBuf::from(dir);
+            Box::new(move |data: &Vec<u8>, name: String| {
+                let _ = fs::create_dir_all(&dir);
+                let _ = fs::write(dir.join(format!("zluda_{id:04}_{name}")), data);
+            }) as Box<dyn Fn(&Vec<u8>, String)>
+        });
     let llvm_module = ptx::to_llvm_module(
         ast,
         ptx::Attributes {
@@ -402,7 +418,7 @@ fn compile_and_cache(
         llvm_module.attributes_ir,
         llvm_module.metadata,
         llvm_module.metadata32,
-        None,
+        dump_hook.as_deref(),
     )
     .map_err(|e| {
         eprintln!("zluda: llvm_zluda::compile failed for {gcn_arch}: {e}");

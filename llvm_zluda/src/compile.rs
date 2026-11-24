@@ -63,6 +63,36 @@ entry:
   %packed = bitcast <2 x i16> %vec1 to i32
   ret i32 %packed
 }
+define linkonce_odr i32 @__zluda_ptx_impl_ldmatrix_m8n8_x1_b16(ptr addrspace(3) %address) {
+entry:
+  %x0 = call i32 @zluda_ldmatrix_single(ptr addrspace(3) %address, i32 0)
+  ret i32 %x0
+}
+
+define linkonce_odr i32 @__zluda_ptx_impl_ldmatrix_m8n8_x1_trans_b16(ptr addrspace(3) %address) {
+entry:
+  %lane_lo = call i32 @llvm.amdgcn.mbcnt.lo(i32 -1, i32 0)
+  %lane = call i32 @llvm.amdgcn.mbcnt.hi(i32 -1, i32 %lane_lo)
+  %x0 = call i32 @zluda_ldmatrix_trans_single(ptr addrspace(3) %address, i32 0, i32 %lane)
+  ret i32 %x0
+}
+
+define internal i32 @zluda_ldmatrix_single(ptr addrspace(3) %address, i32 %warp_offset) {
+entry:
+  %lane_lo = call i32 @llvm.amdgcn.mbcnt.lo(i32 -1, i32 0)
+  %lane = call i32 @llvm.amdgcn.mbcnt.hi(i32 -1, i32 %lane_lo)
+  %base = ptrtoint ptr addrspace(3) %address to i32
+  %lane_div4 = lshr i32 %lane, 2
+  %lane_mod4 = and i32 %lane, 3
+  %row = add i32 %warp_offset, %lane_div4
+  %byte = shl i32 %row, 2
+  %ra = call i32 @llvm.amdgcn.ds.bpermute(i32 %byte, i32 %base)
+  %lane_mod4_mul4 = shl i32 %lane_mod4, 2
+  %a = add i32 %ra, %lane_mod4_mul4
+  %p = inttoptr i32 %a to ptr addrspace(3)
+  %v = load i32, ptr addrspace(3) %p, align 4
+  ret i32 %v
+}
 "#;
 
 // Byte blobs baked into every compiled module (IR shims + device libs).
