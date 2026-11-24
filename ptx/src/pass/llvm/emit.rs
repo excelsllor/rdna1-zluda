@@ -3413,7 +3413,7 @@ impl<'a> MethodEmitContext<'a> {
         // the backend reorders VMEM traffic, and will be required as-is once
         // true async copies land. Measured on FA: keep iff not regressing.
         let name =
-            unsafe { CStr::from_bytes_with_nul_unchecked("llvm.amdgcn.s.waitcnt\0") };
+            unsafe { CStr::from_bytes_with_nul_unchecked(b"llvm.amdgcn.s.waitcnt\0") };
         let void_type = unsafe { LLVMVoidTypeInContext(self.context) };
         let i32_type = unsafe { LLVMInt32TypeInContext(self.context) };
         let mut arg_types = [i32_type];
