@@ -90,6 +90,7 @@ MIOpen при старте: `Warning: CK grouped conv library not found for devi
 | 2026-11-24 | B1: поставлен tuned rocBLAS 7.1.1 (dll 25.7 МБ + library 279 файлов начисто, сток в `rocblas.stock\`) | fp32 5.12→**7.81**; fp16 4.01→**6.68**; bf16 2.81→**4.21** (средние из 3) | Эталон друга 8.18/6.96/4.42 — не хватает ~4%, грешу на clocks (D1) |
 | 2026-11-24 | A1: `compiler_inputs` (blake3 шимов+ockl+ptx_impl) в ключе кэша; `build-fast.cmd` для итераций | cuda_check OK; torch_check OK; matmul 7.82/6.69/4.23 = без регресса; в `zluda2.db` 2 ключа: новый `...\"compiler_inputs\":\"242e278a...\"`, старый без поля осиротел | Инвалидация работает; принято |
 | 2026-11-24 | A2: `ZLUDA_DUMP_DIR` (linked.ll/opt.ll/asm/o) + шимы ldmatrix x1/x1_trans; M16n16/B8 — именованные TODO | load_ptx: x1→0, x1_trans→0, x2→0; дамп-файлы на месте; trans_dot err≤0.00098; matmul 7.82/6.69/4.22 = без регресса; m16n16 падает как раньше (MismatchedType из валидации операндов, fail-closed) | Принято; A1 окупился (смена шимов сама инвалидировала кэш) |
+| 2026-11-24 | A3: `ZLUDA_WAVE64` (CU vs WGP, +wave64 в ключе) | CU: cuda_check/torch/trans_dot OK; WGP: собирается и бежит, НО trans_dot err 22–41, FA grad err 63–226 (DPP-маски и lane%4 в фолбэке заточены под wave32); matmul 7.82/6.69/4.22 без изменений; в БД ключи wave64:false/true изолированы | Дефолт остаётся CU; WGP — экспериментальный флаг; честный фикс DPP под wave64 — отдельная задача |
 | 2026-11-24 | Баг установки: копия library поверх стока → bf16 `CUDA error <unknown>`; лечится вычисткой и заливкой начисто | bf16: падение → **4.21 TF** | library смешивать нельзя, только замена целиком |
 | 2026-11-24 | FA-база `bench/triton_flash_canon.py`, 1 прогон (3 не гоняли — долго с JIT): fwd 0.45/1.15/3.10 мс, fwd+bwd 1.34/3.61/10.99 мс | совпало с RESULTS (0.48/1.08/3.09, 1.42/3.70/10.92); math-референс у нас медленнее (9.35 vs 7.66 на s=2048 — стоковый rocblas) | Triton-путь в порядке; math отстаёт из-за стока — ещё один голос за B1 |
 | | | | |
@@ -116,3 +117,31 @@ MIOpen при старте: `Warning: CK grouped conv library not found for devi
 Приоритет: B1 → B2/B3 → остальное. Чужие ядра и CK не трогать.
 
 Уточнение (идея отобрать только MAC-ядра без недоступных инструкций): бинарники всё равно arch-lock, но переносим **конфиги**, а не код — из донорских TensileLogic берём только решения с `MatrixInstruction=False` (без MFMA/WMMA/dot4): macro-tile, MI-геометрию заменить на MAC-эквивалент, GLVW/LDS-раскладки, Stream-K/persistent-настройки. Плюс проверить старые теги CK с DL-веткой `gfx101|gfx103` как донора для conv (трек D4). Первый шаг: скрипт-парсер выигравших MAC-решений из `TensileLibrary_Type_{SS,HH,HPA}_*gfx1010.dat` в стартовый TensileLogic YAML.
+
+## 4. ZLUDA vs свежие CUDA (2026-11-24)
+
+Наш форк = апстрим tip (`eb89ae3` = `v7-preview.21`, новее ничего нет — бэкпортить нечего). Заголовки свежие (cuBLAS 13.0.2, cuDNN 9.13.1, CUDA 13000), но рабочих entry points мало: cuBLAS 15, Lt 13 (эпилоги только DEFAULT/BIAS), cuDNN только legacy-conv (весь backend API — заглушки), cuFFT 32, cuSPARSE только SpMM, NVML 15, NVAPI стабы. SASS не исполняется вообще, из sm_90+ (wgmma/mbarrier/TMA) — ноль.
+
+Главный вывод: **остаёмся на cu118 осознанно** — это последние колёса с низким PTX, который транслятор переваривает; в cu12x+ единственный PTX — newest-arch, SASS мы не едим. Обновление torch = переписывание PTX-бэкенда без выигрыша (матричных ядер всё равно нет).
+
+Что болит уже сейчас (кандидаты в работу после A-трека): Lt-эпилоги GELU/SiLU помимо bias → `ERROR_NOT_SUPPORTED`; `MatmulDescGetAttribute`/`AlgoCheck` (torch их дёргает); cuDNN-backend graceful fallback на math вместо падения; `cusparseSpMV` (2 функции). Драйвер: нет VMM/TMA/pools — `expandable_segments` умрёт, чинится стабами.
+
+## 5. SASS в апстриме: issues/PR (2026-11-24)
+
+Апстрим SASS-исполнение **не планирует**: ни одного issue/PR про трансляцию SASS, вся работа с fatbin — выбор лучшего PTX (#569 merged, у нас уже есть + наши расширения; #495 живучесть при битом PTX; #388 `cuLibraryLoadData`; #398 fatbin v2). Открыт только #283 (линковка PTX, planned) — следить; #698 (dp4a mixed) — образец для наших PTX-пробелов. Симптомы SASS-only из тредов: Blender 4.2.8+ (лечится переименованием `kernel_sm_86.cubin.zst`, #146), YOLO11 `cuModuleGetFunction → NOT_FOUND` (#627: требовать `module_*.log` + греп `.ptx`), DLSS-cubin'ы с PTX внутри работают, чистый SASS (NGX) — за бортом (#87).
+
+Вывод для нас: тащить нечего, курс «только PTX» (cu118 + `TRITON_PTXAS_PATH` + `ZLUDA_CC`) не меняем. Дешёвые wins: воркэраунд с переименованием cubin в troubleshooting; помнить про расхождение debug/release при отсутствии PTX (#495).
+
+## 6. Наш ROCm 10.1 vs последний 10.2.0 (2026-11-24)
+
+Наш стек с диска: ROCm Core 10.1.0, HIP 7.16, rocBLAS 5.7.0 (DLL подменена tuned 7.1.1 — в бинарнике `rocBLAS-rocm-7.1.1`), hipBLASLt 1.4.1 (без gfx1010-ядер), MIOpen 3.6.0, rocFFT 1.0.40, comgr 3.4.0; kpack-пакеты только gfx1010/1011/1012. Последний релиз AMD — **10.2.0** от 18.11.2026 (HIP 7.17, rocBLAS 5.8.0, MIOpen 3.6.2): gfx1010 в официальной матрице **отсутствует**, жив только как TheRock community-таргет (✅ build/sanity/release). Нового для gfx1010 в 10.2.0 нет: ни Tensile-ядер, ни hipBLASLt-ядер, ни CK-возврата, плюс известная проблема «ComfyUI lower performance on some Radeon GPUs».
+
+Вердикт: **остаёмся на 10.1 + tuned 7.1.1**. Обновление даст почти ноль, а сломает много: stock 5.8.0 не подхватит tuned library (откат 7.8→~5 TF + риск `CUDA error` при смешивании), tuned-пакета под 5.8.0 не существует, HIP 7.17 потребует перевалидации всего RESULTS. Стек заморожен (сток в `rocblas.stock\`), дальше — B1/B2/B3/D1/D4.
+
+## 7. API-пробелы после A-трека (бэклог, 2026-11-24)
+
+1. **Lt-эпилоги**: только DEFAULT/BIAS, остальное `NOT_SUPPORTED` (`zluda_blaslt/src/impl.rs:429-452`; маппинг полный в `zluda_common/src/lib.rs:789-831`). rocBLAS epilogue-fusion недоступен через `gemm_ex` → только второй HIP-кернел как `add_bias`. План: `epilogue.rs` (pointwise RELU→GELU_BIAS→RELU→GELU), тесты в `smoke/lt_debug.py`. Средняя.
+2. **DescGet/AlgoCheck/Init**: данные уже хранятся в `descs()/layouts()` — Get тривиален; Check/Init — синтетика вокруг `FALLBACK_ALGO_MAGIC`. Низкая. Разблокирует autotune/heuristic.
+3. **cuDNN-backend**: держать честный `NOT_SUPPORTED` + версии (детект torch не ломать), плюс `ConvolutionBiasActivationForward` как композиция `ConvolutionForward+OpTensor`. Низкая. SDPA/conv откатятся на math/MIOpen вместо падения.
+4. **SpMV**: клон SpMM-пути на `rocsparse_spmv*` (биндинги есть, `rocsparse-sys`), дескрипторы готовы. Низкая. Разблокирует `sparse.mv`/GNN.
+5. **VMM/pools/TMA**: TMA/Upload — честные стабы (HW нет); pools 1:1 (`hipMemPool*` есть в `hip_runtime-sys`) — низкая; VMM 5 функций — средняя+. Снимает падения `expandable_segments`/graphs.

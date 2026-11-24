@@ -259,6 +259,7 @@ fn get_best_ptx_and_compile(
         isa_version,
         is_debug: cfg!(debug_assertions),
         compiler_inputs: compiler_inputs_version(),
+        wave64: std::env::var("ZLUDA_WAVE64").as_deref() == Ok("1"),
     };
     let mut cache_with_key = match (text, global_state.cache_path.as_ref()) {
         (Some(text), Some(p)) => (|| {
@@ -312,6 +313,9 @@ struct ExtraCacheAttributes {
     // (IR shims, device libs, PTX impl bitcode). Any change to those inputs
     // changes the cache key, so stale binaries can never be reused (RDNA1 A1).
     compiler_inputs: String,
+    // RDNA1 A3: wavefront mode changes codegen, so it must be in the key —
+    // otherwise CU and WGP binaries would collide in the cache.
+    wave64: bool,
 }
 
 fn get_hip_properties<'a>() -> Result<hipDeviceProp_tR0600, CUerror> {

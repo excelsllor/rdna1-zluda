@@ -391,8 +391,15 @@ impl<'a, 'input> ModuleEmitContext<'a, 'input> {
     }
 
     fn emit_target_features(&mut self, fn_: LLVMValueRef) {
+        // RDNA1 A3: must mirror the TargetMachine features in llvm_zluda.
+        let (wave, cumode) =
+            if std::env::var("ZLUDA_WAVE64").as_deref() == Ok("1") {
+                ("+wavefrontsize64,-wavefrontsize32", "-cumode")
+            } else {
+                ("+wavefrontsize32,-wavefrontsize64", "+cumode")
+            };
         let value = format!(
-            "+wavefrontsize32,-wavefrontsize64,+cumode{}",
+            "{wave},{cumode}{}",
             if cfg!(debug_assertions) {
                 ",+precise-memory"
             } else {

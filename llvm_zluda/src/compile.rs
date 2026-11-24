@@ -221,7 +221,14 @@ pub fn compile(
     // but the AMDGPU TargetMachine only accepts the bare processor name.
     let cpu_name = gcn_arch.split(':').next().unwrap_or(gcn_arch);
     let cpu = std::ffi::CString::new(cpu_name).map_err(|_| ("invalid gcn_arch").to_string())?;
-    let features = c"-wavefrontsize64,+cumode";
+    // RDNA1 A3: WGP (wave64) vs CU (wave32) codegen switch. Must change
+    // synchronously with the fn attribute in ptx emit_target_features,
+    // and the mode is part of the module cache key (wave64 in attributes).
+    let features: &CStr = if std::env::var("ZLUDA_WAVE64").as_deref() == Ok("1") {
+        c"-wavefrontsize32,+wavefrontsize64,-cumode"
+    } else {
+        c"-wavefrontsize64,+cumode"
+    };
 
     let mut target = unsafe { std::mem::zeroed() };
     let mut err = std::ptr::null_mut();
