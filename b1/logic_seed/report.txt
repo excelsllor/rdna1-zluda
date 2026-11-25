@@ -1,0 +1,42 @@
+B1 parse_mac report
+files: 13
+total tuned solutions: 4115 (expected 4115) -> OK
+ISA violations: 0
+Matrix-instr violations: 0
+per-file counts:
+  ('HH', 'Ailk_Bjlk'): 148 (expected 148)
+  ('HH', 'Ailk_Bljk'): 298 (expected 298)
+  ('HH', 'Alik_Bjlk'): 164 (expected 164)
+  ('HH', 'Alik_Bljk'): 207 (expected 207)
+  ('HH_HPA', 'Ailk_Bjlk'): 294 (expected 294)
+  ('HH_HPA', 'Ailk_Bljk'): 551 (expected 551)
+  ('HH_HPA', 'Alik_Bjlk'): 76 (expected 76)
+  ('HH_HPA', 'Alik_Bljk'): 464 (expected 464)
+  ('SS', 'Ailk_Bjlk'): 502 (expected 502)
+  ('SS', 'Ailk_Bljk'): 584 (expected 584)
+  ('SS', 'Alik_Bjlk'): 268 (expected 268)
+  ('SS', 'Alik_Bljk'): 559 (expected 559)
+top-10 (type, macroTile):
+  SS [128, 128, 1]: 366
+  SS [64, 64, 1]: 318
+  SS [128, 64, 1]: 274
+  HH_HPA [128, 128, 1]: 268
+  HH_HPA [128, 64, 1]: 206
+  HH_HPA [64, 64, 1]: 194
+  HH [128, 128, 1]: 178
+  SS [32, 32, 1]: 178
+  HH_HPA [32, 32, 1]: 160
+  SS [16, 16, 1]: 144
+table key counts per (type, trans):
+  ('HH', 'Ailk_Bjlk'): 693 keys
+  ('HH', 'Ailk_Bljk'): 1024 keys
+  ('HH', 'Alik_Bjlk'): 676 keys
+  ('HH', 'Alik_Bljk'): 807 keys
+  ('HH_HPA', 'Ailk_Bjlk'): 1050 keys
+  ('HH_HPA', 'Ailk_Bljk'): 1968 keys
+  ('HH_HPA', 'Alik_Bjlk'): 105 keys
+  ('HH_HPA', 'Alik_Bljk'): 2696 keys
+  ('SS', 'Ailk_Bjlk'): 4258 keys
+  ('SS', 'Ailk_Bljk'): 4832 keys
+  ('SS', 'Alik_Bjlk'): 1054 keys
+  ('SS', 'Alik_Bljk'): 4941 keys

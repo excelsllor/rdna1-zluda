@@ -1,0 +1,150 @@
+# TensileLogic SKELETON (B1 step 1) — problems grid + narrowed fork space from §18.2.
+# MinimumRequiredVersion: FILL from rocBLAS 7.1.1 submodule commit (step 3).
+# ProblemType details (DataType per SS/HH/HH_HPA, TransA/B per file): FILL at merge (step 4).
+GlobalParameters:
+  MinimumRequiredVersion: TBD-step3  # e.g. Tensile tag matching rocBLAS 7.1.1
+  WavefrontSize: 32
+  MatrixInstruction: False
+  ISA: [1010]
+  KernelLanguage: Assembly
+BenchmarkProblems:
+  - 512x1024x1024  # LLM-prefill grid
+  - 512x1024x2048  # LLM-prefill grid
+  - 512x1024x4096  # LLM-prefill grid
+  - 512x1024x8192  # LLM-prefill grid
+  - 512x1024x16384  # LLM-prefill grid
+  - 512x2048x1024  # LLM-prefill grid
+  - 512x2048x2048  # LLM-prefill grid
+  - 512x2048x4096  # LLM-prefill grid
+  - 512x2048x8192  # LLM-prefill grid
+  - 512x2048x16384  # LLM-prefill grid
+  - 512x4096x1024  # LLM-prefill grid
+  - 512x4096x2048  # LLM-prefill grid
+  - 512x4096x4096  # LLM-prefill grid
+  - 512x4096x8192  # LLM-prefill grid
+  - 512x4096x16384  # LLM-prefill grid
+  - 512x8192x1024  # LLM-prefill grid
+  - 512x8192x2048  # LLM-prefill grid
+  - 512x8192x4096  # LLM-prefill grid
+  - 512x8192x8192  # LLM-prefill grid
+  - 512x8192x16384  # LLM-prefill grid
+  - 512x11008x1024  # LLM-prefill grid
+  - 512x11008x2048  # LLM-prefill grid
+  - 512x11008x4096  # LLM-prefill grid
+  - 512x11008x8192  # LLM-prefill grid
+  - 512x11008x16384  # LLM-prefill grid
+  - 1024x1024x1024  # LLM-prefill grid
+  - 1024x1024x2048  # LLM-prefill grid
+  - 1024x1024x4096  # LLM-prefill grid
+  - 1024x1024x8192  # LLM-prefill grid
+  - 1024x1024x16384  # LLM-prefill grid
+  - 1024x2048x1024  # LLM-prefill grid
+  - 1024x2048x2048  # LLM-prefill grid
+  - 1024x2048x4096  # LLM-prefill grid
+  - 1024x2048x8192  # LLM-prefill grid
+  - 1024x2048x16384  # LLM-prefill grid
+  - 1024x4096x1024  # LLM-prefill grid
+  - 1024x4096x2048  # LLM-prefill grid
+  - 1024x4096x4096  # LLM-prefill grid
+  - 1024x4096x8192  # LLM-prefill grid
+  - 1024x4096x16384  # LLM-prefill grid
+  - 1024x8192x1024  # LLM-prefill grid
+  - 1024x8192x2048  # LLM-prefill grid
+  - 1024x8192x4096  # LLM-prefill grid
+  - 1024x8192x8192  # LLM-prefill grid
+  - 1024x8192x16384  # LLM-prefill grid
+  - 1024x11008x1024  # LLM-prefill grid
+  - 1024x11008x2048  # LLM-prefill grid
+  - 1024x11008x4096  # LLM-prefill grid
+  - 1024x11008x8192  # LLM-prefill grid
+  - 1024x11008x16384  # LLM-prefill grid
+  - 2048x1024x1024  # LLM-prefill grid
+  - 2048x1024x2048  # LLM-prefill grid
+  - 2048x1024x4096  # LLM-prefill grid
+  - 2048x1024x8192  # LLM-prefill grid
+  - 2048x1024x16384  # LLM-prefill grid
+  - 2048x2048x1024  # LLM-prefill grid
+  - 2048x2048x2048  # LLM-prefill grid
+  - 2048x2048x4096  # LLM-prefill grid
+  - 2048x2048x8192  # LLM-prefill grid
+  - 2048x2048x16384  # LLM-prefill grid
+  - 2048x4096x1024  # LLM-prefill grid
+  - 2048x4096x2048  # LLM-prefill grid
+  - 2048x4096x4096  # LLM-prefill grid
+  - 2048x4096x8192  # LLM-prefill grid
+  - 2048x4096x16384  # LLM-prefill grid
+  - 2048x8192x1024  # LLM-prefill grid
+  - 2048x8192x2048  # LLM-prefill grid
+  - 2048x8192x4096  # LLM-prefill grid
+  - 2048x8192x8192  # LLM-prefill grid
+  - 2048x8192x16384  # LLM-prefill grid
+  - 2048x11008x1024  # LLM-prefill grid
+  - 2048x11008x2048  # LLM-prefill grid
+  - 2048x11008x4096  # LLM-prefill grid
+  - 2048x11008x8192  # LLM-prefill grid
+  - 2048x11008x16384  # LLM-prefill grid
+  - 4096x1024x1024  # LLM-prefill grid
+  - 4096x1024x2048  # LLM-prefill grid
+  - 4096x1024x4096  # LLM-prefill grid
+  - 4096x1024x8192  # LLM-prefill grid
+  - 4096x1024x16384  # LLM-prefill grid
+  - 4096x2048x1024  # LLM-prefill grid
+  - 4096x2048x2048  # LLM-prefill grid
+  - 4096x2048x4096  # LLM-prefill grid
+  - 4096x2048x8192  # LLM-prefill grid
+  - 4096x2048x16384  # LLM-prefill grid
+  - 4096x4096x1024  # LLM-prefill grid
+  - 4096x4096x2048  # LLM-prefill grid
+  - 4096x4096x4096  # LLM-prefill grid
+  - 4096x4096x8192  # LLM-prefill grid
+  - 4096x4096x16384  # LLM-prefill grid
+  - 4096x8192x1024  # LLM-prefill grid
+  - 4096x8192x2048  # LLM-prefill grid
+  - 4096x8192x4096  # LLM-prefill grid
+  - 4096x8192x8192  # LLM-prefill grid
+  - 4096x8192x16384  # LLM-prefill grid
+  - 4096x11008x1024  # LLM-prefill grid
+  - 4096x11008x2048  # LLM-prefill grid
+  - 4096x11008x4096  # LLM-prefill grid
+  - 4096x11008x8192  # LLM-prefill grid
+  - 4096x11008x16384  # LLM-prefill grid
+  - 1x4096x4096  # GEMV/skinny (B2 seed)
+  - 2x4096x4096  # GEMV/skinny (B2 seed)
+  - 4x4096x4096  # GEMV/skinny (B2 seed)
+  - 8x4096x4096  # GEMV/skinny (B2 seed)
+  - 16x4096x4096  # GEMV/skinny (B2 seed)
+  - 32x4096x4096  # GEMV/skinny (B2 seed)
+  - 4096x11008x4096  # GEMV wide-N
+  - 64x64x1152  # SD-UNet conv-as-GEMM (D4 seed)
+  - 64x64x2304  # SD-UNet conv-as-GEMM (D4 seed)
+  - 64x64x4608  # SD-UNet conv-as-GEMM (D4 seed)
+  - 64x64x9216  # SD-UNet conv-as-GEMM (D4 seed)
+  - 128x128x1152  # SD-UNet conv-as-GEMM (D4 seed)
+  - 128x128x2304  # SD-UNet conv-as-GEMM (D4 seed)
+  - 128x128x4608  # SD-UNet conv-as-GEMM (D4 seed)
+  - 128x128x9216  # SD-UNet conv-as-GEMM (D4 seed)
+  - 256x256x1152  # SD-UNet conv-as-GEMM (D4 seed)
+  - 256x256x2304  # SD-UNet conv-as-GEMM (D4 seed)
+  - 256x256x4608  # SD-UNet conv-as-GEMM (D4 seed)
+  - 256x256x9216  # SD-UNet conv-as-GEMM (D4 seed)
+  - 512x512x1152  # SD-UNet conv-as-GEMM (D4 seed)
+  - 512x512x2304  # SD-UNet conv-as-GEMM (D4 seed)
+  - 512x512x4608  # SD-UNet conv-as-GEMM (D4 seed)
+  - 512x512x9216  # SD-UNet conv-as-GEMM (D4 seed)
+  - 1024x1024x1024  # square regression anchor (§0b)
+  - 2048x2048x2048  # square regression anchor (§0b)
+  - 4096x4096x4096  # square regression anchor (§0b)
+ForkParameters:
+  MacroTile: [[64,64,8],[128,64,8],[128,128,8],[256,64,8],[128,128,16],[128,256,16]]
+  DepthU: [8, 16, 32]
+  GlobalReadVectorWidthA: [4]        # SS fixed; HH tries [4, 8] at fork
+  GlobalReadVectorWidthB: [4]        # SS fixed; HH tries [4, 8] at fork
+  GlobalSplitU: [1, 4]
+  StreamK: [0, 1]
+  PersistentKernel: [0, 1]
+  WorkGroupMapping: [1, 4, 8]
+  StaggerU: [0, 32]
+  PrefetchGlobalRead: [1]
+  PrefetchLocalRead: [1]
+BenchmarkFinalParameters:
+  - SplitGSU: [0, 1]
