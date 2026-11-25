@@ -316,3 +316,55 @@ GEMM/автотюн/квант: rawkward (2609.24628 — потери CUDA→HIP
 | MLIR | Многоуровневая оптимизация IR |
 | Z3 | Символьная проверка целочисленных lowering |
 | AMD GPU ISA Documentation | Аппаратные инструкции и ограничения |
+
+## 18. B1-план: Tensile-генерация под gfx1010 (отчёт rdna1-tensileplan, 2026-11-25)
+
+Расширение вердикта §3 («чужие `.hsaco`/`.dat` не встанут — переносим только конфиги MAC-решений»).
+Всё ниже — прямое чтение диска 25.11.2026 (msgpack-разбор `.dat`, strings `rocblas.dll`, листинг архива).
+
+### 18.1. Разбор tuned-пакета likelovewant v0.7.1.1
+- `D:\Ai_Progs\Zluda\.rocmlibs\gfx1010-tuned.7z` — 19 398 467 байт, solid LZMA2, 280 блоков; `contents.txt` — **UTF-16** листинг NanaZip (читать с `encoding='utf-16'`).
+- `TensileManifest.txt` в `library\` — НЕ манифест решений, а плоский список путей сборки `D:\rocm\rocBLAS-rocm-7.1.1\build\release\Tensile\library\...dat` (подтверждает Windows-сборку rocBLAS 7.1.1).
+- Установлено `D:\Ai_Progs\rocm-sdk\bin\rocblas\library\`: **279 файлов** — 85×`.dat` (19.9 МБ) + 28×`.co` (8.0 МБ) + 165×`.hsaco` (28.6 МБ) ≈ 56.5 МБ. Сток-бэкап: `D:\Ai_Progs\rocm-sdk\bin\rocblas.stock\`.
+- Суммарно **4115 решений в 12 tuned-файлах** под gfx1010:
+
+| Тип (`..._gfx1010.dat`) | Решений | `.co` gfx1010 | Комментарий |
+|---|---|---|---|
+| SS ×4 (Ailk_Bjlk, Ailk_Bljk, Alik_Bjlk, Alik_Bljk) | 502 / 584 / 268 / 559 | 4 шт | fp32, самые большие таблицы (до 10 055 строк в `Ailk_Bljk`) |
+| HH ×4 | 148 / 298 / 164 / 207 | 4 шт | fp16 in/out, fp16 compute |
+| HH_HPA ×4 | 294 / 551 / 76 / 464 | 4 шт | fp16 in/out, **fp32 accumulation** |
+| I8I_HPA gfx1010 tuned | **0** — tuned только `..._gfx1011.*` | — | int8 на gfx1010 = только fallback-ядра (важно для B6!) |
+| Fallback (54 файла, BB/BS/HS/CC/DD/ZZ/I8I/4xi8I) | **708 решений** суммарно | — | GEMV/skinny (M=1..32) падают сюда — tuned-таблиц под них нет |
+
+- Чистота ISA (все 4115 имён): `MFMA|WMMA|MI\d|v_dot` — **0 совпадений**; `ISA1010` — 4115/4115; `WS32` — 4115/4115, `WS64` — 0. MAC-only в цифрах: `v_fma`/`v_pk_fma`-потоки, `ArithmeticUnitCompatible = VALU`.
+- Суффиксы: `_SB_` (single-buffer) — 1913, `_HHS_/_BHS_` — 1385, остальное `_GB_`-дубли.
+- Топ macro-tile: `128×128×16` (433), `128×64×16` (306), `64×64×8` (284), `128×128×8` (257), `64×64×16` (244); `DepthU` почти всегда 8/16/32.
+- Примеры победителей (`library.rows[0].library.table`, ключ `[FreeA,FreeB,Bound]`):
+  - Квадрат 4096 SS `Ailk_Bljk`, ключ `[4096,4096,4096]` → idx `1077937928` (`SB`) + `1077938294` (`GB`-дубль): `MT128x128x8`, TT `[8,16]`, WG `[16,8,1]`, DU 8, GSU 1, SK 0, PK 0, WGM 1, stagger 32/SUS128, GLVWA4/GLVWB4.
+  - Квадрат 4096 HH_HPA → idx `1077937380/88`: `HHS_BH_MT128x128x16`, DU 16, GLVW 8 (шире SS — fp16 пакуется), WGM 1.
+  - LLM-формы SS: `[1024,4096,4096]` → idx `1077938197` (`MT256x64x8`, GSU **4**, WG `32_4_1`); `[2048,4096,4096]` → тот же `1077937928` (переиспользование); `[4096,1024,4096]` → idx `1077937943` (`MT128x64x8`, TT `[8,8]`, **WGM 4**).
+  - LLM HH_HPA `[1024,4096,4096]` → idx `1077937402`: `HHS_BH_MT128x256x16`, WGM **8**.
+  - GEMV/skinny: ключей `[32,4096,4096]` / `[16,4096,4096]` **нет ни в одной tuned-таблице** — количественное обоснование трека B2.
+- HH-оверрайд (`tensile_overrides/gfx1010_hh.csv`) выбирает raw `1077937125/96/97` для n=1024/2048/4096; индексы build-local (`raw = -solution_index - 10` на этой сборке, см. `.rocmlibs/list_solutions.py`), непереносимы на другой релиз.
+- Полный разбор SS-победителя 4096 (idx 1077937928): MT `[128,128,1]` + TT `[8,16]` (128 FMA на тред на K-итерацию) + WG `[16,8,1]` (128 тредов = 4×wave32); `K1…DU8`; векторизация `GLVWA4/GLVWB4/GRVW4/VW4` (128-битные `buffer_load_dwordx4`); `SB` single-buffer (двухбуферность не влезла бы в LDS 64 КБ/CU при MT128×128); `GSU1/SK0/PK0` всё выкл (для LLM-хвостов — первые ручки); `WGM1` (для N≫M выигрывают WGM 4–8); `SU32/SUS128`; `PGR1/PLR1`; предикат `hardwarePredicate: TruePred` + `TypesEqual [Float×4]`, `ArithmeticUnit VALU`.
+
+### 18.2. Пошаговый план B1 (исполняемый)
+Принцип: **не тащим бинарники, тащим конфиги** → генерируем под gfx1010 своим Tensile → мержим → валидируем.
+- **Шаг 0. Заморозка и бэкап (15 мин):** проверить 279 файлов в library + сток; снапшот `robocopy D:\Ai_Progs\rocm-sdk\bin\rocblas D:\Ai_Progs\rocm-sdk\bin\rocblas.2026-11-25 /MIR /XD logs`. Установка новых библиотек — **только заменой целиком** в пустой каталог (урок §0b).
+- **Шаг 1. Парсер MAC-решений → стартовый TensileLogic (1–2 ч, CPU-only):** `D:\Ai_Progs\Zluda\b1\parse_mac.py` — читает все `*_gfx1010.dat` через msgpack, отбирает `ISA1010` без `MI/MFMA/WMMA` (ждём 4115/4115), выгружает таблицы в `seed_<Type>_<trans>.csv`, генерирует TensileLogic YAML-скелет + LLM-сетку, печатает топ-10 macro-tile и ключи без покрытия (кандидаты: все `M≤64`, часть `K>8192`). Контроль: воспроизвести 5 имён из §18.1 бит-в-бит.
+- **Шаг 2. Суженное tuning-пространство (фиксируем до GPU):**
+  - LLM-prefill: M ∈ {512,1024,2048,4096}, N ∈ {1024,2048,4096,8192,11008}, K ∈ {1024,2048,4096,8192,16384}, batch ∈ {1,4}; трансы `Ailk_Bljk`/`Alik_Bljk` + NN/NT.
+  - GEMV/skinny (B2-задел): M ∈ {1,2,4,8,16,32}, N=K=4096 (+4096×11008).
+  - SD UNet (D4-задел): M=N ∈ {64,128,256,512}, K ∈ {1152,2304,4608,9216}.
+  - Квадраты-регрессия 1024/2048/4096 (якоря §0b: 7.81/6.68/4.21).
+  - ForkParameters: MacroTile 6 шт + DepthU [8,16,32] + GLVW [4,8] (HH; SS=4) + GSU [1,4] + StreamK [0,1] + PersistentKernel [0,1] + WGM [1,4,8] + StaggerU [0,32] ≈ 1700 комбинаций/проблему → после отсечения (LDS/VGPR gfx1010) ~300–600. Зафиксировать: `MatrixInstruction: False`, `WavefrontSize: 32`, `KernelLanguage: Assembly`, `ISA: [1010]`, PGR/PLR=1.
+- **Шаг 3. Тулчейн и версия Tensile (30–60 мин, без GPU):** клонировать rocBLAS ровно 7.1.1 (`ROCm/rocm-libraries --branch 7.1.1`), взять Tensile по submodule-указателю (ожидаем 7.1.x) — иначе формат `.dat`/`.co` не совпадёт с `rocblas.dll` (риск R1). Tensile апстрим Linux-first: сначала проба нативного Windows-пути (build-дерево tuned-пакета `D:/rocm/...` намекает, что так и собрано), запасной — WSL2/Linux с той же картой.
+- **Шаг 4. Генерация → бенчмарк → LibraryLogic → merge (GPU-этап):** генерация исходников `--architecture gfx1010`, сборка hipcc бокса `-j 16`, бенчмарк ТОЛЬКО суженной сетки холодным протоколом, слияние LibraryLogic + финальный merge `.dat`/`.co`. Установка — вычисткой каталога целиком + `Copy-Item`, бэкап `robocopy /MIR` до/после.
+- **Шаг 5. Валидация (холодный протокол, урок §2):** фиксация sclk/mclk (`bench/gpu_clocks.py`, пауза ≥20 с), данные только `torch.randn` (+12% ложного прироста на нулях — доказано). Допуски: квадраты регресс <1% от 7.81/6.68/4.21, цель +8–15% на LLM-формах; 4096 HH ≥14.4 холодный, цель →16.7; GEMV не хуже 252/302 ГБ/с (m=1), цель 70–80% от 448 ГБ/с; fp32 err ≤1.1e-4, K-loop 68.36 на месте; каждый замер — JSON через `common.save_report` с `protocol`. Откат: снять `tensile_overrides` env или `robocopy` бэкапа + DLL из `rocblas.2026-11-25`.
+- **Первый шаг на сегодня (без GPU, ~1 ч):** написать `b1\parse_mac.py`, выгрузить seed-CSV, сверить 5 имён из §18.1.
+
+### 18.3. Ресурсы, зависимости, риски
+- Диск: рабочая копия TensileLab 30–50 ГБ (свободно 393 ГБ — ок). GPU-время: ~300–600 конфигов × ~40 ключей × 5–15 с ≈ **15–60 ч на тип данных**; порядок SS → HH_HPA → HH; I8I-gfx1010 отдельно (tuned-базы нет). Two-Stage (грубая сетка → топ-20 → добор) режет время в 3–5 раз (§11).
+- Зависимости: Tensile строго по submodule-коммиту rocBLAS 7.1.1; hipcc HIP 7.16 + comgr 3.4.0; Python 3.11 + msgpack/pyyaml; наши бенчи + `tensile_overrides/{README.md,gfx1010_hh.csv}` + `.rocmlibs/list_solutions.py`.
+- Риски: R1 версионированный формат `.dat`/`.co` (митигация — тот же Tensile + проверка загрузки + бэкап пары dll+library); R2 build-local raw-индексы (перегенерировать CSV после мержа); R3 троттлинг (только холодные + медиана + шаффл порядка); R4 смешивание library (только замена целиком); R5 Tensile-на-Windows (проба → WSL2 запасной); R6 нулевые данные врут (только randn + seed); R7 потолок физики без матричных юнитов (якоря успеха заранее, дальше B2/B3).
+- Единственный внешний источник: README Tensile ([ROCm/Tensile](https://github.com/ROCm/Tensile)); точный коммит — из submodule-указателя rocBLAS 7.1.1, не угадывать.
