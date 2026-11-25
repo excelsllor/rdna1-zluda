@@ -213,7 +213,17 @@ GEMM/автотюн/квант: rawkward (2609.24628 — потери CUDA→HIP
 
 ## 12. Ginkgo CUDA→HIP (arXiv:2006.14290, 2020)
 
-Классический testimonial портирования sparse-линейной алгебры (Coo/Csr/Ell/Hybrid, solvers) с CUDA на HIP. Нам полезны 4 вещи: (1) паттерн «common»-папки — общий код + arch-конфиг (warp size, launch_bounds) отдельно под бэкенд — валидирует наш A3-свитч и macro-dispatch; (2) их реализация subwarp cooperative groups поверх `__shfl_xor`/`__ballot`+маска (Size/Rank/LaneOffset/Mask, 32 vs 64 бит lane_mask) — прямой образец для наших shuffle/DPP-фолбэков и починки WGP-масок; (3) workflow hipify-скрипт + ручные правки + статистика портирования — образец для нашей HIPIFY-сверки покрытия (раздел 8); (4) сравнение perf HIP vs CUDA из одной кодовой базы — методология для наших roofline-гейтов D1. Sparse-фокус перекликается с нашим SpMV-пунктом (раздел 7).
+Классический testimonial портирования sparse-линейной алгебры (Coo/Csr/Ell/Hybrid, solvers) с CUDA на HIP. Нам полезны 4 вещи: (1) паттерн «common»-папки — общий код + arch-конфиг (warp size, launch_params) отдельно под бэкенд — валидирует наш A3-свитч и macro-dispatch; (2) их реализация subwarp cooperative groups поверх `__shfl_xor`/`__ballot`+маска (Size/Rank/LaneOffset/Mask, 32 vs 64 бит lane_mask) — прямой образец для наших shuffle/DPP-фолбэков и починки WGP-масок; (3) workflow hipify-скрипт + ручные правки + статистика портирования — образец для нашей HIPIFY-сверки покрытия (раздел 8); (4) сравнение perf HIP vs CUDA из одной кодовой базы — методология для наших roofline-гейтов D1. Sparse-фокус перекликается с нашим SpMV-пунктом (раздел 7).
+
+## 10. llama.cpp-баттл: OmniCoder-9B-Q4_K_M, 3 бэкенда (2026-11-25)
+
+Модель `D:\models_llm\Tesslate\OmniCoder-9B-GGUF\omnicoder-9b-q4_k_m.gguf` (5.34 ГБ), свежий master (5a09582), `-ngl 99`, pp512 + tg128.
+
+| Бэкенд | pp512, t/s | tg128, t/s | Примечание |
+|---|---|---|---|
+| Vulkan (build-vulkan, SDK 1.4.357) | 311.76 ± 31.52 | 45.76 ± 4.20 | warp 32, fp16:1, int dot: 0, matrix cores: none — как и предсказывал разбор §10 (удалён) |
+| HIP (build-hip, ROCm 10.1, gfx1010) | — | — | собирается; падение на `GGML_CUDA_FA_QUANTS` кавычках → локальный патч `common.cmake` (forced `-include`), затем `llvm-ar`, затем mmvq-шаблоны |
+| CUDA под ZLUDA (3-й вариант) | — | — | ждёт CUDA Toolkit 11.8 (качается); затем сборка CUDA-бэкенда + запуск через `run-zluda.cmd` (свои ядра FA llama.cpp через наш PTX-путь) |
 
 ## 17. A-бэклог из исследований §3–§12 (сводка 2026-11-24)
 
