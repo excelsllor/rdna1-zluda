@@ -36,6 +36,11 @@ git clone --recursive --depth 1 --branch v7-preview.21 https://github.com/vosen/
 git apply local-patches\zluda-rdna1-gfx1010.patch
 ```
 
+The patch is the diff of `rdna1-gfx1010` against the `v7-preview.21` tag, kept
+as UTF-8/LF and never containing itself. Regenerate it after source changes with
+`tools\export_patch.ps1` and validate it with `tools\check_patch.ps1`;
+`tools\install_hooks.ps1` installs the same check as a pre-push hook.
+
 Verify that the LFS files are real (not 132-byte stubs):
 
 - `llvm_zluda\src\device-libs\ockl.bc` starts with `BC`
@@ -93,8 +98,11 @@ Staging:
 3. Back up the stock `rocblas.dll` and `rocblas\library`.
 4. Replace `rocblas.dll` with the 7.1.1 dll from the tuned package and put the
    package's `library` contents into `<runtime>\bin\rocblas\library`.
-5. Verify: `run-zluda.cmd cuda_check.exe` — every line must be `OK`
-   (`nvapi` reports “Library check not implemented” and is informational).
+5. Verify: `run-zluda.cmd target\release\cuda_check.exe` — every line must be
+   `OK` (`nvapi` reports “Library check not implemented” and is informational).
+   `cuda_check.exe` is produced by `cargo xtask zip --release`; when it is not
+   built, `run-zluda.cmd venv\Scripts\python.exe smoke\torch_check.py` performs
+   the same runtime checks (device, matmul for fp32/fp16/bf16, MLP).
 
 Notes:
 
@@ -123,18 +131,26 @@ Triton must produce PTX, not NVIDIA SASS; point it at ZLUDA's `ptxas.exe` stub
 
 ## 6. Environment variables and launchers
 
-`run-zluda.cmd` sets:
+`run-zluda.cmd` derives every path from the repository root:
 
 ```bat
-set HIP_PATH=<runtime root>
+rem all paths are relative to the repository root
+set HIP_PATH=<repo>\hip
 set HIP_VISIBLE_DEVICES=0
 set ZLUDA_CC=8.6
-set TRITON_PTXAS_PATH=target\release\ptxas.exe
+set TRITON_PTXAS_PATH=<repo>\target\release\ptxas.exe
 set TRITON_CACHE_DIR=<repo>\.triton_cache
 set TORCHINDUCTOR_CACHE_DIR=<repo>\.inductor_cache
-set PATH=target\release;<runtime root>\bin;%PATH%
-target\release\zluda.exe -- %*
+set PATH=<repo>\target\release;%HIP_PATH%\bin;%PATH%
+<repo>\target\release\zluda.exe -- %*
 ```
+
+Every variable is only set when it is not already defined, so a different cache
+location can be selected in the environment before the launcher runs. The HIP
+runtime always comes from the repository (`<repo>\hip`); set `ZLUDA_HIP_PATH`
+before calling the launcher to use another installation (a stale system-wide
+`HIP_PATH` is intentionally ignored). The Visual Studio environment is located
+with `vswhere` (set `VS` to override) and is optional at run time.
 
 Important:
 
@@ -190,7 +206,8 @@ torch._C._set_cublas_allow_fp16_accumulation(True)  # selects packed HH kernels
 
 Verified with ComfyUI 0.45.0 and a separate Python 3.12 venv
 (`venv-comfy`, `torch==2.7.1+cu118`, `torchvision==0.22.1+cu118`,
-`triton-windows==3.3.1.post21`); the native ROCm venv is left untouched.
+`triton-windows==3.3.1.post21`); the native ROCm venv is left untouched. The
+exact package set is recorded in [`comfy-freeze.txt`](comfy-freeze.txt).
 
 ```bat
 rem base mode, no custom nodes (most reliable)
@@ -198,10 +215,13 @@ start-comfy.cmd
 
 rem full mode with custom nodes (UTF-8 is required: some nodes raise
 rem ImportError messages containing emoji and crash a cp1251 console)
-set PYTHONUTF8=1
-set PYTHONIOENCODING=utf-8
-comfy-zluda-nodes.cmd
+start-comfy-nodes.cmd
 ```
+
+The launchers are repository-relative; set `COMFY_DIR` to the ComfyUI checkout
+and `COMFY_PYTHON` to the ComfyUI venv Python when your layout differs.
+`comfy-zluda.cmd`/`comfy-zluda-nodes.cmd` run the same commands in the current
+console without log redirection.
 
 - Both launchers use `--use-pytorch-cross-attention` (math SDPA),
   `--force-fp16`, `--disable-smart-memory`, `--gpu-only`,
@@ -226,12 +246,16 @@ comfy-zluda-nodes.cmd
   `extra_model_paths.yaml` entries (`checkpoints`, `diffusion_models`,
   `text_encoders`, `loras`, `vae`, ...) at the existing model root. The
   ZLUDA instance then shares the same checkpoints, GGUF files and LoRAs.
+- `tools\install_auto.py` installs the `zluda_ops_auto` custom node. It patches
+  `F.linear` (Triton GEMV for inference M<=8, bf16 emulation) and causal SDPA
+  after PyTorch has configured its allocator. Use the custom-nodes launcher;
+  set `ZLUDA_OPS_DISABLE=1` to roll back. See `INTEGRATION.md`.
 - If `torch.cuda.is_available()` starts hanging and even a plain HIP
   `hipStreamCreateWithFlags` blocks, the AMD driver is wedged (usually after
-  force-killing a process during CUDA init). Restart the display device, e.g.
-  `pnputil /restart-device "<GPU instance id>"` from an elevated shell, or
-  reboot. Never force-kill ComfyUI while it is initializing CUDA unless
-  necessary.
+  force-killing a process during CUDA init). Restart the display device with
+  `gpu_reset.ps1` from an elevated PowerShell (pass `-InstanceId` for another
+  GPU; see `Get-PnpDevice -Class Display`), or reboot. Never force-kill
+  ComfyUI while it is initializing CUDA unless necessary.
 
 ## 8. Validation and benchmarks
 
@@ -244,6 +268,27 @@ run-zluda.cmd venv\Scripts\python.exe bench\fp16_acc.py
 run-zluda.cmd venv\Scripts\python.exe bench\triton_flash_canon.py
 run-zluda.cmd venv\Scripts\python.exe bench\math_attn_fb.py
 run-zluda.cmd venv\Scripts\python.exe smoke\flex_attn.py
+run-zluda.cmd venv\Scripts\python.exe bench\roofline.py
+run-zluda.cmd venv\Scripts\python.exe bench\regression.py
+run-zluda.cmd venv\Scripts\python.exe bench\gemv.py
+run-zluda.cmd venv\Scripts\python.exe bench\stage1.py
+run-zluda.cmd venv\Scripts\python.exe bench\flash_pack.py
+run-zluda-auto.cmd venv\Scripts\python.exe smoke\auto_test.py
+run-zluda.cmd venv\Scripts\python.exe bench\fp16_ux.py
+run-zluda.cmd venv\Scripts\python.exe bench\monitor.py --seconds 3
+run-zluda.cmd venv\Scripts\python.exe bench\rocblas_gap.py --n 4096
+venv\Scripts\python.exe bench\gpu_clocks.py --seconds 3
+run-zluda.cmd venv\Scripts\python.exe bench\fa_mask.py --s 512 --bench
+run-zluda.cmd venv\Scripts\python.exe bench\fa_dropout.py --s 256 --bench
+run-zluda.cmd venv\Scripts\python.exe bench\fa_window.py --s 512 --bench
+run-zluda.cmd venv\Scripts\python.exe bench\gemv_m32.py --n 4096 --k 4096 --mvec
+run-zluda.cmd venv\Scripts\python.exe bench\conv.py --quick
+run-zluda.cmd venv\Scripts\python.exe bench\conv_fp16.py --quick
+run-zluda.cmd venv\Scripts\python.exe bench\miopen_db.py
+run-zluda.cmd venv\Scripts\python.exe bench\flash_decode.py --quick
+run-zluda.cmd venv\Scripts\python.exe bench\quant.py --quick
+run-zluda.cmd venv\Scripts\python.exe bench\quant_prefill.py --quick
+run-zluda.cmd venv\Scripts\python.exe bench\fused.py --quick
 ```
 
 Expected reference numbers are in `RESULTS_RDNA1.md`.
@@ -261,6 +306,17 @@ Expected reference numbers are in `RESULTS_RDNA1.md`.
   and `TRITON_PTXAS_PATH` to ZLUDA's `ptxas.exe`.
 - **Triton: undefined `__zluda_ptx_impl_ldmatrix_m8n8_x2_trans_b16`**: the
   `llvm_zluda` IR shim must be present (included in this tree).
+- **Triton fails in `load_binary` with `Triton Error [CUDA]: error`**: check
+  that `target\release\ptxas.exe` exists; rebuild it with
+  `build-env.cmd cargo build --release -p ptxas`. Triton uses this stub to
+  forward PTX to ZLUDA instead of producing NVIDIA SASS.
+- **No clocks/power telemetry**: ZLUDA NVML reports `NotSupported`, the Windows
+  ROCm 10.1 packages ship no rocm-smi/amd-smi, and the ADL API of the Adrenalin
+  driver returns `ADL_ERR_NOT_SUPPORTED` for its live status calls (the adapter
+  itself is visible; see `bench/gpu_clocks.py`). Utilization/VRAM are available
+  through Windows performance counters. Keep measurements comparable by using
+  the built-in protocol (random data, warmup, median of shuffled rounds — see
+  `bench/common.py`) and a fixed driver performance profile.
 - **`cudaErrorSymbolNotFound` with PyTorch**: you are using a cu128+ wheel
   (SASS only). Use `cu118`.
 - **`cublasLtMatmulAlgoGetHeuristic` / `cublasLtMatmulDescCreate` errors**:
@@ -280,5 +336,29 @@ Expected reference numbers are in `RESULTS_RDNA1.md`.
   `v7-preview.21`.
 - `RESULTS_RDNA1.md` — measurements and ZLUDA vs native ROCm comparison.
 - `ROADMAP.md` — priorities, stages, acceptance metrics.
-- `bench/`, `smoke/` — benchmark and validation scripts.
+- `bench/`, `smoke/` — benchmark and validation scripts; `smoke/local/` holds
+  machine-specific experiment scripts and is not committed.
+- `zluda_ops/` — Python ops: SDPA-compatible causal flash attention (GQA
+  support) and a bf16→fp32 GEMM emulation helper.
+- `tools/` — `export_patch.ps1`/`check_patch.ps1` (patch tooling) and the
+  ComfyUI auto-op installer.
 - `build-env.cmd`, `run-zluda.cmd` — build/run helpers.
+
+### Tensile HH override
+
+`run-zluda.cmd` applies `tensile_overrides/gfx1010_hh.csv` through
+`ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH` and sets `ROCBLAS_USE_HIPBLASLT=0`.
+It targets HH (fp16 in/out and fp16 compute) square shapes 1024/2048/4096 and
+uses kernels already present in the tuned rocBLAS 7.1.1 library:
+
+| n | default HH | override |
+|---|---|---|
+| 2048 | ~9.5 TF | **17.94 TF** |
+| 4096 | ~12.1 TF | **16.73 TF** |
+
+The profile is build-local and is ignored with a warning if the indices do
+not match the installed rocBLAS. Remove the file or unset the variable to
+roll back. It only matches when PyTorch fp16 accumulation is explicitly
+enabled (`torch._C._set_cublas_allow_fp16_accumulation(True)`); HPA/SS lines
+are intentionally not included. Use random data for measurements: zeros,
+ones and uninitialized buffers are not representative.
