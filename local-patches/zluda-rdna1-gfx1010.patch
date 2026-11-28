@@ -2224,7 +2224,7 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..0297697160aab513098a828e8b78250eebeecca4
+index 0000000000000000000000000000000000000000..e5a19ae080f6214c81747d27ee3e001f5ce1b7fe
 --- /dev/null
 +++ b/ROADMAP.md
 @@ -0,0 +1,709 @@
@@ -2248,7 +2248,7 @@ index 0000000000000000000000000000000000000000..0297697160aab513098a828e8b78250e
 +(sgemv), `COMPAT_MATRIX` (-fa 1 + software-fallback MMA PR #551),
 +`ENGINE_COMPARISON` (графы, llama.cpp), `INTEGRATION`, `ROADMAP`
 +(bf16-emul), `ROADMAP_ECOSYSTEM` (RNN fallback).
-+Дополнительно сделано: GPTQ/AWQ-распаковка (`unpack_gptq_int4`/`unpack_awq_int4`, selftest 6e-5), GPU-CI (`bench/regression_gate.py` + `tools/run_gpu_ci.ps1`, PASS, baseline 10 метрик), HIP-GEMV harness (`bench/hip_gemv_proto.py`), метка «sdpa (fast off)» в rematrix.
++Закрыто вечером 28.11: P0 safe-run (`tools/safe-run.ps1`, `tools/doctor.ps1`; preflight+watchdog проверены end-to-end), CPU pre-commit (`tools/pre_commit_cpu.ps1` + хук, PASS), GPU-гейт без --update (36 проверок, 0 регрессий, PASS), фикс багов watchdog и rematrix-пайплайна; доки приведены к артефактам. Осталось: llama.cpp FA/MMQ-эксперименты, torch.compile decode, проводка fused QKV/GQA, ComfyUI e2e, MIOpen RNN, загрузчик GPTQ/AWQ, телеметрия/профайлер.\nДополнительно сделано: GPTQ/AWQ-распаковка (`unpack_gptq_int4`/`unpack_awq_int4`, selftest 6e-5), GPU-CI (`bench/regression_gate.py` + `tools/run_gpu_ci.ps1`, PASS, baseline 10 метрик), HIP-GEMV harness (`bench/hip_gemv_proto.py`), метка «sdpa (fast off)» в rematrix.
 +Топ-приоритеты из аудита: P0 стабилизация драйвера/safe-run;
 +P1 llama.cpp FA/MMQ, torch.compile decode, проводка fused QKV/GQA,
 +ComfyUI e2e, MIOpen RNN, GPTQ/AWQ, профайлер+GPU-CI.
@@ -15509,10 +15509,10 @@ index 0000000000000000000000000000000000000000..6095e5692d477ae01e8c69cf7a3f0c0b
 +  SDPA-бэкенды при импорте.
 diff --git a/docs/AGENT_AUDIT_REPORT_V2.md b/docs/AGENT_AUDIT_REPORT_V2.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..a625ccee51d2bc0d20f6ead998c09b740cb239dd
+index 0000000000000000000000000000000000000000..b1e07fb00347ee4e9ab4cbe511fb9e0cb9486d2f
 --- /dev/null
 +++ b/docs/AGENT_AUDIT_REPORT_V2.md
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,172 @@
 +# Повторный агентный анализ ZLUDA/RDNA1 (round 2, 2026-11-28)
 +
 +Метод: 6 discovery-агентов + 7-й верификатор; проверка по HEAD `b341756`, диффу
@@ -15660,6 +15660,31 @@ index 0000000000000000000000000000000000000000..a625ccee51d2bc0d20f6ead998c09b74
 +- `bench/regression_gate.py`: порог по умолчанию 0.714 (fail при >+40%), shim-статусы попадают в `checks`, отчёт содержит gpu/protocol/metrics_source.
 +- `bench/infra_probe.py`: честная проверка pinned (`t.is_pinned()`), тавтология `or True` убрана; ожидаемо probe станет 20/25 до реализации pinned (документируется).
 +- Доки: `RESULTS_RDNA1.md`/`BEFORE_AFTER.md` 12/12→18/18; `PHASE2_KERNELS.md` числа приведены к JSON-диапазону; `LLAMACPP_VULKAN_VS_ZLUDA.md` про -fa 1 и soft-MMA; `RDNA1_BUILD_AND_USAGE.md` ComfyUI = startup-only; `ROADMAP.md` CI-строка PARTIAL; `ROADMAP_ECOSYSTEM.md` flash_attn/xformers shim → WORKS (fixed).
++
++
++## Закрыто после round-2 (2026-11-28, вечер)
++
++- **P0 safe-run:** `tools/safe-run.ps1` (preflight CUDA-init с таймаутом, safe env
++  `ZLUDA_AUTO_OPS=1` + llama.cpp graph/PDL off, запуск через `run-zluda.cmd`,
++  kill-only watchdog со stall-детектом, проброс кода возврата workload,
++  recovery-подсказки) и `tools/doctor.ps1` (диагностика драйвера/окружения,
++  без PnP-restart). Проверено end-to-end: preflight OK → workload через watchdog
++  → exit 0; попутно исправлены баги watchdog (`[int][bool]` для switch,
++  коллизия лог-файла с выводом workload).
++- **P1 CPU pre-commit:** `tools/pre_commit_cpu.ps1` + `tools/install_pre_commit.ps1`
++  (патч-чек, py_compile zluda_ops/bench/tools, `gptq_selftest`, roundtrip
++  `auto.install()/uninstall()`, валидность `gate_baseline.json`). Прогон: PASS,
++  хук установлен.
++- **P1 GPU-гейт:** порог +40%, shim-статусы в checks, gpu/protocol/metrics_source
++  в отчёте; проверка без `--update`: 36 проверок, 0 регрессий, PASS.
++- **Доки:** rematrix-пайплайн восстановлен (литералы убраны, метка «sdpa (fast
++  off)» и числа вернулись); 12/12→18/18; PHASE2-числа; -fa 1/soft-MMA;
++  ComfyUI startup-only; ROADMAP CI = PARTIAL; shim-строки в ROADMAP_ECOSYSTEM.
++
++Осталось открытым (приоритеты из §7): llama.cpp non-TC PTX/`FORCE_CUBLAS` для Q4
++(требует reboot-ready экспериментов), torch.compile decode, проводка fused
++QKV+GQA в слой, ComfyUI e2e 704×704, MIOpen RNN, загрузчик GPTQ/AWQ-чекпойнта,
++телеметрия median/MAD и профайлер.
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..8cfc80d44e853c645973fbb647f78da184b92fc3
@@ -20441,6 +20466,71 @@ index 0000000000000000000000000000000000000000..91d50efef6484670a55e3220d2d9fcd3
 +} finally {
 +    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 +}
+diff --git a/tools/doctor.ps1 b/tools/doctor.ps1
+new file mode 100644
+index 0000000000000000000000000000000000000000..acc1c020ee549bc4622260242770caebc82344b8
+--- /dev/null
++++ b/tools/doctor.ps1
+@@ -0,0 +1,59 @@
++# Doctor / recovery helper for the ZLUDA/RDNA1 stack.
++#
++# Prints the state of the GPU driver, the ZLUDA/HIP environment and the common
++# failure modes, and gives concrete recovery steps. Read-only by default; use
++# -ResetCudaInit to terminate stuck python/zluda processes (never restarts the
++# driver - that crashed Windows on 2025-11-25).
++param([switch]$ResetCudaInit)
++
++$repo = Split-Path -Parent $PSScriptRoot
++$py = Join-Path $repo "venv\Scripts\python.exe"
++
++Write-Host "=== GPU / driver ==="
++Get-PnpDevice -Class Display -ErrorAction SilentlyContinue |
++    Where-Object { $_.FriendlyName -match 'Radeon' } |
++    Select-Object FriendlyName, Status, Problem | Format-Table -AutoSize
++
++Write-Host "=== ZLUDA environment ==="
++Write-Host ("repo:      " + $repo)
++Write-Host ("HIP_PATH:  " + (Join-Path $repo "hip"))
++Write-Host ("torch:     " + (& $py -c "import torch;print(torch.__version__)" 2>$null))
++Write-Host ("triton:    " + (& $py -c "import triton;print(triton.__version__)" 2>$null))
++
++Write-Host "=== stuck processes ==="
++$stuck = Get-Process python, zluda -ErrorAction SilentlyContinue |
++    Where-Object { $_.StartTime -gt (Get-Date).AddHours(-6) }
++$stuck | Select-Object Id, ProcessName, StartTime | Format-Table -AutoSize
++if ($ResetCudaInit) {
++    foreach ($p in $stuck) {
++        if ($p.ProcessName -in @("python", "zluda")) {
++            try { Stop-Process -Id $p.Id -Force; Write-Host "killed $($p.ProcessName) $($p.Id)" } catch { }
++        }
++    }
++}
++
++Write-Host "=== CUDA init check (60 s timeout) ==="
++$probe = Join-Path $env:TEMP "doctor_probe.py"
++Set-Content -Path $probe -Encoding ascii -Value "import torch;print('cuda:',torch.cuda.is_available())"
++$log = Join-Path $env:TEMP "doctor_probe.log"
++$p = Start-Process -FilePath (Join-Path $repo "run-zluda.cmd") -ArgumentList @($py, $probe) `
++    -PassThru -WindowStyle Hidden -RedirectStandardOutput $log `
++    -RedirectStandardError (Join-Path $env:TEMP "doctor_probe.err")
++$p | Wait-Process -Timeout 60 -ErrorAction SilentlyContinue | Out-Null
++if (-not $p.HasExited) {
++    Get-Process python, zluda -ErrorAction SilentlyContinue |
++        Where-Object { $_.StartTime -gt (Get-Date).AddMinutes(-3) } | Stop-Process -Force
++    Write-Host "CUDA INIT: HUNG -> the driver is wedged. Reboot is the only reliable fix."
++    Write-Host "  (The desktop can stay usable while HIP/ZLUDA init hangs; PnP may still report OK.)"
++} else {
++    Get-Content $log -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" }
++}
++
++Write-Host ""
++Write-Host "Common failure modes:"
++Write-Host "  * raw PyTorch SDPA fast backends -> 'unspecified launch failure' + driver wedge."
++Write-Host "    Always use zluda_ops.auto (tools\safe-run.ps1 sets ZLUDA_AUTO_OPS=1)."
++Write-Host "  * llama.cpp -fa 1 / Q4_K_M MMQ -> named symbol not found / MMQ hang."
++Write-Host "    Use the custom compute_86-PTX build, F16, -fa 0, GGML_CUDA_DISABLE_GRAPHS=1."
++Write-Host "  * docker/cudaCheck 'no healthy Radeon' -> app-local MSVC runtime; use run-zluda.cmd env."
++Write-Host "Recovery order: wait 2-5 min (sometimes recovers) -> normal reboot -> do not PnP-restart the GPU."
 diff --git a/tools/export_patch.ps1 b/tools/export_patch.ps1
 new file mode 100644
 index 0000000000000000000000000000000000000000..80d9276ba1f57dc1ff80f00c1be791e392add37b
@@ -20496,7 +20586,7 @@ index 0000000000000000000000000000000000000000..80d9276ba1f57dc1ff80f00c1be791e3
 +"exported $Output ($($bytes.Length) bytes) from $Base..HEAD"
 diff --git a/tools/gpu_watchdog.ps1 b/tools/gpu_watchdog.ps1
 new file mode 100644
-index 0000000000000000000000000000000000000000..b71d08980d5efe7a95fd31ed62ee8ebae718e87b
+index 0000000000000000000000000000000000000000..8c22ea60221b77925af567f377018e4c54cfc6de
 --- /dev/null
 +++ b/tools/gpu_watchdog.ps1
 @@ -0,0 +1,125 @@
@@ -20575,9 +20665,9 @@ index 0000000000000000000000000000000000000000..b71d08980d5efe7a95fd31ed62ee8eba
 +    return $false
 +}
 +
-+Write-Watch "START command=$Command log=$LogPath poll=${PollSeconds}s stall=${StallLimit} max=${MaxMinutes}min restart_allowed=$([int]$AllowDriverRestart)"
++Write-Watch "START command=$Command log=$LogPath poll=${PollSeconds}s stall=${StallLimit} max=${MaxMinutes}min restart_allowed=$([int][bool]$AllowDriverRestart)"
 +$proc = Start-Process -FilePath "cmd.exe" `
-+    -ArgumentList '/c', "$Command > `"$LogPath`" 2>&1" `
++    -ArgumentList '/c', "$Command > `"$LogPath.out`" 2>&1" `
 +    -PassThru -WindowStyle Hidden
 +Write-Watch "pid=$($proc.Id)"
 +
@@ -20831,6 +20921,103 @@ index 0000000000000000000000000000000000000000..9fb3fe5ba2807c4dc92eb9038f1f8ed9
 +}
 +[System.IO.File]::WriteAllText($hookPath, $content.Replace("`r`n", "`n"), (New-Object System.Text.UTF8Encoding($false)))
 +"installed patch check in $hookPath"
+diff --git a/tools/install_pre_commit.ps1 b/tools/install_pre_commit.ps1
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ce88d9de5ae9490be4e208ad847860c418b4a18
+--- /dev/null
++++ b/tools/install_pre_commit.ps1
+@@ -0,0 +1,11 @@
++# Install the CPU pre-commit hook (calls tools\pre_commit_cpu.ps1).
++# Existing pre-push hooks (git-lfs + check_patch) are preserved.
++$repo = Split-Path -Parent $PSScriptRoot
++$hook = Join-Path $repo ".git\hooks\pre-commit"
++$content = @'
++#!/bin/sh
++# CPU pre-commit gate for the ZLUDA/RDNA1 repo (installed by tools/install_pre_commit.ps1)
++powershell -NoProfile -ExecutionPolicy Bypass -File "G:/zluda/tools/pre_commit_cpu.ps1" || exit 1
++'@
++Set-Content -Path $hook -Value $content -Encoding ascii -NoNewline
++Write-Host "installed $hook"
+diff --git a/tools/pre_commit_cpu.ps1 b/tools/pre_commit_cpu.ps1
+new file mode 100644
+index 0000000000000000000000000000000000000000..6a8859460f8f3e2e57c6643a121d986c4cfa3501
+--- /dev/null
++++ b/tools/pre_commit_cpu.ps1
+@@ -0,0 +1,74 @@
++# CPU pre-commit gate for the ZLUDA/RDNA1 repo (audit P1).
++#
++# Fast checks that need no GPU: patch validity, Python syntax, the new GPTQ/AWQ
++# round-trip, auto install/uninstall round-trip, and JSON validity of the GPU
++# gate baseline. Wired as .git/hooks/pre-commit by tools/install_pre_commit.ps1.
++$ErrorActionPreference = "Continue"
++$repo = Split-Path -Parent $PSScriptRoot
++$py = Join-Path $repo "venv\Scripts\python.exe"
++$fail = @()
++
++Write-Host "=== pre-commit: patch check ==="
++& (Join-Path $repo "tools\check_patch.ps1") 2>&1 | Select-Object -Last 2 | ForEach-Object { Write-Host "  $_" }
++if ($LASTEXITCODE -ne 0) { $fail += "check_patch.ps1" }
++
++Write-Host "=== pre-commit: py_compile ==="
++$dirs = @("zluda_ops", "bench", "tools") | ForEach-Object { Join-Path $repo $_ }
++$files = foreach ($d in $dirs) {
++    Get-ChildItem $d -Filter *.py -Recurse -ErrorAction SilentlyContinue |
++        Where-Object { $_.FullName -notmatch '\\(results|__pycache__)\\' } | Select-Object -ExpandProperty FullName
++}
++if ($files) {
++    & $py -m py_compile @files 2>&1 | Select-Object -Last 3 | ForEach-Object { Write-Host "  $_" }
++    if ($LASTEXITCODE -ne 0) { $fail += "py_compile" }
++}
++
++Write-Host "=== pre-commit: zluda_ops CPU selftests ==="
++$selftest = @'
++import json, sys
++sys.path.insert(0, r".%REPO%")
++ok = True
++try:
++    from zluda_ops import quant as q
++    r = q.gptq_selftest()
++    print("gptq_selftest:", r)
++    ok = ok and r["gptq_err"] < 1e-3 and r["awq_err"] < 1e-3
++except Exception as exc:
++    print("gptq_selftest FAIL:", type(exc).__name__, exc)
++    ok = False
++try:
++    import zluda_ops.auto as a
++    i1 = a.installed()
++    u = a.uninstall()
++    i2 = a.installed()
++    i3 = a.install()
++    print("auto roundtrip:", i1, u, i2, i3)
++    ok = ok and i1 and u and (not i2) and i3
++except Exception as exc:
++    print("auto roundtrip FAIL:", type(exc).__name__, exc)
++    ok = False
++sys.exit(0 if ok else 1)
++'@
++$selftest = $selftest.Replace("%REPO%", $repo.Replace("\", "\\"))
++$sf = Join-Path $env:TEMP "precommit_selftest.py"
++[System.IO.File]::WriteAllText($sf, $selftest, (New-Object System.Text.UTF8Encoding($false)))
++& $py $sf 2>&1 | ForEach-Object { Write-Host "  $_" }
++if ($LASTEXITCODE -ne 0) { $fail += "zluda_ops selftests" }
++
++Write-Host "=== pre-commit: gate baseline JSON ==="
++$baseline = Join-Path $repo "bench\results\gate_baseline.json"
++if (Test-Path $baseline) {
++    & $py -c "import json,sys;d=json.load(open(r'$baseline'));assert d.get('metrics'),'empty metrics';print('baseline metrics:',len(d['metrics']))" 2>&1 |
++        ForEach-Object { Write-Host "  $_" }
++    if ($LASTEXITCODE -ne 0) { $fail += "gate_baseline.json" }
++} else {
++    Write-Host "  (no baseline yet - skipped)"
++}
++
++Write-Host ""
++if ($fail.Count -eq 0) {
++    Write-Host "PRE-COMMIT: PASS"
++    exit 0
++}
++Write-Host ("PRE-COMMIT: FAIL -> " + ($fail -join ", "))
++exit 1
 diff --git a/tools/run_cross_backend_rematrix.ps1 b/tools/run_cross_backend_rematrix.ps1
 new file mode 100644
 index 0000000000000000000000000000000000000000..f8c6bd107fb49e30f3543bb48259dfdd9d5afea2
@@ -21110,6 +21297,120 @@ index 0000000000000000000000000000000000000000..1bca6ba241284f5c32cd206618135ee5
 +
 +sys.argv = [str(script)] + sys.argv[2:]
 +runpy.run_path(str(script), run_name="__main__")
+diff --git a/tools/safe-run.ps1 b/tools/safe-run.ps1
+new file mode 100644
+index 0000000000000000000000000000000000000000..7a1d0cc085564090765387b4d61164cee8c097c1
+--- /dev/null
++++ b/tools/safe-run.ps1
+@@ -0,0 +1,108 @@
++# Safe-run wrapper for the ZLUDA/RDNA1 stack (audit P0).
++# Preflight -> safe env -> kill-only watchdog -> recovery hints.
++#
++# Usage:
++#   powershell -NoProfile -ExecutionPolicy Bypass -File tools\safe-run.ps1 -Command "venv\Scripts\python.exe bench\phase2_kernels.py"
++param(
++    [Parameter(Mandatory = $true)][string]$Command,
++    [int]$PreflightTimeoutSec = 90,
++    [int]$StallLimit = 6,
++    [int]$PollSeconds = 20,
++    [switch]$NoWatchdog
++)
++$repo = Split-Path -Parent $PSScriptRoot
++$py = Join-Path $repo "venv\Scripts\python.exe"
++
++function Recovery {
++    Write-Host "Recovery: tools\doctor.ps1 summarises state; wait 2-5 min, then reboot. Do NOT PnP-restart the GPU."
++}
++
++# absolute interpreter so the watchdog can start it from any cwd
++$parts = $Command -split ' ', 2
++if ($parts[0].StartsWith('venv') -and $parts.Count -eq 2) {
++    $Command = "$py " + $parts[1]
++}
++
++Write-Host "SAFE-RUN: preflight"
++$probe = Join-Path $env:TEMP "safe_run_preflight.py"
++Set-Content -Path $probe -Encoding ascii -Value @'
++import sys
++try:
++    import torch
++    ok = torch.cuda.is_available()
++    print("cuda_available:", ok)
++    if ok:
++        x = torch.ones(256, device="cuda")
++        print("sanity_sum:", float(x.sum()))
++        free, total = torch.cuda.mem_get_info()
++        print("free_mb:", round(free / 1024**2))
++    sys.exit(0 if ok else 1)
++except Exception as exc:
++    print("init_error:", type(exc).__name__, str(exc)[:200])
++    sys.exit(1)
++'@
++$pre = Start-Process -FilePath (Join-Path $repo "run-zluda.cmd") -ArgumentList @($py, $probe) `
++    -PassThru -WindowStyle Hidden -WorkingDirectory $repo `
++    -RedirectStandardOutput (Join-Path $env:TEMP "safe_run_preflight.log") `
++    -RedirectStandardError (Join-Path $env:TEMP "safe_run_preflight.err")
++$pre | Wait-Process -Timeout $PreflightTimeoutSec -ErrorAction SilentlyContinue | Out-Null
++if (-not $pre.HasExited) {
++    Get-Process python,zluda -ErrorAction SilentlyContinue |
++        Where-Object { $_.StartTime -gt (Get-Date).AddMinutes(-3) } | Stop-Process -Force
++    Write-Host "SAFE-RUN: FAIL - CUDA init hung (driver wedged -> reboot needed)"
++    Recovery
++    exit 2
++}
++Get-Content (Join-Path $env:TEMP "safe_run_preflight.log") -ErrorAction SilentlyContinue |
++    Select-Object -Last 3 | ForEach-Object { Write-Host "  $_" }
++if ($pre.ExitCode -ne 0) { Write-Host "SAFE-RUN: FAIL - preflight"; Recovery; exit 2 }
++
++$env:ZLUDA_AUTO_OPS = "1"
++$env:GGML_CUDA_DISABLE_GRAPHS = "1"
++$env:GGML_CUDA_PDL = "0"
++$env:ZLUDA_SAFE_RUN = "1"
++
++# The workload must run with the ZLUDA environment (run-zluda.cmd). If the
++# caller passed a bare python command, wrap it in a temp .cmd that calls the
++# launcher; the watchdog then only has to start that .cmd.
++if ($Command -notmatch 'run-zluda') {
++    $bat = Join-Path $env:TEMP ("safe_run_wrap_" + (Get-Date -Format "HHmmssfff") + ".cmd")
++    $lines = @('@echo off',
++               "call `"$repo\run-zluda.cmd`" $Command",
++               'exit /b %ERRORLEVEL%')
++    Set-Content -Path $bat -Value $lines -Encoding ascii
++    $Command = $bat
++}
++Write-Host "SAFE-RUN: launching: $Command"
++$log = Join-Path $env:TEMP ("safe_run_" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".log")
++if ($NoWatchdog) {
++    $inner = "$Command > `"$log`" 2>&1"
++} else {
++    $inner = "powershell -NoProfile -ExecutionPolicy Bypass -File `"$repo\tools\gpu_watchdog.ps1`" " +
++             "-Command `"$Command`" -PollSeconds $PollSeconds -StallLimit $StallLimit > `"$log`" 2>&1"
++}
++$p = Start-Process -FilePath cmd.exe -ArgumentList '/c', $inner -PassThru -WindowStyle Hidden -WorkingDirectory $repo
++$p | Wait-Process -Timeout 3600 -ErrorAction SilentlyContinue | Out-Null
++$rc = 0
++if (-not $p.HasExited) {
++    Get-Process python,zluda -ErrorAction SilentlyContinue |
++        Where-Object { $_.StartTime -gt (Get-Date).AddMinutes(-70) } | Stop-Process -Force
++    $rc = 3
++} else {
++    $rc = $p.ExitCode
++}
++# watchdog exits 0 after a killed/stalled workload: read its log for the truth
++$wd = Get-ChildItem (Join-Path $repo "watchdog") -Filter "watchdog-*.log" -ErrorAction SilentlyContinue |
++    Sort-Object LastWriteTime -Descending | Select-Object -First 1
++if ($wd -and -not $NoWatchdog) {
++    $last = Get-Content $wd.FullName -ErrorAction SilentlyContinue | Select-String "reason=" | Select-Object -Last 1
++    if ($last) {
++        Write-Host "SAFE-RUN: watchdog -> $($last.Line.Trim())"
++        if ($last.Line -match 'exit=(-?\d+)') { $rc = [int]$Matches[1] }
++        if ($last.Line -match 'reason=(stall|killed)') { $rc = 3 }
++    }
++}
++Get-Content $log -ErrorAction SilentlyContinue | Select-Object -Last 8 | ForEach-Object { Write-Host "  $_" }
++Write-Host "SAFE-RUN: exit=$rc log=$log"
++if ($rc -ne 0) { Recovery }
++exit $rc
 diff --git a/zluda/src/impl/driver.rs b/zluda/src/impl/driver.rs
 index d4342e7168a84dcd0329a6073d83163644a56df2..c489cba3f57bdff25ae9b0e07d3f763e4f5157ce 100644
 --- a/zluda/src/impl/driver.rs
