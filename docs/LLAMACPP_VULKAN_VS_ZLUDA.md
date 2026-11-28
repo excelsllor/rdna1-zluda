@@ -54,8 +54,10 @@ decode.
 
 ## Limitations / not yet working on ZLUDA
 
-- `-fa 1` (llama.cpp flash attention): fails in `fattn-mma-f16` kernels
-  (tensor-core/mma path not supported by ZLUDA on RDNA1). Vulkan supports it.
+- `-fa 1` (llama.cpp flash attention): fails with `named symbol not found`.
+  Note: ZLUDA now has a software-fallback MMA for RDNA1 (PR #551), so the
+  earlier explanation "no tensor cores" is outdated; a specific fatnn
+  kernel variant is not translated yet (re-check pending). Vulkan supports it.
 - `Q4_K_M` GGUF: hangs in the quantized MMQ kernels on ZLUDA (watchdog killed
   it after 100 s of no progress; the device itself stayed healthy). F16 works.
 - CUDA graphs and PDL are disabled on the ZLUDA side

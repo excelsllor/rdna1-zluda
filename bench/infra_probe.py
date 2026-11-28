@@ -75,7 +75,7 @@ def main():
         p = torch.empty(4096, dtype=torch.float32, pin_memory=True)
         d = p.cuda(non_blocking=True)
         out = d.cpu()
-        return {"pinned": bool(p.is_pinned()), "ok": bool((out == 0).any() or True)}
+        return {"pinned": bool(p.is_pinned()), "ok": bool(t.is_pinned())}
 
     probe("runtime_pinned_memory", pinned_memory)
 

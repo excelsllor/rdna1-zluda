@@ -64,9 +64,9 @@ model path).
 
 | kernel | result |
 |---|---|
-| GQA KV-reuse decode vs head-per-program | 91.9 vs 122.7 us -> **1.34x**, err 5.6e-5 |
+| GQA KV-reuse decode vs head-per-program | 94.8 vs 117.6 us -> **1.24x** (run-dependent: 1.24-1.34x), err 5.6e-5 |
 | M=1 specialised decode | 84.7 vs 113.8 us -> **1.34x**, err 4.9e-5 (M>1 path now also exact: 6.9e-5) |
-| fused residual+RMSNorm | err 1e-3; 38.4 vs 52.6 us in the bench (1.37x; the kernel itself is ~1 us, the rest is launch overhead) |
+| fused residual+RMSNorm | err 1e-3; 65.8 vs 97.5 us in the latest bench (1.48x; roofline 31.6 us for the kernel; run-dependent) |
 | fused QKV+RoPE+KV-append | q/k/v err 1.8e-3 / 9e-4 / 1e-3 |
 | embedding gather+scale | exact |
 | sampling (Gumbel-max) | greedy exact, top-50 hits 40/40, distribution matches softmax |

@@ -115,7 +115,7 @@ def main():
         for r in zrows:
             lines.append(
                 f"| {r['dtype']} | {r['acc']} | {r['emul']} | {r['quant']} | "
-                f"{{_attn_label(r['attn'])}} | {{r['max_ctx']}} | {{r['prefill']}} | "
+                f"{_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | "
                 f"{r['decode']} | {r['peak_mb']} | {r['fail']} |")
         lines.append("")
 

@@ -36,8 +36,8 @@ blockers fixed.
 | PyTorch dtypes: fp32 / fp16 / fp16-accum / bf16 / bf16-emul | WORKS | measured prefill/decode for all; fp16 accumulation is the best prefill knob; bf16-emul = 5488/29.6 tok/s | regression suite |
 | SDPA backends | MATH only | flash/mem-efficient/cudnn SDPA unavailable; Triton FA + flex attention + flash-decoding provide the fast paths | document; keep dispatch |
 | autograd / training | PARTIAL | Triton FA bwd works; conv fp32-cast gradients work; optimizer paths tested (8-bit AdamW). Full train-step matrix (AMP, gradcheck, quant-aware) not done | phase-1 test suite |
-| flash_attn API shim | PARTIAL | prefill OK (5.1-5.5k tok/s); decode 1.6 tok/s anomaly | fix decode fallback |
-| xformers API shim | PARTIAL | OOM in decode test; prefill path untested at scale | fix OOM |
+| flash_attn API shim | WORKS (decode fixed 2026-11-26) | prefill OK; the 1.6 tok/s decode anomaly was a GQA bug in the shim, fixed by GQA flash-decoding (shim_smoke 4/4); post-fix perf not re-measured | re-measure shim decode |
+| xformers API shim | WORKS (decode fixed 2026-11-26) | OOM was the old fallback path; shim now dispatches GQA decode to flash-decoding (shim_smoke 4/4) | re-measure at scale |
 | bitsandbytes | BLOCKED (excluded) | bnb kernels fail under ZLUDA; substitute: zluda_ops.optim8bit (4.6x faster step) | provide `bitsandbytes` API shim over optim8bit |
 | llama.cpp (custom compute_86-PTX build) | WORKS (F16, fa=0) | full -ngl 99 offload; 6144/3294 prefill, 184 tok/s decode; fa=1 fails (mma.sync); Q4_K_M hangs (MMQ) | fix FA/Q4 or document fallbacks |
 | llama.cpp official CUDA builds | BLOCKED | SASS-only, no PTX/sm_86 -> cannot run on ZLUDA | document (custom build is the path) |

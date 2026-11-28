@@ -159,7 +159,7 @@ run-zluda.cmd venv\Scripts\python.exe bench\regression.py
 | cache-resident load | ~3.1 TB/s | 32 KB working set |
 | clocks / power | unavailable | ZLUDA NVML returns NotSupported |
 
-Regression gate: 12/12 correctness checks pass (matmul fp32/fp16/bf16,
+Regression gate: 18/18 correctness checks pass (matmul fp32/fp16/bf16,
 linear, conv2d, softmax, layernorm, SDPA math). Reference 4096 GEMM:
 fp32 8.16 TF, fp16 6.91 TF, bf16 4.40 TF; math SDPA causal 1.14 TF at 2048.
 
