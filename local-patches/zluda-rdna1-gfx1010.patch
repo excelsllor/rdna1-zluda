@@ -667,7 +667,7 @@ index 0749ad9edbf77d9343230a23373d840d97afab2e..d49ba8d8adeeb38705515a09b7dfbece
 +tools/llamacpp-cuda-old/
 diff --git a/BEFORE_AFTER.md b/BEFORE_AFTER.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a712506ba75fdd70cba45b5d5f26312343ded85
+index 0000000000000000000000000000000000000000..496c445a8321946c574781756d3d80d1fe6d4fe3
 --- /dev/null
 +++ b/BEFORE_AFTER.md
 @@ -0,0 +1,104 @@
@@ -744,7 +744,7 @@ index 0000000000000000000000000000000000000000..9a712506ba75fdd70cba45b5d5f26312
 +| Bias epilogue | separate add 0.028 ms | cublasLt fused 0.877 ms vs GEMM 0.827 ms | fused is correct but not faster |
 +| Residual / GELU | unfused | unfused | 0.907 / 0.883 ms fp32 |
 +| int8 | unsupported | unsupported | `CUBLAS_STATUS_INVALID_VALUE` |
-+| Correctness gate | none | 12/12 checks + JSON reports | roofline/regression suite |
++| Correctness gate | none | 18/18 checks + JSON reports | roofline/regression suite |
 +| Clocks / power | unavailable | unavailable | ZLUDA NVML NotSupported; no rocm-smi on Windows |
 +
 +## What changed
@@ -1394,7 +1394,7 @@ index 933147055e77a5c8a4853830cf401e917237285d..8daf61ed2a625b91e2e5adaed8a8cb46
 +MIT, matching upstream.
 diff --git a/RESULTS_RDNA1.md b/RESULTS_RDNA1.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..20a7a85a9757d88a127f816ccc5fc9bbf0765371
+index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66d908ac83
 --- /dev/null
 +++ b/RESULTS_RDNA1.md
 @@ -0,0 +1,824 @@
@@ -1559,7 +1559,7 @@ index 0000000000000000000000000000000000000000..20a7a85a9757d88a127f816ccc5fc9bb
 +| cache-resident load | ~3.1 TB/s | 32 KB working set |
 +| clocks / power | unavailable | ZLUDA NVML returns NotSupported |
 +
-+Regression gate: 12/12 correctness checks pass (matmul fp32/fp16/bf16,
++Regression gate: 18/18 correctness checks pass (matmul fp32/fp16/bf16,
 +linear, conv2d, softmax, layernorm, SDPA math). Reference 4096 GEMM:
 +fp32 8.16 TF, fp16 6.91 TF, bf16 4.40 TF; math SDPA causal 1.14 TF at 2048.
 +
@@ -2224,7 +2224,7 @@ index 0000000000000000000000000000000000000000..20a7a85a9757d88a127f816ccc5fc9bb
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..7cee53b61fd3905dfd1e646a6dcd1dce82fa6a13
+index 0000000000000000000000000000000000000000..0297697160aab513098a828e8b78250eebeecca4
 --- /dev/null
 +++ b/ROADMAP.md
 @@ -0,0 +1,709 @@
@@ -2297,7 +2297,7 @@ index 0000000000000000000000000000000000000000..7cee53b61fd3905dfd1e646a6dcd1dce
 +| **P2** | Allocator (`PYTORCH_HIP_ALLOC_CONF`), HIP Graphs, offload, gfx1010 runtime stability | **PARTIAL** | OOM/latency/stability | medium | ComfyUI workaround; no full fix |
 +| **P3** | Paged attention / vLLM, prefix caching, speculative decoding | **OPEN** | serving only | high | decide on serving |
 +| **P3** | 8-bit optimizer storage only; bitsandbytes/SmoothQuant int8 kernels rejected | **OPEN** | memory only | high | no int8 units |
-+| **P3** | Distribution (wheels/Docker), CI on GPU, ExLlamaV2/A1111/onnx integrations | **OPEN** | usability | medium | no GPU CI yet |
++| **P3** | Distribution (wheels/Docker), CI on GPU, ExLlamaV2/A1111/onnx integrations | **PARTIAL** | usability | medium | manual GPU gate (tools/run_gpu_ci.ps1, PASS, baseline 10 metrics); automated CI still open |
 +| **Icebox** | SageAttention; int8 GEMM/tensor acceleration (hardware absent); ROCm rollback; Vulkan/OpenCL backend | **REJECTED** | out of scope | — | — |
 +
 +Status keys: **DONE**, **PARTIAL**, **OPEN**, **BLOCKED**, **REJECTED**, and **AUDIT DONE / TEST OPEN**.
@@ -6497,7 +6497,7 @@ index 0000000000000000000000000000000000000000..88664ca2a73075d875ee74ea4d22705c
 +    sys.exit(main())
 diff --git a/bench/infra_probe.py b/bench/infra_probe.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..a8b9d30e7f9bb92c2caadd0d197c8d93a00b4332
+index 0000000000000000000000000000000000000000..50c40e1ce7b820d70ebd1505b2e12bc57bfd5bd7
 --- /dev/null
 +++ b/bench/infra_probe.py
 @@ -0,0 +1,319 @@
@@ -6578,7 +6578,7 @@ index 0000000000000000000000000000000000000000..a8b9d30e7f9bb92c2caadd0d197c8d93
 +        p = torch.empty(4096, dtype=torch.float32, pin_memory=True)
 +        d = p.cuda(non_blocking=True)
 +        out = d.cpu()
-+        return {"pinned": bool(p.is_pinned()), "ok": bool((out == 0).any() or True)}
++        return {"pinned": bool(p.is_pinned()), "ok": bool(t.is_pinned())}
 +
 +    probe("runtime_pinned_memory", pinned_memory)
 +
@@ -8631,10 +8631,10 @@ index 0000000000000000000000000000000000000000..23d7a589bcba6d7f28e1fb3a64a98624
 +
 diff --git a/bench/regression_gate.py b/bench/regression_gate.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..02407f40febc8aa8481f880dfee0307807696d27
+index 0000000000000000000000000000000000000000..7580b30a677d42373e2167adf24f34ca2c70dd72
 --- /dev/null
 +++ b/bench/regression_gate.py
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,147 @@
 +"""GPU regression gate for the ZLUDA/RDNA1 stack (audit item P1).
 +
 +Runs the existing GPU suites, checks every check is OK and that the measured
@@ -8668,7 +8668,7 @@ index 0000000000000000000000000000000000000000..02407f40febc8aa8481f880dfee03078
 +    return {"script": script, "rc": proc.returncode,
 +            "wall_s": round(time.time() - t0, 1),
 +            "summary": [ln.strip() for ln in out.splitlines()
-+                        if "SUMMARY" in ln], "tail": out[-800:]}
++                        if "SUMMARY" in ln], "tail": out[-800:], "out": out}
 +
 +
 +def newest(pattern):
@@ -8702,8 +8702,8 @@ index 0000000000000000000000000000000000000000..02407f40febc8aa8481f880dfee03078
 +    parser = argparse.ArgumentParser()
 +    parser.add_argument("--update", action="store_true",
 +                        help="write the current results as the new baseline")
-+    parser.add_argument("--tolerance", type=float, default=0.60,
-+                        help="minimum ratio vs baseline (lower is better, 0.6=40%% slower allowed)")
++    parser.add_argument("--tolerance", type=float, default=0.714,
++                        help="min ratio vs baseline (lower is better); 0.714 allows up to +40%% slower")
 +    parser.add_argument("--tag", default="")
 +    args = parser.parse_args()
 +
@@ -8716,11 +8716,22 @@ index 0000000000000000000000000000000000000000..02407f40febc8aa8481f880dfee03078
 +                     "summary": [], "tail": f"{type(exc).__name__}: {exc}"})
 +
 +    failures = []
++    checks = {}
++    name_prefix = {"phase2_kernels.py": "p2", "shim_smoke.py": "shim",
++                   "train_suite.py": "train"}
 +    for r in runs:
 +        print(f"[gate] {r['script']}: rc={r['rc']} {r.get('summary')}", flush=True)
 +        if r["rc"] != 0:
 +            failures.append(f"{r['script']} exited {r['rc']}")
-+    checks, metrics = collect_metrics()
++        prefix = name_prefix.get(r["script"], r["script"])
++        for line in (r.get("out") or "").splitlines():
++            line = line.strip()
++            if line.startswith("OK "):
++                checks[f"{prefix}:{line[3:][:48].strip()}"] = "OK"
++            elif line.startswith("FAIL "):
++                checks[f"{prefix}:{line[5:][:48].strip()}"] = "FAIL"
++    file_checks, metrics = collect_metrics()
++    checks.update(file_checks)
 +    bad = [k for k, v in checks.items() if v != "OK"]
 +    if bad:
 +        failures.append(f"checks not OK: {bad}")
@@ -8740,7 +8751,16 @@ index 0000000000000000000000000000000000000000..02407f40febc8aa8481f880dfee03078
 +        if regressions:
 +            failures.append(f"timing regressions: {regressions}")
 +
-+    report = {"tag": args.tag, "checks": checks, "metrics": metrics,
++    try:
++        import torch
++
++        gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
++    except Exception:  # noqa: BLE001
++        gpu_name = None
++    report = {"tag": args.tag, "gpu": gpu_name,
++              "protocol": "single run; ordered suites; per-suite medians",
++              "checks": checks, "metrics": metrics,
++              "metrics_source": "bench/results JSON produced by this run",
 +              "regressions": regressions, "failures": failures,
 +              "ok": not failures, "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S")}
 +    GATE_REPORT.write_text(json.dumps(report, indent=1), encoding="utf-8")
@@ -12370,13 +12390,35 @@ index 0000000000000000000000000000000000000000..662e2e9287fe60db88a5823dd657df85
 \ No newline at end of file
 diff --git a/bench/results/regression_gate.json b/bench/results/regression_gate.json
 new file mode 100644
-index 0000000000000000000000000000000000000000..dca070ae3a1029db06230e9cb2e0b5fefaac79ef
+index 0000000000000000000000000000000000000000..43850c29b3db099b24d3e2ed4f5dff6a5fb7146c
 --- /dev/null
 +++ b/bench/results/regression_gate.json
-@@ -0,0 +1,37 @@
+@@ -0,0 +1,60 @@
 +{
-+ "tag": "ci-20261128-224629",
++ "tag": "ci-20261128-232040",
++ "gpu": "AMD Radeon RX 5700 XT [ZLUDA]",
++ "protocol": "single run; ordered suites; per-suite medians",
 + "checks": {
++  "p2:gqa_decode_correctness             {'n1024_m1'": "OK",
++  "p2:gqa_decode_speed                   {'gqa_us':": "OK",
++  "p2:add_rms_norm_correctness           {'res_err':": "OK",
++  "p2:add_rms_norm_speed                 {'fused_us'": "OK",
++  "p2:gqa_decode_m1_speed                {'m1_us': 1": "OK",
++  "p2:embedding_gather_scale             {'err': 0.0": "OK",
++  "p2:sampling_kernel                    {'greedy_ok": "OK",
++  "p2:int8_prefill_matmul                {'err': 0.0": "OK",
++  "p2:qkv_rope_append_correctness        {'q': 0.001": "OK",
++  "shim:flash_attn_prefill": "OK",
++  "shim:flash_attn_decode_gqa": "OK",
++  "shim:xformers_decode_gqa": "OK",
++  "shim:bitsandbytes_adamw8bit": "OK",
++  "train:linear_fwd_bwd                   {'fwd': 0.0,": "OK",
++  "train:conv2d_fwd_bwd                   {'fwd': 0.0,": "OK",
++  "train:sdpa_math_bwd                    {'grads': [(1": "OK",
++  "train:triton_fa_bwd                    {'fwd_err': 0": "OK",
++  "train:autocast_fp16_bf16               {'dtypes': ['": "OK",
++  "train:bn_rnn_fallback_bwd              {'bn': (2, 4,": "OK",
++  "train:optim8bit_step                   {'delta': 0.0": "OK",
 +  "gqa_decode_correctness": "OK",
 +  "gqa_decode_speed": "OK",
 +  "add_rms_norm_correctness": "OK",
@@ -12395,21 +12437,22 @@ index 0000000000000000000000000000000000000000..dca070ae3a1029db06230e9cb2e0b5fe
 +  "train:optim8bit_step": "OK"
 + },
 + "metrics": {
-+  "gqa_decode_speed:gqa_us": 146.1,
-+  "gqa_decode_speed:old_us": 175.1,
-+  "add_rms_norm_speed:fused_us": 70.8,
-+  "add_rms_norm_speed:two_kernel_us": 101.7,
-+  "gqa_decode_m1_speed:m1_us": 138.5,
-+  "gqa_decode_m1_speed:old_us": 171.7,
-+  "embedding_gather_scale:us": 46.0,
-+  "sampling_kernel:us": 437.7,
-+  "int8_prefill_matmul:int8_us": 484.3,
-+  "int8_prefill_matmul:dequant_fp16_us": 239.3
++  "gqa_decode_speed:gqa_us": 99.9,
++  "gqa_decode_speed:old_us": 117.3,
++  "add_rms_norm_speed:fused_us": 66.5,
++  "add_rms_norm_speed:two_kernel_us": 78.9,
++  "gqa_decode_m1_speed:m1_us": 124.0,
++  "gqa_decode_m1_speed:old_us": 162.0,
++  "embedding_gather_scale:us": 45.0,
++  "sampling_kernel:us": 438.0,
++  "int8_prefill_matmul:int8_us": 473.6,
++  "int8_prefill_matmul:dequant_fp16_us": 232.4
 + },
++ "metrics_source": "bench/results JSON produced by this run",
 + "regressions": [],
 + "failures": [],
 + "ok": true,
-+ "timestamp": "2026-11-28T22:49:27"
++ "timestamp": "2026-11-28T23:21:10"
 +}
 \ No newline at end of file
 diff --git a/bench/results/roofline.json b/bench/results/roofline.json
@@ -13651,7 +13694,7 @@ index 0000000000000000000000000000000000000000..d781c16b57057b9e29057a4310f7949b
 +    main()
 diff --git a/bench/summarize_rematrix.py b/bench/summarize_rematrix.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..f7d3cb7f539a2c379b991bec76dc83bd1e1d897b
+index 0000000000000000000000000000000000000000..7c4f440276e6a2519f810a677727d3b0bf377df9
 --- /dev/null
 +++ b/bench/summarize_rematrix.py
 @@ -0,0 +1,140 @@
@@ -13772,7 +13815,7 @@ index 0000000000000000000000000000000000000000..f7d3cb7f539a2c379b991bec76dc83bd
 +        for r in zrows:
 +            lines.append(
 +                f"| {r['dtype']} | {r['acc']} | {r['emul']} | {r['quant']} | "
-+                f"{{_attn_label(r['attn'])}} | {{r['max_ctx']}} | {{r['prefill']}} | "
++                f"{_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | "
 +                f"{r['decode']} | {r['peak_mb']} | {r['fail']} |")
 +        lines.append("")
 +
@@ -15464,6 +15507,159 @@ index 0000000000000000000000000000000000000000..6095e5692d477ae01e8c69cf7a3f0c0b
 +- **Safe-run:** GPU-CI использует только безопасные наборы и не трогает
 +  raw-SDPA/llama.cpp MMQ/FA; `zluda_ops.auto` по-прежнему отключает падающие
 +  SDPA-бэкенды при импорте.
+diff --git a/docs/AGENT_AUDIT_REPORT_V2.md b/docs/AGENT_AUDIT_REPORT_V2.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..a625ccee51d2bc0d20f6ead998c09b740cb239dd
+--- /dev/null
++++ b/docs/AGENT_AUDIT_REPORT_V2.md
+@@ -0,0 +1,147 @@
++# Повторный агентный анализ ZLUDA/RDNA1 (round 2, 2026-11-28)
++
++Метод: 6 discovery-агентов + 7-й верификатор; проверка по HEAD `b341756`, диффу
++`fdf2d70..HEAD`, `bench/results/*.json`, коду и первоисточникам (vLLM
++`quant_utils.py`, ZLUDA PR #551, TheRock `SUPPORTED_GPUS.md`, ADLX/adl_defines.h).
++GPU-нагрузки агенты не запускали (read-only). Верификатор подтвердил **79
++пунктов** и внёс **9 корректировок** к отчётам discovery-агентов.
++
++Примечание: полный текст верификатора не сохранился (spill обрезан), поэтому
++этот отчёт собран из его вывода и отчётов 6 агентов; исходный round-1 —
++`docs/AGENT_AUDIT_REPORT.md`.
++
++## Дельта с прошлого анализа
++
++После round-1 — 2 коммита (`b7c6a79`, `b341756`), 14 файлов (+1624/−69).
++`zluda/`, `ptx/`, крейты `zluda_*`, `gpu_watchdog.ps1`, `gpu_reset.ps1` не
++менялись → все 11 функционально сломанных путей round-1 в силе, новых
++GPU-прогонов по ним нет.
++
++| что | статус | доказательство |
++|---|---|---|
++| autoload BN/RNN + `uninstall()` | **ИСПРАВЛЕНО** | `auto.py` 172–176/183–203; CPU roundtrip install/uninstall OK |
++| merge `TUNED_M1_EXT` | **ИСПРАВЛЕНО частично** | `gemv.py` 26–39; EXT работает только для форм, которых нет в `TUNED_M1` (у Qwen2.5 все 4 формы в ручной таблице) |
++| replay перед сравнением logits | **ИСПРАВЛЕНО, не перемерено** | `graph_decode.py:103`; артефакты только 25.11 (diff 10.85/7.71 — до фикса) |
++| GPTQ/AWQ unpack | **ИСПРАВЛЕНО (helpers)** | `quant.py` 458–543, CPU err 6e-5; layout = vLLM reference; загрузчика чекпойнта нет |
++| GPU-CI / regression gate | **ИСПРАВЛЕНО формально** | `gpu_ci-20261128-224629.log`: phase2 9/9, shim 4/4, train 7/7, PASS, baseline 10 метрик |
++| HIP-GEMV harness | **ИСПРАВЛЕНО только наличие** | `hip_gemv_proto.py`; числа 45 992 / 511 028 µs vs Triton 84.7/70.0 — DLL невалидна |
++| документация | **ИСПРАВЛЕНО частично** | COMPAT_MATRIX -fa1, KERNEL_GAPS sgemv, INFRA_FIXES 21/25, ENGINE_COMPARISON llama.cpp/графы |
++| rematrix-метка «sdpa (fast off)» | **РЕГРЕССИЯ (исправлена 2026-11-28)** | `summarize_rematrix.py` экранировал f-string → литералы `{_attn_label(...)}`; исправлено, документ перегенерирован |
++
++## Корректировки верификатора (9)
++
++1. Толеранс гейта «0.60 = +40%» неверен: `ratio > 1/0.60` = **+66.7%**; «40%»
++   было только в help и отчёте.
++2. «Phase-2 переснят» неверно: CI перезаписал `phase2_kernels.json`, но файл
++   восстановлен git'ом — результат CI-прогона не сохранён.
++3. `ROADMAP.md:24` — список приоритетов, а не статус; противоречие `:21` ↔ `:70`.
++4. Счётчики: трассировочных крейтов **9** (не 10); cuBLASLt **13+5** из 45;
++   `protocol`+`clocks` в **150/176** JSON.
++5. `comfy_probe2.out` и «нет PNG после 17.11» в репо отсутствуют; ComfyUI
++   подтверждается COMPAT_MATRIX и свежим `ModuleNotFoundError: comfy_env`.
++6. GraphDecoder 124.8 tok/s @256 — только в doc, JSON-артефакта нет.
++7. Каталог `watchdog/` отсутствует (не «пуст»).
++8. Таймаут phase2/shim валит гейт в трейсбек, но rc≠0 обрабатывается.
++9. «7B int4 ≈ 3.5 ГБ» — это vram_estimate, а не результат импорта.
++
++## 1. Полностью работает (функционально)
++
++- Eager PyTorch + GEMM fp32/fp16/bf16: 8.17/6.91/4.40 TF (`regression-20261124-205502.json`, passed=18).
++- Triton FA fwd+bwd (маски/окно/varlen): err 2.4e-4…9.8e-4, grad ≤3.9e-3; flash-decoding 3.25–4.52x.
++- Fused RMSNorm/RoPE/SwiGLU/softmax: RMSNorm 9.43x fwd, RoPE 10.87x, SwiGLU 1.50x.
++- int4 weight-only M=1: 2.09x vs fp16, err 2.4e-4.
++- CUDA-graph capture/replay: `graph_ok=true`, 11.42 мс/ток = 87.6 tok/s vs eager 39.89.
++- Эко-шимы flash_attn/xformers/bnb: `shim_smoke` 4/4, включая GQA-decode.
++- llama.cpp F16 PTX, `-fa 0 -ngl 99`: prefill 6144/3294/732, decode 184.2/184.6/183.9 @2k/8k/32k.
++- Обучение eager: `train_suite` 7/7 (28.11).
++- Runtime basics/cuFFT/cuSPARSE/sgemv: probe 21/25 (4 FAIL — raw BN/LSTM/GRU + cuSOLVER fp64).
++- GPTQ/AWQ unpack (CPU): roundtrip err 6e-5, layout совпадает с vLLM reference.
++
++## 2. Не работает / с проблемами (функционально)
++
++- **fast SDPA** PyTorch: FAIL/`unspecified launch failure`; guard только при `ZLUDA_AUTO_OPS=1`, `run-zluda.cmd` его не ставит; `uninstall()` снова включает бэкенды. P0.
++- **fp64 BLAS/linalg**: `cublasDgemm NOT_SUPPORTED`; нет f64 Tensile для gfx1010. P1.
++- **torch.compile decode**: StaticCache `InductorError: Triton Error [CUDA]`; DynamicCache 0.27 tok/s; reduce-overhead FAIL. P1.
++- **llama.cpp `-fa 1`**: `named symbol not found`; soft-MMA PR #551 есть (3 mma + ldmatrix x2/x4), значит причина — конкретный fatnn-вариант; старые доки «no tensor cores» устарели (исправлено). P1.
++- **llama.cpp Q4/Q8 MMQ**: hang; доки противоречат о последствиях; новых логов нет. P1 (reboot-ready).
++- **ComfyUI e2e 0.5 MP**: API не поднялся за 200 с, `comfy_env` отсутствует (пин 0.3.89), «verified» в build-guide означает только запуск (исправлено). P1.
++- **bitsandbytes**: ядра не работают, заменены шимом optim8bit. P2.
++- **bf16 native**: 3450/11.1 vs bf16-emul 5488/29.6 tok/s. P2.
++- **Скоростные проигрыши в «рабочих» путях**: sampling 430–438 µs; int8 prefill 462/484 vs 235/239 µs; int4 M=8 0.86x; layer_norm fwd+bwd 0.525; chunked CE 6.63 vs 3.46 мс; conv fp16 fwd+bwd 0.80–1.90x. P1/P2.
++- **HIP GEMV prototype**: harness есть, числа невалидны (DLL из %TEMP%, 45 992/511 028 µs). P2.
++- **Корректность графов после фикса**: не перемерена (self-loop ~1 tok/s — ограничение). P1 (дешёво).
++- **Стабильность драйвера**: SDPA/Q4 вешают драйвер, ребут штатный. P0.
++
++## 3. Не реализовано, но реализуемо (функционально)
++
++- Загрузчик GPTQ/AWQ-чекпойнта (helpers есть): M, 4–7 дн; 7B int4 ≈3.5 ГБ.
++- ComfyUI минимальный профиль (704×704, GGUF+flux2k): M, 3–6 дн, риск.
++- MIOpen RNN-descriptor mapping (54 функции объявлены, 0 реализовано): M/L, 1.5–3 нед; разблокирует ORT CUDA EP/RMVPE.
++- KV-кэш int8: M, 1–2 нед (~2x длина контекста на 8 ГБ).
++- Проводка fused QKV+RoPE+KV-append: M, 3–5 дн (ядро готово, 63.9 µs; GQA-decode уже в auto).
++- cuSOLVER: сначала fp32-probe (S), затем маппинг hipsolver/rocsolver (M); f64 заблокирован.
++- GGUF K-quant → PyTorch: M, 1–1.5 нед.
++- HIP GEMV-библиотека + stream/graph hook, persistent decode: L, 3–6 нед.
++- Paged attention/vLLM: L, 4–8 нед.
++- Мелочи: sampling/embedding/fused norm в дефолтный путь, varlen FA одним ядром, GEMV M=3..15, softcap/alibi/attn_probs — S–M суммарно 3–6 дн.
++
++## 4. Инфраструктурно работает
++
++- Сборка/артефакты: nvcuda.dll 76.7 МБ, cublas/cudnn/cufft/cusparse DLL, ptxas; LFS-входы валидны; venv torch 2.7.1+cu118 / Triton 3.3.1.
++- Runtime basics: alloc/copy/free, streams+events, memory stats, GEMM/GEMV/sgemv, cuRAND, cuFFT, cuSPARSE, conv/pool.
++- CUDA-графы: legacy-эндпоинты реализованы, GraphDecoder работает.
++- Лаунчеры: `run-zluda*.cmd` (ZLUDA_CC=8.6, Tensile override, изолированные кэши), `comfy-zluda*.cmd`, kill-only watchdog.
++- Протокол измерений: `save_report` пишет protocol/gpu/clocks; 150/176 JSON с protocol.
++- Патч-менеджмент: `export_patch.ps1`/`check_patch.ps1`; live-проверка «patch OK…applies cleanly»; patch 1 078 109 B.
++- PTX-сборка llama.cpp: `ggml-cuda.dll` только sm_86; сравнение с Vulkan в JSON.
++- GPU-CI: ручной гейт PASS (16 проверок, baseline 10 метрик); после правок покрывает shim и фиксирует порог +40%.
++
++## 5. Инфраструктурно не работает / с проблемами
++
++- **Стабильность драйвера/ребуты**: без изменений; P0 safe-run не сделан.
++- **Телеметрия клоков**: `overdriveN_status=-8`, `engine_clock_mhz=null` во всех JSON; разброс ±15–30%.
++- **GPU-CI**: ручной, один прогон, без медиан; порог фактически был +66.7% (исправлено на +40%); покрытие не включает SDPA/llama.cpp/ComfyUI.
++- **CUPTI/профайлер**: `cuProfilerStart/Stop` — заглушки, трейсы пусты; альтернатива — `zluda_trace*` без таймстампов (9 крейтов).
++- **Pinned memory**: `pinned=false`; тест в probe был тавтологичным (`or True`) — исправлен на честный `t.is_pinned()`; ComfyUI/llama.cpp отключают pinned.
++- **Raw SDPA**: корень не исправлен; защита opt-in; `uninstall()` включает опасные бэкенды обратно.
++- **rematrix-пайплайн**: регрессия f-string (исправлена), документ перегенерирован.
++- **Хрупкость окружения**: абсолютные пути (`G:\zluda` в run_infra_suite/.pth/watchdog), app-local MSVC ломает amd_comgr, system HIP_PATH ломает MIOpen, 41 untracked-запись (+12 ГБ мусора), кэши Triton/Inductor.
++- **HIP-GEMV harness**: числа невалидны (DLL из %TEMP%).
++- **Официальные SASS-сборки llama.cpp**: несовместимы (PTX отсутствует).
++
++## 6. Инфраструктурно можно реализовать
++
++| пункт | ранг | усилие |
++|---|---|---|
++| Safe-run режим (env-профиль + preflight + watchdog по умолчанию + автовосстановление) | P0 | S–M |
++| CPU pre-commit гейт (check_patch + py_compile + install/uninstall roundtrip + валидность baseline) | P1 | S |
++| Добивка GPU-гейта: медианы, покрытие GEMM/FA/quant/graph_decode/llama.cpp, отчёт с gpu/protocol | P1 | S–M |
++| Протокол телеметрии median/MAD в каждый JSON; ADLX SDK для GFX/UCLK/temp/power | P1 | S (+P2/M) |
++| cuDNN RNN через MIOpen (54 функции, vtable RNN) | P1 | M |
++| pinned/host-register: свой реестр host-указателей вместо `hipPointerGetAttribute`; `cuMemHostRegister` | P2 | S/M |
++| cuSOLVER (fp32 через hipsolver/rocsolver, CPU-fallback) | P2 | M |
++| cuSPARSE расширение (SpMV/SpGEMM/geam/конверсии; ~20 из ~450 функций) | P2 | M |
++| cublasLt/cuFFT probes (12+5/45, 34/60; hipBLASLt есть, выключен `ROCBLAS_USE_HIPBLASLT=0`) | P2 | S |
++| Autotune-cache (arch/dtype/shape, significance-гейт) | P2 | S–M |
++| Профайлер: QPC+Chrome-trace в zluda_trace log-writer и/или HIP-events под env | P2 | M |
++| Пакет/установщик форка (dist с HIP-минималом, version.json, checksums) | P3 | M |
++
++## 7. Итог и приоритеты (top-10)
++
++1. **P0** safe-run (драйверные зависания → ребуты).
++2. **P1** CPU pre-commit + добивка GPU-гейта (медианы/покрытие) — доверие к числам.
++3. **P1** llama.cpp: non-TC PTX/fallback MMA + `GGML_CUDA_FORCE_CUBLAS=1` для Q4 (M, reboot-ready).
++4. **P1** torch.compile decode (StaticCache + GEMV путь).
++5. **P1** проводка fused QKV/GQA-decode в GraphDecoder; multi-row GEMV.
++6. **P1** ComfyUI e2e (минимальные ноды, 704×704).
++7. **P1** MIOpen RNN mapping.
++8. **P1** GPTQ/AWQ загрузчик чекпойнта (7B int4 на 8 ГБ).
++9. **P1** телеметрия median/MAD + профайлер.
++10. **P2** pinned/host-register, cuSOLVER, cuSPARSE, cublasLt/cuFFT probes.
++
++## Что исправлено по итогам round-2 (2026-11-28)
++
++- `bench/summarize_rematrix.py`: восстановлен рабочий f-string; `docs/ENGINE_COMPARISON_REMATRIX.md` перегенерирован (метка «sdpa (fast off)» и числа вернулись).
++- `bench/regression_gate.py`: порог по умолчанию 0.714 (fail при >+40%), shim-статусы попадают в `checks`, отчёт содержит gpu/protocol/metrics_source.
++- `bench/infra_probe.py`: честная проверка pinned (`t.is_pinned()`), тавтология `or True` убрана; ожидаемо probe станет 20/25 до реализации pinned (документируется).
++- Доки: `RESULTS_RDNA1.md`/`BEFORE_AFTER.md` 12/12→18/18; `PHASE2_KERNELS.md` числа приведены к JSON-диапазону; `LLAMACPP_VULKAN_VS_ZLUDA.md` про -fa 1 и soft-MMA; `RDNA1_BUILD_AND_USAGE.md` ComfyUI = startup-only; `ROADMAP.md` CI-строка PARTIAL; `ROADMAP_ECOSYSTEM.md` flash_attn/xformers shim → WORKS (fixed).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..8cfc80d44e853c645973fbb647f78da184b92fc3
@@ -15888,7 +16084,7 @@ index 0000000000000000000000000000000000000000..2a6adcece6ca143824ffe0c981961c93
 +decode on this card.
 diff --git a/docs/ENGINE_COMPARISON_REMATRIX.md b/docs/ENGINE_COMPARISON_REMATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..6db66b2b1b921863ef8022f0848b63f046f1a811
+index 0000000000000000000000000000000000000000..aa6786a7e4c5d83d96eae7036b392920e4ad7204
 --- /dev/null
 +++ b/docs/ENGINE_COMPARISON_REMATRIX.md
 @@ -0,0 +1,61 @@
@@ -15925,20 +16121,20 @@ index 0000000000000000000000000000000000000000..6db66b2b1b921863ef8022f0848b63f0
 +
 +| dtype | acc | bf16-emul | quant | attn | max ctx | prefill tok/s | decode tok/s | peak MB | next ctx fails |
 +|---|---|---|---|---|---|---|---|---|---|
-+| bf16 | 0 | False | none | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 10.3 | 3175.4 | 8192 |
-+| bf16 | 0 | True | none | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 28.7 | 4169.5 | 8192 |
-+| bf16 | 0 | False | none | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 10.3 | 3175.4 | 8192 |
-+| bf16 | 0 | True | none | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 28.7 | 4169.5 | 8192 |
-+| fp16 | 0 | False | none | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 23.3 | 3175.4 | 8192 |
-+| fp16 | 1 | False | none | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 37.7 | 3175.4 | 8192 |
-+| fp16 | 0 | False | none | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 23.5 | 3175.4 | 8192 |
-+| fp16 | 1 | False | none | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 38.1 | 3175.4 | 8192 |
-+| fp32 | 0 | False | int4 | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 29.4 | 4689.5 | 8192 |
-+| fp32 | 0 | False | int8 | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 28.7 | 4689.5 | 8192 |
-+| fp32 | 0 | False | none | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 29.1 | 4169.5 | 8192 |
-+| fp32 | 0 | False | int4 | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 29.1 | 4689.5 | 8192 |
-+| fp32 | 0 | False | int8 | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 27.9 | 4689.5 | 8192 |
-+| fp32 | 0 | False | none | {_attn_label(r['attn'])} | {r['max_ctx']} | {r['prefill']} | 28.6 | 4169.5 | 8192 |
++| bf16 | 0 | False | none | math | 4096 | 2076.4 | 10.3 | 3175.4 | 8192 |
++| bf16 | 0 | True | none | math | 4096 | 2842.5 | 28.7 | 4169.5 | 8192 |
++| bf16 | 0 | False | none | sdpa (fast off) | 4096 | 2082.5 | 10.3 | 3175.4 | 8192 |
++| bf16 | 0 | True | none | sdpa (fast off) | 4096 | 2815.9 | 28.7 | 4169.5 | 8192 |
++| fp16 | 0 | False | none | math | 4096 | 2546.1 | 23.3 | 3175.4 | 8192 |
++| fp16 | 1 | False | none | math | 4096 | 3017.5 | 37.7 | 3175.4 | 8192 |
++| fp16 | 0 | False | none | sdpa (fast off) | 4096 | 2577.4 | 23.5 | 3175.4 | 8192 |
++| fp16 | 1 | False | none | sdpa (fast off) | 4096 | 3019.4 | 38.1 | 3175.4 | 8192 |
++| fp32 | 0 | False | int4 | math | 4096 | 2828.1 | 29.4 | 4689.5 | 8192 |
++| fp32 | 0 | False | int8 | math | 4096 | 2799.6 | 28.7 | 4689.5 | 8192 |
++| fp32 | 0 | False | none | math | 4096 | 2808.3 | 29.1 | 4169.5 | 8192 |
++| fp32 | 0 | False | int4 | sdpa (fast off) | 4096 | 2847.3 | 29.1 | 4689.5 | 8192 |
++| fp32 | 0 | False | int8 | sdpa (fast off) | 4096 | 2801.0 | 27.9 | 4689.5 | 8192 |
++| fp32 | 0 | False | none | sdpa (fast off) | 4096 | 2793.6 | 28.6 | 4169.5 | 8192 |
 +
 +## Cross-backend mapping
 +
@@ -16167,10 +16363,10 @@ index 0000000000000000000000000000000000000000..330b43e1263fa9966a2ef163cf602da8
 +reduces VRAM (7B int4 ~3.5 GB) and enables real quantized models to run.
 diff --git a/docs/LLAMACPP_VULKAN_VS_ZLUDA.md b/docs/LLAMACPP_VULKAN_VS_ZLUDA.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..17263a33f7d3b14662e7ffaf28dcbbc6a02a3e27
+index 0000000000000000000000000000000000000000..7b0329a5e53388f6a0a4cf5bda3f7160a3504bfd
 --- /dev/null
 +++ b/docs/LLAMACPP_VULKAN_VS_ZLUDA.md
-@@ -0,0 +1,85 @@
+@@ -0,0 +1,87 @@
 +# Same-engine comparison: llama.cpp Vulkan vs llama.cpp on ZLUDA (gfx1010)
 +
 +Date: 2026-11-25. GPU: Radeon RX 5700 XT (gfx1010, 8 GB). Model: Qwen2.5-0.5B
@@ -16227,8 +16423,10 @@ index 0000000000000000000000000000000000000000..17263a33f7d3b14662e7ffaf28dcbbc6
 +
 +## Limitations / not yet working on ZLUDA
 +
-+- `-fa 1` (llama.cpp flash attention): fails in `fattn-mma-f16` kernels
-+  (tensor-core/mma path not supported by ZLUDA on RDNA1). Vulkan supports it.
++- `-fa 1` (llama.cpp flash attention): fails with `named symbol not found`.
++  Note: ZLUDA now has a software-fallback MMA for RDNA1 (PR #551), so the
++  earlier explanation "no tensor cores" is outdated; a specific fatnn
++  kernel variant is not translated yet (re-check pending). Vulkan supports it.
 +- `Q4_K_M` GGUF: hangs in the quantized MMQ kernels on ZLUDA (watchdog killed
 +  it after 100 s of no progress; the device itself stayed healthy). F16 works.
 +- CUDA graphs and PDL are disabled on the ZLUDA side
@@ -16345,7 +16543,7 @@ index 0000000000000000000000000000000000000000..fa81d2ce186045a6d2d56e5048cfee7b
 \ No newline at end of file
 diff --git a/docs/PHASE2_KERNELS.md b/docs/PHASE2_KERNELS.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..8f731951c501b946f84bc7b7948b126306abed20
+index 0000000000000000000000000000000000000000..d849be8d2c6b219e6882e8ba0d4578e81c407872
 --- /dev/null
 +++ b/docs/PHASE2_KERNELS.md
 @@ -0,0 +1,125 @@
@@ -16415,9 +16613,9 @@ index 0000000000000000000000000000000000000000..8f731951c501b946f84bc7b7948b1263
 +
 +| kernel | result |
 +|---|---|
-+| GQA KV-reuse decode vs head-per-program | 91.9 vs 122.7 us -> **1.34x**, err 5.6e-5 |
++| GQA KV-reuse decode vs head-per-program | 94.8 vs 117.6 us -> **1.24x** (run-dependent: 1.24-1.34x), err 5.6e-5 |
 +| M=1 specialised decode | 84.7 vs 113.8 us -> **1.34x**, err 4.9e-5 (M>1 path now also exact: 6.9e-5) |
-+| fused residual+RMSNorm | err 1e-3; 38.4 vs 52.6 us in the bench (1.37x; the kernel itself is ~1 us, the rest is launch overhead) |
++| fused residual+RMSNorm | err 1e-3; 65.8 vs 97.5 us in the latest bench (1.48x; roofline 31.6 us for the kernel; run-dependent) |
 +| fused QKV+RoPE+KV-append | q/k/v err 1.8e-3 / 9e-4 / 1e-3 |
 +| embedding gather+scale | exact |
 +| sampling (Gumbel-max) | greedy exact, top-50 hits 40/40, distribution matches softmax |
@@ -16477,7 +16675,7 @@ index 0000000000000000000000000000000000000000..8f731951c501b946f84bc7b7948b1263
 \ No newline at end of file
 diff --git a/docs/RDNA1_BUILD_AND_USAGE.md b/docs/RDNA1_BUILD_AND_USAGE.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..f5ff11e4e6a3f98a1229c8ba614f7fb991c82c47
+index 0000000000000000000000000000000000000000..5ec67e96e356014a10ba1fb4066f0900348cff55
 --- /dev/null
 +++ b/docs/RDNA1_BUILD_AND_USAGE.md
 @@ -0,0 +1,364 @@
@@ -16687,7 +16885,7 @@ index 0000000000000000000000000000000000000000..f5ff11e4e6a3f98a1229c8ba614f7fb9
 +
 +### ComfyUI
 +
-+Verified with ComfyUI 0.45.0 and a separate Python 3.12 venv
++Startup/import verified with ComfyUI 0.45.0 (end-to-end image generation is still open) and a separate Python 3.12 venv
 +(`venv-comfy`, `torch==2.7.1+cu118`, `torchvision==0.22.1+cu118`,
 +`triton-windows==3.3.1.post21`); the native ROCm venv is left untouched. The
 +exact package set is recorded in [`comfy-freeze.txt`](comfy-freeze.txt).
@@ -16847,7 +17045,7 @@ index 0000000000000000000000000000000000000000..f5ff11e4e6a3f98a1229c8ba614f7fb9
 +ones and uninitialized buffers are not representative.
 diff --git a/docs/ROADMAP_ECOSYSTEM.md b/docs/ROADMAP_ECOSYSTEM.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3c2a320f9e2be69ce53ec4f40b265b83dbb900d
+index 0000000000000000000000000000000000000000..4e31aa3fada19bcb8d5c9716d4cc0c80b89da1f4
 --- /dev/null
 +++ b/docs/ROADMAP_ECOSYSTEM.md
 @@ -0,0 +1,242 @@
@@ -16889,8 +17087,8 @@ index 0000000000000000000000000000000000000000..c3c2a320f9e2be69ce53ec4f40b265b8
 +| PyTorch dtypes: fp32 / fp16 / fp16-accum / bf16 / bf16-emul | WORKS | measured prefill/decode for all; fp16 accumulation is the best prefill knob; bf16-emul = 5488/29.6 tok/s | regression suite |
 +| SDPA backends | MATH only | flash/mem-efficient/cudnn SDPA unavailable; Triton FA + flex attention + flash-decoding provide the fast paths | document; keep dispatch |
 +| autograd / training | PARTIAL | Triton FA bwd works; conv fp32-cast gradients work; optimizer paths tested (8-bit AdamW). Full train-step matrix (AMP, gradcheck, quant-aware) not done | phase-1 test suite |
-+| flash_attn API shim | PARTIAL | prefill OK (5.1-5.5k tok/s); decode 1.6 tok/s anomaly | fix decode fallback |
-+| xformers API shim | PARTIAL | OOM in decode test; prefill path untested at scale | fix OOM |
++| flash_attn API shim | WORKS (decode fixed 2026-11-26) | prefill OK; the 1.6 tok/s decode anomaly was a GQA bug in the shim, fixed by GQA flash-decoding (shim_smoke 4/4); post-fix perf not re-measured | re-measure shim decode |
++| xformers API shim | WORKS (decode fixed 2026-11-26) | OOM was the old fallback path; shim now dispatches GQA decode to flash-decoding (shim_smoke 4/4) | re-measure at scale |
 +| bitsandbytes | BLOCKED (excluded) | bnb kernels fail under ZLUDA; substitute: zluda_ops.optim8bit (4.6x faster step) | provide `bitsandbytes` API shim over optim8bit |
 +| llama.cpp (custom compute_86-PTX build) | WORKS (F16, fa=0) | full -ngl 99 offload; 6144/3294 prefill, 184 tok/s decode; fa=1 fails (mma.sync); Q4_K_M hangs (MMQ) | fix FA/Q4 or document fallbacks |
 +| llama.cpp official CUDA builds | BLOCKED | SASS-only, no PTX/sm_86 -> cannot run on ZLUDA | document (custom build is the path) |
