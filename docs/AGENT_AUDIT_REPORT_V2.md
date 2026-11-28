@@ -145,3 +145,28 @@ GPU-прогонов по ним нет.
 - `bench/regression_gate.py`: порог по умолчанию 0.714 (fail при >+40%), shim-статусы попадают в `checks`, отчёт содержит gpu/protocol/metrics_source.
 - `bench/infra_probe.py`: честная проверка pinned (`t.is_pinned()`), тавтология `or True` убрана; ожидаемо probe станет 20/25 до реализации pinned (документируется).
 - Доки: `RESULTS_RDNA1.md`/`BEFORE_AFTER.md` 12/12→18/18; `PHASE2_KERNELS.md` числа приведены к JSON-диапазону; `LLAMACPP_VULKAN_VS_ZLUDA.md` про -fa 1 и soft-MMA; `RDNA1_BUILD_AND_USAGE.md` ComfyUI = startup-only; `ROADMAP.md` CI-строка PARTIAL; `ROADMAP_ECOSYSTEM.md` flash_attn/xformers shim → WORKS (fixed).
+
+
+## Закрыто после round-2 (2026-11-28, вечер)
+
+- **P0 safe-run:** `tools/safe-run.ps1` (preflight CUDA-init с таймаутом, safe env
+  `ZLUDA_AUTO_OPS=1` + llama.cpp graph/PDL off, запуск через `run-zluda.cmd`,
+  kill-only watchdog со stall-детектом, проброс кода возврата workload,
+  recovery-подсказки) и `tools/doctor.ps1` (диагностика драйвера/окружения,
+  без PnP-restart). Проверено end-to-end: preflight OK → workload через watchdog
+  → exit 0; попутно исправлены баги watchdog (`[int][bool]` для switch,
+  коллизия лог-файла с выводом workload).
+- **P1 CPU pre-commit:** `tools/pre_commit_cpu.ps1` + `tools/install_pre_commit.ps1`
+  (патч-чек, py_compile zluda_ops/bench/tools, `gptq_selftest`, roundtrip
+  `auto.install()/uninstall()`, валидность `gate_baseline.json`). Прогон: PASS,
+  хук установлен.
+- **P1 GPU-гейт:** порог +40%, shim-статусы в checks, gpu/protocol/metrics_source
+  в отчёте; проверка без `--update`: 36 проверок, 0 регрессий, PASS.
+- **Доки:** rematrix-пайплайн восстановлен (литералы убраны, метка «sdpa (fast
+  off)» и числа вернулись); 12/12→18/18; PHASE2-числа; -fa 1/soft-MMA;
+  ComfyUI startup-only; ROADMAP CI = PARTIAL; shim-строки в ROADMAP_ECOSYSTEM.
+
+Осталось открытым (приоритеты из §7): llama.cpp non-TC PTX/`FORCE_CUBLAS` для Q4
+(требует reboot-ready экспериментов), torch.compile decode, проводка fused
+QKV+GQA в слой, ComfyUI e2e 704×704, MIOpen RNN, загрузчик GPTQ/AWQ-чекпойнта,
+телеметрия median/MAD и профайлер.
