@@ -31,7 +31,7 @@ def run_py(script, timeout=900):
     return {"script": script, "rc": proc.returncode,
             "wall_s": round(time.time() - t0, 1),
             "summary": [ln.strip() for ln in out.splitlines()
-                        if "SUMMARY" in ln], "tail": out[-800:]}
+                        if "SUMMARY" in ln], "tail": out[-800:], "out": out}
 
 
 def newest(pattern):
@@ -65,8 +65,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--update", action="store_true",
                         help="write the current results as the new baseline")
-    parser.add_argument("--tolerance", type=float, default=0.60,
-                        help="minimum ratio vs baseline (lower is better, 0.6=40%% slower allowed)")
+    parser.add_argument("--tolerance", type=float, default=0.714,
+                        help="min ratio vs baseline (lower is better); 0.714 allows up to +40%% slower")
     parser.add_argument("--tag", default="")
     args = parser.parse_args()
 
@@ -79,11 +79,22 @@ def main():
                      "summary": [], "tail": f"{type(exc).__name__}: {exc}"})
 
     failures = []
+    checks = {}
+    name_prefix = {"phase2_kernels.py": "p2", "shim_smoke.py": "shim",
+                   "train_suite.py": "train"}
     for r in runs:
         print(f"[gate] {r['script']}: rc={r['rc']} {r.get('summary')}", flush=True)
         if r["rc"] != 0:
             failures.append(f"{r['script']} exited {r['rc']}")
-    checks, metrics = collect_metrics()
+        prefix = name_prefix.get(r["script"], r["script"])
+        for line in (r.get("out") or "").splitlines():
+            line = line.strip()
+            if line.startswith("OK "):
+                checks[f"{prefix}:{line[3:][:48].strip()}"] = "OK"
+            elif line.startswith("FAIL "):
+                checks[f"{prefix}:{line[5:][:48].strip()}"] = "FAIL"
+    file_checks, metrics = collect_metrics()
+    checks.update(file_checks)
     bad = [k for k, v in checks.items() if v != "OK"]
     if bad:
         failures.append(f"checks not OK: {bad}")
@@ -103,7 +114,16 @@ def main():
         if regressions:
             failures.append(f"timing regressions: {regressions}")
 
-    report = {"tag": args.tag, "checks": checks, "metrics": metrics,
+    try:
+        import torch
+
+        gpu_name = torch.cuda.get_device_name(0) if torch.cuda.is_available() else None
+    except Exception:  # noqa: BLE001
+        gpu_name = None
+    report = {"tag": args.tag, "gpu": gpu_name,
+              "protocol": "single run; ordered suites; per-suite medians",
+              "checks": checks, "metrics": metrics,
+              "metrics_source": "bench/results JSON produced by this run",
               "regressions": regressions, "failures": failures,
               "ok": not failures, "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S")}
     GATE_REPORT.write_text(json.dumps(report, indent=1), encoding="utf-8")

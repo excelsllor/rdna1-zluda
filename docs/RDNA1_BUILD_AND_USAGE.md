@@ -204,7 +204,7 @@ torch._C._set_cublas_allow_fp16_accumulation(True)  # selects packed HH kernels
 
 ### ComfyUI
 
-Verified with ComfyUI 0.45.0 and a separate Python 3.12 venv
+Startup/import verified with ComfyUI 0.45.0 (end-to-end image generation is still open) and a separate Python 3.12 venv
 (`venv-comfy`, `torch==2.7.1+cu118`, `torchvision==0.22.1+cu118`,
 `triton-windows==3.3.1.post21`); the native ROCm venv is left untouched. The
 exact package set is recorded in [`comfy-freeze.txt`](comfy-freeze.txt).

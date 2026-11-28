@@ -71,7 +71,7 @@ reductions, split-K, dwordx4 unpacking.
 | Bias epilogue | separate add 0.028 ms | cublasLt fused 0.877 ms vs GEMM 0.827 ms | fused is correct but not faster |
 | Residual / GELU | unfused | unfused | 0.907 / 0.883 ms fp32 |
 | int8 | unsupported | unsupported | `CUBLAS_STATUS_INVALID_VALUE` |
-| Correctness gate | none | 12/12 checks + JSON reports | roofline/regression suite |
+| Correctness gate | none | 18/18 checks + JSON reports | roofline/regression suite |
 | Clocks / power | unavailable | unavailable | ZLUDA NVML NotSupported; no rocm-smi on Windows |
 
 ## What changed
