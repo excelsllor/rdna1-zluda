@@ -23,7 +23,7 @@
   "detail": "",
   "streams": 2,
   "events": 2,
-  "elapsed_ms": 153.839,
+  "elapsed_ms": 147.312,
   "y1_ok": true,
   "y2_ok": true
  },
@@ -31,7 +31,7 @@
   "name": "runtime_memory_stats",
   "status": "OK",
   "detail": "",
-  "free_mb": 6467.4,
+  "free_mb": 6461.4,
   "total_mb": 8176.0,
   "allocated_mb": 16.2
  },
@@ -40,7 +40,7 @@
   "status": "OK",
   "detail": "",
   "dtype": "fp32",
-  "max_err": 0.00021
+  "max_err": 0.00023
  },
  {
   "name": "cublas_gemm_fp16",
@@ -66,13 +66,13 @@
   "name": "cublas_gemv",
   "status": "OK",
   "detail": "",
-  "max_err": 0.0623
+  "max_err": 0.0624
  },
  {
   "name": "cublas_addmm_epilogue",
   "status": "OK",
   "detail": "",
-  "max_err": 0.0539
+  "max_err": 0.0307
  },
  {
   "name": "cublas_sgemv_fp32",
