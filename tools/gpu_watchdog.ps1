@@ -73,9 +73,9 @@ function Restart-Device {
     return $false
 }
 
-Write-Watch "START command=$Command log=$LogPath poll=${PollSeconds}s stall=${StallLimit} max=${MaxMinutes}min restart_allowed=$([int]$AllowDriverRestart)"
+Write-Watch "START command=$Command log=$LogPath poll=${PollSeconds}s stall=${StallLimit} max=${MaxMinutes}min restart_allowed=$([int][bool]$AllowDriverRestart)"
 $proc = Start-Process -FilePath "cmd.exe" `
-    -ArgumentList '/c', "$Command > `"$LogPath`" 2>&1" `
+    -ArgumentList '/c', "$Command > `"$LogPath.out`" 2>&1" `
     -PassThru -WindowStyle Hidden
 Write-Watch "pid=$($proc.Id)"
 

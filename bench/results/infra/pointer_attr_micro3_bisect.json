@@ -1,0 +1,65 @@
+[
+ {
+  "stage": "t0_baseline",
+  "baseline_pin": {
+   "rc": 0,
+   "last_error": 0,
+   "type": 3,
+   "device": 0
+  },
+  "baseline_dev": {
+   "rc": 0,
+   "last_error": 0,
+   "type": 3,
+   "device": 0
+  },
+  "fresh_pin": {
+   "rc": 0,
+   "last_error": 0,
+   "type": 3,
+   "device": 0
+  }
+ },
+ {
+  "stage": "t1_after_first_matmul",
+  "baseline_pin": {
+   "rc": 0,
+   "last_error": 0,
+   "type": 3,
+   "device": 0
+  },
+  "baseline_dev": {
+   "rc": 0,
+   "last_error": 0,
+   "type": 3,
+   "device": 0
+  },
+  "fresh_pin": {
+   "rc": 0,
+   "last_error": 0,
+   "type": 3,
+   "device": 0
+  }
+ },
+ {
+  "stage": "t2_after_empty_cache",
+  "baseline_pin": {
+   "rc": 0,
+   "last_error": 0,
+   "type": 3,
+   "device": 0
+  },
+  "baseline_dev": {
+   "rc": 0,
+   "last_error": 0,
+   "type": 3,
+   "device": 0
+  },
+  "fresh_pin": {
+   "rc": 0,
+   "last_error": 0,
+   "type": 3,
+   "device": 0
+  }
+ }
+]

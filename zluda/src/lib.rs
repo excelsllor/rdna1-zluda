@@ -1,5 +1,5 @@
-use cuda_types::cuda::{CUerror, CUresult};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use cuda_types::cuda::CUerror;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 pub(crate) mod r#impl;
 #[cfg_attr(windows, path = "os_win.rs")]
@@ -11,29 +11,17 @@ pub(crate) fn initialized() -> bool {
     INITIALIZED.load(Ordering::SeqCst)
 }
 
+/// Verbose error log switch. Upstream's driver.rs calls this while resolving
+/// cuGetProcAddress, but the helper itself never landed in the tree, so the crate
+/// did not build. Gated on ZLUDA_ERRLOG so it stays silent by default.
+pub(crate) fn errlog() -> bool {
+    static ERRLOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ERRLOG.get_or_init(|| std::env::var_os("ZLUDA_ERRLOG").is_some())
+}
+
 #[cfg_attr(not(windows), dtor::dtor)]
 fn deinitialize() {
     INITIALIZED.store(false, Ordering::SeqCst);
-}
-
-// Debug aid: set ZLUDA_ERRLOG=1 to print every cu* entry point that returns an
-// error, plus every Graph/Capture-named call (entry and result). Off by default;
-// the check is a single relaxed atomic load.
-pub(crate) fn errlog() -> bool {
-    static FLAG: AtomicU8 = AtomicU8::new(0);
-    match FLAG.load(Ordering::Relaxed) {
-        1 => false,
-        2 => true,
-        _ => {
-            let on = std::env::var_os("ZLUDA_ERRLOG").is_some();
-            FLAG.store(if on { 2 } else { 1 }, Ordering::Relaxed);
-            on
-        }
-    }
-}
-
-fn trace_name(name: &str) -> bool {
-    name.contains("Graph") || name.contains("Capture")
 }
 
 macro_rules! unimplemented {
@@ -44,8 +32,8 @@ macro_rules! unimplemented {
             #[allow(improper_ctypes_definitions)]
             #[allow(unused_variables)]
             pub unsafe extern $abi fn $fn_name ( $( $arg_id : $arg_type),* ) -> $ret_type {
-                if errlog() {
-                    eprintln!("[zluda] UNIMPL {} -> 801", stringify!($fn_name));
+                if std::env::var_os("ZLUDA_DEBUG_UNIMPLEMENTED").is_some() {
+                    eprintln!("zluda: UNIMPLEMENTED CUDA API called: {}", stringify!($fn_name));
                 }
                 Err(r#impl::unimplemented())
             }
@@ -63,20 +51,8 @@ macro_rules! implemented {
                 if !initialized() {
                     return Err(CUerror::DEINITIALIZED);
                 }
-                let trace = errlog() && trace_name(stringify!($fn_name));
-                if trace {
-                    eprintln!("[zluda] -> {}", stringify!($fn_name));
-                }
-                let result: CUresult = (|| {
-                    cuda_macros::cuda_normalize_fn!( crate::r#impl::$fn_name ) ($(zluda_common::FromCuda::<_, CUerror>::from_cuda(&$arg_id)?),*)?;
-                    Ok(())
-                })();
-                if let Err(e) = &result {
-                    if errlog() || trace {
-                        eprintln!("[zluda] ERR {} -> {}", stringify!($fn_name), e.0.get());
-                    }
-                }
-                result
+                cuda_macros::cuda_normalize_fn!( crate::r#impl::$fn_name ) ($(zluda_common::FromCuda::<_, CUerror>::from_cuda(&$arg_id)?),*)?;
+                Ok(())
             }
         )*
     };
@@ -180,14 +156,11 @@ cuda_macros::cuda_function_declarations!(
             cuGraphCreate,
             cuGraphDestroy,
             cuGraphExecDestroy,
-            cuGraphExecGetFlags,
             cuGraphExecUpdate_v2,
             cuGraphGetNodes,
             cuGraphInstantiate,
-            cuGraphInstantiate_v2,
             cuGraphInstantiateWithFlags,
             cuGraphLaunch,
-            cuGraphUpload,
             cuInit,
             cuKernelGetAttribute,
             cuKernelGetFunction,
@@ -199,7 +172,9 @@ cuda_macros::cuda_function_declarations!(
             cuLibraryGetModule,
             cuLibraryLoadData,
             cuLibraryUnload,
+            cuMemAllocAsync,
             cuMemAlloc_v2,
+            cuMemAllocManaged,
             cuMemAllocHost_v2,
             cuMemAllocPitch_v2,
             cuMemcpy2D_v2,
@@ -216,17 +191,23 @@ cuda_macros::cuda_function_declarations!(
             cuMemcpyHtoD_v2_ptds,
             cuMemcpyHtoD_v2,
             cuMemcpyHtoDAsync_v2,
+            cuMemFreeAsync,
             cuMemFree_v2,
             cuMemFreeHost,
             cuMemGetAddressRange_v2,
             cuMemGetAllocationGranularity,
             cuMemGetInfo_v2,
+            cuMemHostRegister,
+            cuMemHostRegister_v2,
+            cuMemHostUnregister,
             cuMemHostAlloc,
             cuMemHostGetDevicePointer_v2,
             cuMemRetainAllocationHandle,
             cuMemsetD16_v2,
             cuMemsetD16Async,
             cuMemsetD2D32_v2,
+            cuMemsetD2D8_v2,
+            cuMemsetD2D8Async,
             cuMemsetD2D32Async,
             cuMemsetD32_v2,
             cuMemsetD32Async,
@@ -249,6 +230,7 @@ cuda_macros::cuda_function_declarations!(
             cuPointerGetAttributes,
             cuProfilerStart,
             cuProfilerStop,
+            cuStreamBeginCapture,
             cuStreamBeginCapture_v2,
             cuStreamCreate,
             cuStreamCreateWithPriority,
@@ -260,7 +242,6 @@ cuda_macros::cuda_function_declarations!(
             cuStreamIsCapturing,
             cuStreamQuery,
             cuStreamSynchronize,
-            cuStreamUpdateCaptureDependencies,
             cuStreamWaitEvent,
             cuSurfObjectCreate,
             cuSurfObjectDestroy,

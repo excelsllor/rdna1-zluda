@@ -1,0 +1,179 @@
+# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
+
+Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
+Each attention path was run in a separate process because crash-prone backends
+poison the CUDA context for the whole process.
+
+## 1. Attention paths (fp16, B=1, H=8, D=64)
+
+### Prefill: S=256, causal
+
+| path | status | max err vs math | time |
+|---|---|---|---|
+| math SDPA (MATH backend) | **OK** | 0 | 0.266 ms |
+| `sdpa_default` (PyTorch chooses backend) | **FAIL** | - | `unspecified launch failure` + `hipModuleLoadData ... 719` |
+| `sdpa_flash` (FLASH_ATTENTION) | **FAIL** | - | `no available kernel` / launch failure |
+| `sdpa_efficient` (EFFICIENT_ATTENTION) | **FAIL** | - | `unspecified launch failure` |
+| `sdpa_cudnn` (CUDNN_ATTENTION) | **FAIL** | - | `FATAL: kernel fmha_cutlass...sm80 is for sm80-sm100` |
+| Triton FA (`zluda_ops.flash_attention`) | **OK** | 0.00195 | 0.228 ms |
+| flex attention (`torch.nn.attention.flex_attention`) | **OK** | 0.00195 | 3.93 ms (slow: block-mask path) |
+| flash_attn shim (Triton FA backend) | **OK** | 0.00195 | 0.271 ms |
+| xformers shim (Triton FA backend) | **OK** | 0.00195 | 0.274 ms |
+
+### Decode: GQA 14 q / 2 kv heads, q_len=1, KV=1024, non-causal
+
+| path | status | max err | time |
+|---|---|---|---|
+| math SDPA | **OK** | 0 | 0.305 ms |
+| `sdpa_default` | **OK** | 0 | 0.277 ms (falls back to math) |
+| Triton flash-decoding (GQA-aware) | **OK** | 6.1e-5 | **0.121 ms** (2.5x faster) |
+| flash_attn shim (flash-decoding) | **OK** | 6.1e-5 | **0.113 ms** |
+| xformers shim (flash-decoding) | **OK** | 6.1e-5 | 0.154 ms |
+
+Rule: PyTorch's flash/efficient/cudnn SDPA backends are unusable under ZLUDA
+(crash or wrong-arch cutlass fmha). `zluda_ops.auto` now disables them globally
+and keeps MATH as the fallback; Triton FA (prefill) and flash-decoding (decode)
+are the fast paths. Decode attention is 2.5x faster with flash-decoding; flex
+attention works but is ~17x slower than Triton FA for prefill.
+
+## 2. llama.cpp (custom compute_86-PTX build, full -ngl 99 offload)
+
+| model / flags | status | result |
+|---|---|---|
+| F16, `-fa 0` | **OK** | pp64 1762 tok/s, tg4 172 tok/s |
+| F32 GGUF, `-fa 0` | **OK** | pp64 2841 tok/s, tg4 139 tok/s (F32 prefill is faster than F16 because fp32 GEMM is faster on gfx1010) |
+| F16, `-fa 1` | **FAIL** | `named symbol not found`: a specific fatnn kernel variant is not translated yet; not the absence of tensor cores (upstream PR #551 ships a software-fallback MMA for RDNA1/RDNA2 in this fork) - re-check on the current fork |
+| Q4_K_M / Q8_0 (MMQ quant kernels) | **not testable safely** | Q4_K_M hangs the driver on this stack (requires reboot); Q8_0 uses the same MMQ kernel family - do not run without reboot readiness |
+
+Official SASS-only llama.cpp builds remain unusable (no PTX for sm_86); the
+custom build with `-DCMAKE_CUDA_ARCHITECTURES=86-virtual` is the supported path
+(docs/LLAMACPP_ZLUDA_BUILD.md).
+
+## 3. torch.compile
+
+Raw `torch.compile(model)` fails while tracing SDPA: PyTorch selects the cuDNN
+attention path during compilation, which hits
+`FATAL: kernel fmha_cutlassF_f16... is for sm80-sm100` and aborts.
+With MATH-only SDPA (the safe configuration; e.g. the `--attn math` wrapper in
+bench/model_bench.py) compile succeeds for prefill:
+
+| config | status |
+|---|---|
+| prefill compile (`mode=default`/`max-autotune-no-cudagraphs`, math SDPA) | **OK** - 6449-6733 tok/s prefill (vs 4525 eager) |
+| prefill compile with raw SDPA backend selection | **FAIL** - cuDNN fmha arch fatal |
+| prefill compile with `zluda_ops.auto` imported | **FAIL** - `InductorError: Triton Error [CUDA]: error` |
+| decode compile with StaticCache | **FAIL** - Inductor kernel generation (`Triton Error [CUDA]`) |
+| decode compile with DynamicCache | unusable - recompiles per token (0.27 tok/s measured earlier) |
+| `mode=reduce-overhead` (CUDA graphs in Inductor) | **FAIL** - graph capture unsupported |
+
+Working recipe: use `torch.compile` for **prefill only**, with math SDPA (or
+Triton FA through zluda_ops but *outside* the compiled region), and keep decode
+on CUDA-graph replay (`zluda_ops.graph_decode.GraphDecoder`).
+
+## 4. ComfyUI (target resolution 0.5 MP = 704x704)
+
+- Base-mode launcher (`comfy-zluda.cmd`) starts python and imports ComfyUI but
+  **did not reach the HTTP API within 200 s** under ZLUDA (process alive, no
+  error in the log) - startup is either very slow or stuck in an import.
+- Custom-nodes launcher (`comfy-zluda-nodes.cmd`) fails during node startup:
+  `comfyui-sam3` prestartup script raises `No module named 'comfy_env'`, and
+  the startup does not complete.
+- Available assets: Flux-like GGUF `unstableRevolutionF2K_AlphaF2K4BQ51.gguf`
+  (2.87 GB), `flux2-vae.safetensors`, Qwen3-VL GGUF text encoders; custom nodes
+  for GGUF/Flux/attention exist under `D:\comfyui\Data\CustomNodes`.
+- e2e 0.5 MP generation: **not completed in this cycle**. Blocker: ComfyUI
+  startup under ZLUDA + the Flux GGUF pipeline requires its matching text
+  encoders and more VRAM than a 8 GB card has together with the runtime.
+  Plan: after a fresh reboot, launch with only the required nodes
+  (ComfyUI-GGUF + flux2k), 704x704, 1-4 steps, and measure.
+
+## 5. Summary of what does NOT work (documented)
+
+1. PyTorch fast SDPA backends (flash/efficient/cudnn) -> crash / wrong-arch kernels.
+2. llama.cpp `-fa 1` (a specific fatnn kernel variant is still not translated, even though software-fallback MMA exists) and quantized MMQ models (Q4/Q8 hang).
+3. torch.compile for decode (StaticCache) and reduce-overhead (CUDA graphs).
+4. ComfyUI startup / Flux GGUF e2e under ZLUDA (not yet achieved).
+5. fp64 BLAS (cublasDgemm), cublasDgemv (fp64 only; fp32/fp16 GEMV work).
+6. CUPTI/torch profiler traces are empty; GPU clocks cannot be fixed (ADL).
+## 2026-11-29: torch.compile decode retry with workarounds (still blocked)
+
+Retried the StaticCache decode compile with a fresh `TORCHINDUCTOR_CACHE_DIR`,
+`TORCHINDUCTOR_CUDAGRAPHS=0` and `TORCHINDUCTOR_MAX_AUTOTUNE=0` (no zluda_ops
+auto): still fails while loading/launching Inductor-generated Triton kernels
+(`zluda: hipModuleLoadData failed for gfx1010:xnack- ... Err(hipErrorCode_t(719))`,
+`RuntimeError: CUDA error: unspecified launch failure`). Inductor kernel generation
+remains the blocker for decode compile; prefill compile (math SDPA) and raw
+CUDA-graph replay (`zluda_ops.graph_decode.GraphDecoder`) remain the working
+paths. GPU state after the failed launch: see sanity run in the same commit.
+
+
+## 2026-11-29: llama.cpp experiments (FA=1, Q4 + FORCE_CUBLAS)
+
+Both were attempted on the current fork under kill-only supervision; the GPU
+survived both (driver not wedged this time).
+
+- **F16, `-fa 1`:** still fails. `ggml_cuda_flash_attn_ext_mma_f16_case`
+  (fattn-mma-f16.cuh:2252) calls
+  `cudaFuncSetAttribute(fattn_kernel, MaxDynamicSharedMemorySize, ...)` and ZLUDA
+  returns `CUDA error: named symbol not found` -> the specific fatnn MMA kernel
+  variant is not resolvable/translatable (software-fallback MMA covers only a few
+  mma/ldmatrix shapes). FA=0 (vector kernels) remains the working path.
+- **Q4_K_M + `GGML_CUDA_FORCE_CUBLAS=1`:** model/device init succeeds (8176 MiB,
+  CC 8.6) but the run hangs during model loading/dequant before any benchmark
+  line; the watchdog killed it after the timeout, driver stayed healthy. MMQ was
+  already unusable; FORCE_CUBLAS does not rescue Q4_K_M at this stage.
+- Practical state unchanged: llama.cpp works only with the custom compute_86-PTX
+  build, F16 GGUF, `-fa 0`, `-ngl 99`, graphs/PDL disabled.
+
+
+## 2026-11-29: агентный тест-флот (127 PASS / 7 FAIL)
+
+Полный отчёт: docs/AGENT_TEST_REPORT_2026-11-29.md (собран верификатором по
+артефактам на диске), сырые артефакты: bench/results/agent-tests-20261129/.
+
+- **Инфраструктура 4/4**: GPU-гейт PASS (36 проверок, 0 регрессий), safe-run
+  exit 0, CPU pre-commit PASS, check_patch OK.
+- **CUDA runtime**: runtime-probe 10/11; infra_probe теперь **20/25** после
+  исправления probe-бага (pinned NameError -> честный FAIL). Память/стримы/
+  события/графы: alloc/copy/free бит-в-бит, 2-стримовый fork/join err 0.0,
+  graph capture+3 replay детерминированы, mem_get_info точен (8176 MB).
+- **CUDA-библиотеки 39/39**: cuBLAS fp32/fp16/bf16/batched/GEMV/addmm,
+  cuFFT fft/ifft+C2C+rfft2 (err ~1e-7), cuSPARSE COO/CSR mm (integer exact 0.0),
+  cuRAND randn/rand/generator/dropout детерминизм, cuDNN conv/pool/convT,
+  expected-fail BN/LSTM и fp64/cuSOLVER (подтверждены точные ошибки).
+- **Ядра/шимы/квант 50/50**: phase2 9/9, shim 4/4, multirow GEMV 18/18
+  (padded путь 1.06-2.75x), fused attention 1.21-1.27x @1k и 32/32 токенов,
+  int4 1.07-3.24x, int8 2.94-12.09x vs dequant-путь.
+- **Движки 4/5**: llama.cpp F16/F32 -fa 0 работают (в общем прогоне pp64 1070 /
+  tg8 25.7 — под контеншеном агентов; чистые замеры ранее 1762/172); -fa 1
+  ожидаемо падает (named symbol) и Q4 не тестировался; ComfyUI startup 16-54 c
+  (0.45.0, 1058 нод base / 1668 nodes), e2e генерация вне ZLUDA-скоупа.
+
+### Новые инфраструктурные проблемы (agent fleet, 2026-11-29)
+
+1. **cuFFT/cuSPARSE teardown crash:** после корректных результатов процесс
+   падает на DLL_PROCESS_DETACH (0xC0000409 / 0x80000003); минимальные репро:
+   matmul exit 0, torch.fft.fft 0x80000003, torch.sparse.mm 0xC0000409.
+   Результаты/JSON валидны, но **exit code ненадёжен** для CI (добавить
+   нормализацию кодов в гейте/скриптах).
+2. **pinned root cause:** ZLUDA nvcuda/hip корректно отдают memoryType 1/2, но
+   cudart64_110 `cudaPointerGetAttributes` возвращает type=3 (managed) для
+   torch-тензоров, а `cudaHostGetFlags` = 801 NotSupported → `is_pinned()` всегда
+   False. P2: реализовать `cudaHostGetFlags/cuMemHostGetFlags` и поправить
+   type для host-памяти.
+3. **infra_probe bug:** `NameError: name 't' is not defined` в pinned-проверке
+   (ложный OK/NameError) — исправлено: теперь честный FAIL, SUMMARY 20/25;
+   teardown-краш самого probe связан с п.1 (не влияет на JSON).
+
+
+## 2026-11-29: torch.linalg после фиксов cublas (apply ref выше)
+
+| операция | статус | примечание |
+|---|---|---|
+| torch.matmul (fp16/bf16/fp32) | OK | 19/19 корректность |
+| torch.linalg.solve/inv (n=8..256) | OK | vendor cuSOLVER + наши cublas trsm_v2/getrsBatched/getrfBatched |
+| torch.linalg.lu | OK | |
+| torch.linalg.svd | OK | |
+| torch.linalg.det | OK | |
+| batched torch.linalg.solve | OK | getrfBatched/getrsBatched через hipsolver |
+| torch.linalg.eigvalsh | FAIL | vendor cusolverDnSsyevj INTERNAL_ERROR под ZLUDA (open) |

@@ -1,0 +1,24 @@
+{
+ "env": "vendor cusolver64_11.dll (torch/lib) + ZLUDA cublas alias (our fixes)",
+ "rocm": "G:/zluda/hip (ROCm 10 user space); C:/Program Files/AMD/ROCm/6.4 not used",
+ "results": {
+  "matmul": "OK",
+  "solve8": "OK",
+  "inv8": "OK",
+  "solve64": "OK",
+  "inv64": "OK",
+  "solve256": "OK",
+  "inv256": "OK",
+  "lu": "OK",
+  "svd": "OK",
+  "det": "OK",
+  "batched_solve": "OK",
+  "eigvalsh": "FAIL: vendor cusolver syevj INTERNAL_ERROR under ZLUDA"
+ },
+ "fixes": [
+  "cublasStrsm_v2 / cublasDtrsm_v2: were unimplemented stubs, now real (no_mangle) wrappers over rocBLAS trsm",
+  "cublasSgetrfBatched / cublasDgetrfBatched: implemented via hipsolverDnXgetrf loop",
+  "cublasSgetrsBatched / cublasDgetrsBatched: implemented via hipsolver getrs loop; device info temp buffer (torch passes host info pointer)",
+  "zluda_solver crate: cuSOLVER->hipsolver mapping (getrf/getrs/getri/potrf/gesvdj/syevj) kept as experimental, not installed (vendor cuSOLVER works for solve/inv/lu/svd/det)"
+ ]
+}

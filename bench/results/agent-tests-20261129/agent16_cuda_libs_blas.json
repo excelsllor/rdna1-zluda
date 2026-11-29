@@ -1,0 +1,388 @@
+{
+  "area": "cuda_libraries",
+  "agent": "agent-16",
+  "section": "blas",
+  "started": "2026-11-29T18:28:56",
+  "updated": "2026-11-29T18:29:02",
+  "gpu": {
+    "torch": "2.7.1+cu118",
+    "torch_cuda": "11.8",
+    "python": "3.10.11",
+    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+    "compute_capability": "8.6",
+    "multi_processor_count": 20,
+    "total_memory_gb": 7.984,
+    "cudnn_available": true
+  },
+  "env": {
+    "HIP_PATH": "G:\\zluda\\hip",
+    "ZLUDA_CC": "8.6",
+    "HIP_VISIBLE_DEVICES": "0",
+    "TORCH_CUDNN_V8_API_DISABLED": "1",
+    "ROCBLAS_USE_HIPBLASLT": "0",
+    "ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH": "G:\\zluda\\tensile_overrides\\gfx1010_hh.csv",
+    "MIOPEN_ENABLE_LOGGING": null,
+    "ZLUDA_AUTO_OPS": null,
+    "ZLUDA_OPS_DISABLE": null,
+    "PYTHONPATH": null,
+    "CUDA_VISIBLE_DEVICES": null,
+    "torch_allow_tf32_matmul": false,
+    "torch_allow_tf32_cudnn": true,
+    "float32_matmul_precision": "highest",
+    "cudnn_enabled": true,
+    "cudnn_benchmark": false,
+    "cudnn_version_runtime": 91301
+  },
+  "tests": [
+    {
+      "name": "cublas_gemm_fp32_1024x1024",
+      "status": "PASS",
+      "note": "torch.matmul -> cublasSgemm",
+      "detail": {
+        "max_abs": 0.00021997233167780905,
+        "rel_max": 1.3724149721898555e-06,
+        "rel_l2": 5.729123172896535e-07,
+        "ref_absmax": 160.28120949949735,
+        "all_finite": true,
+        "median_ms": 0.371,
+        "tolerance": "rel_l2<1e-5, rel_max<1e-4"
+      },
+      "error": null,
+      "elapsed_s": 1.092
+    },
+    {
+      "name": "cublas_gemm_fp16_1024x1024",
+      "status": "PASS",
+      "note": "torch.matmul -> cublasHgemm",
+      "detail": {
+        "max_abs": 0.06258996995165944,
+        "rel_max": 0.00039409552810305343,
+        "rel_l2": 0.00020763035736570123,
+        "ref_absmax": 158.81928488996346,
+        "all_finite": true,
+        "median_ms": 0.448,
+        "tolerance": "rel_l2<1e-2, rel_max<5e-2 (fp16 inputs, fp32 accumulate ref)"
+      },
+      "error": null,
+      "elapsed_s": 0.188
+    },
+    {
+      "name": "cublas_gemm_bf16_1024x1024",
+      "status": "PASS",
+      "note": "torch.matmul -> bf16 GEMM",
+      "detail": {
+        "max_abs": 0.4955098256468773,
+        "rel_max": 0.0032138595595637568,
+        "rel_l2": 0.0016630973463251468,
+        "ref_absmax": 154.17905370891094,
+        "all_finite": true,
+        "median_ms": 0.602,
+        "tolerance": "rel_l2<3e-2, rel_max<2e-1 (bf16 inputs/output)"
+      },
+      "error": null,
+      "elapsed_s": 0.039
+    },
+    {
+      "name": "cublas_batched_gemm_fp32_8x128x128",
+      "status": "PASS",
+      "note": "torch.bmm -> cublasGemmStridedBatched",
+      "detail": {
+        "max_abs": 2.3032577622927874e-05,
+        "rel_max": 3.997733047875586e-07,
+        "rel_l2": 2.0405722564143278e-07,
+        "ref_absmax": 57.614096156739365,
+        "all_finite": true,
+        "median_ms": 0.13,
+        "tolerance": "rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 0.005
+    },
+    {
+      "name": "cublas_batched_gemm_fp16_8x128x128",
+      "status": "PASS",
+      "note": "torch.bmm fp16",
+      "detail": {
+        "max_abs": 0.01561165414750576,
+        "rel_max": 0.0002816366520687373,
+        "rel_l2": 0.0002065676043005636,
+        "ref_absmax": 55.43189791822806,
+        "all_finite": true,
+        "median_ms": 0.126,
+        "tolerance": "rel_l2<1e-2"
+      },
+      "error": null,
+      "elapsed_s": 0.004
+    },
+    {
+      "name": "cublas_gemv_fp32_1024",
+      "status": "PASS",
+      "note": "torch.mv -> cublasSgemv",
+      "detail": {
+        "max_abs": 1.140451597336778e-05,
+        "rel_max": 1.031603593527711e-07,
+        "rel_l2": 8.401088877614247e-08,
+        "ref_absmax": 110.5513401166863,
+        "all_finite": true,
+        "median_ms": 0.075,
+        "tolerance": "rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 0.086
+    },
+    {
+      "name": "cublas_gemv_fp16_1024",
+      "status": "PASS",
+      "note": "torch.mv fp16",
+      "detail": {
+        "max_abs": 0.030690782994497567,
+        "rel_max": 0.00023381158949696521,
+        "rel_l2": 0.00020715056517690774,
+        "ref_absmax": 131.26288162416313,
+        "all_finite": true,
+        "median_ms": 0.106,
+        "tolerance": "rel_l2<1e-2"
+      },
+      "error": null,
+      "elapsed_s": 0.008
+    },
+    {
+      "name": "cublas_addmm_fp32_1024",
+      "status": "PASS",
+      "note": "torch.addmm -> GEMM + bias epilogue",
+      "detail": {
+        "max_abs": 0.0002079212111425477,
+        "rel_max": 1.4182344597181463e-06,
+        "rel_l2": 5.724108034430783e-07,
+        "ref_absmax": 146.60566856052068,
+        "all_finite": true,
+        "median_ms": 0.491,
+        "tolerance": "rel_l2<1e-5 (bias broadcast epilogue)"
+      },
+      "error": null,
+      "elapsed_s": 0.032
+    },
+    {
+      "name": "cublas_linear_fp16_128x1024x512",
+      "status": "PASS",
+      "note": "F.linear fp16 (addmm epilogue)",
+      "detail": {
+        "max_abs": 0.0614985516294837,
+        "rel_max": 0.0003947096852180064,
+        "rel_l2": 0.0002954802287221364,
+        "ref_absmax": 155.80704992206302,
+        "all_finite": true,
+        "median_ms": 0.4,
+        "tolerance": "rel_l2<1e-2 (F.linear = addmm bias epilogue, fp16)"
+      },
+      "error": null,
+      "elapsed_s": 0.137
+    },
+    {
+      "name": "cufft_fft_ifft_1d_4096",
+      "status": "PASS",
+      "note": "torch.fft.fft/ifft roundtrip",
+      "detail": {
+        "roundtrip_real": {
+          "max_abs": 7.152557373046875e-07,
+          "rel_max": 1.7718518651516782e-07,
+          "rel_l2": 1.8497646769252546e-07,
+          "ref_absmax": 4.036769390106201,
+          "all_finite": true
+        },
+        "roundtrip_imag_max_abs": 3.4392584780107427e-07,
+        "vs_cpu_fft": {
+          "max_abs": 2.8756813762242928e-05,
+          "rel_max": 1.7621609568802524e-07,
+          "rel_l2": 1.364685079341922e-07,
+          "ref_absmax": 163.19061916542677,
+          "all_finite": true
+        },
+        "median_ms": 0.116,
+        "tolerance": "roundtrip max_abs<1e-4; vs CPU fft rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 2.029
+    },
+    {
+      "name": "cufft_c2c_1d_4096",
+      "status": "PASS",
+      "note": "complex64 C2C fft/ifft",
+      "detail": {
+        "roundtrip": {
+          "max_abs": 9.5367431640625e-07,
+          "rel_max": 2.646688579042527e-07,
+          "rel_l2": 2.112036938178626e-07,
+          "ref_absmax": 3.603273630142212,
+          "all_finite": true
+        },
+        "vs_cpu_fft": {
+          "max_abs": 4.164959736385754e-05,
+          "rel_max": 1.314225992219316e-07,
+          "rel_l2": 1.408193938363074e-07,
+          "ref_absmax": 316.9135111498169,
+          "all_finite": true
+        },
+        "tolerance": "complex64 C2C: roundtrip max_abs<1e-4; vs CPU rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 0.001
+    },
+    {
+      "name": "cufft_rfft2_irfft2_64x96",
+      "status": "PASS",
+      "note": "torch.fft.rfft2/irfft2",
+      "detail": {
+        "roundtrip": {
+          "max_abs": 8.344650268554688e-07,
+          "rel_max": 2.1113304548861465e-07,
+          "rel_l2": 1.8407660917607536e-07,
+          "ref_absmax": 3.9523184299468994,
+          "all_finite": true
+        },
+        "vs_cpu_rfft2": {
+          "max_abs": 3.583202922641249e-05,
+          "rel_max": 1.6471573359511208e-07,
+          "rel_l2": 1.3499689011024568e-07,
+          "ref_absmax": 217.53859479199016,
+          "all_finite": true
+        },
+        "spectrum_shape": [
+          64,
+          49
+        ],
+        "tolerance": "rfft2/irfft2 64x96: roundtrip max_abs<1e-4; vs CPU rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 1.465
+    },
+    {
+      "name": "cusparse_coo_mm_exact",
+      "status": "PASS",
+      "note": "torch.sparse.mm COO fp32 integer values",
+      "detail": {
+        "max_abs": 0.0,
+        "rel_max": 0.0,
+        "rel_l2": 0.0,
+        "ref_absmax": 373.0,
+        "all_finite": true,
+        "nnz": 3073,
+        "path": "torch.sparse.mm(COO, dense) fp32 integer values",
+        "tolerance": "max_abs == 0 exactly (integer values, exact sums)"
+      },
+      "error": null,
+      "elapsed_s": 0.315
+    },
+    {
+      "name": "cusparse_csr_mm_exact",
+      "status": "PASS",
+      "note": "torch.sparse.mm CSR fp32 integer values",
+      "detail": {
+        "max_abs": 0.0,
+        "rel_max": 0.0,
+        "rel_l2": 0.0,
+        "ref_absmax": 373.0,
+        "all_finite": true,
+        "nnz": 3073,
+        "path": "torch.sparse.mm(CSR, dense) via cpu_to_sparse_csr_then_cuda",
+        "tolerance": "max_abs == 0 exactly (integer values, exact sums)"
+      },
+      "error": null,
+      "elapsed_s": 0.002
+    },
+    {
+      "name": "cusparse_coo_mm_random",
+      "status": "PASS",
+      "note": "torch.sparse.mm COO random fp32",
+      "detail": {
+        "max_abs": 1.6324826521696423e-06,
+        "rel_max": 1.0414291363197136e-07,
+        "rel_l2": 5.805211598261359e-08,
+        "ref_absmax": 15.675407910504994,
+        "all_finite": true,
+        "nnz": 3267,
+        "tolerance": "rel_l2<1e-5 (random fp32 values)"
+      },
+      "error": null,
+      "elapsed_s": 0.002
+    },
+    {
+      "name": "cusparse_csr_mm_random",
+      "status": "PASS",
+      "note": "torch.sparse.mm CSR random fp32",
+      "detail": {
+        "max_abs": 1.9047261261562198e-06,
+        "rel_max": 1.0571119295988143e-07,
+        "rel_l2": 5.8742854892666105e-08,
+        "ref_absmax": 18.01820670852787,
+        "all_finite": true,
+        "nnz": 3339,
+        "path": "cpu_to_sparse_csr_then_cuda",
+        "tolerance": "rel_l2<1e-5 (random fp32 values)"
+      },
+      "error": null,
+      "elapsed_s": 0.002
+    },
+    {
+      "name": "curand_randn_determinism",
+      "status": "PASS",
+      "note": "torch.randn same seed -> identical; stats",
+      "detail": {
+        "same_seed_exact": true,
+        "different_seed_differs": true,
+        "mean": -8.473836351186037e-05,
+        "std": 1.0011652708053589,
+        "min": -4.915647983551025,
+        "max": 4.713446617126465,
+        "samples": 1048576,
+        "tolerance": "exact same-seed match; |mean|<0.01; 0.99<std<1.01"
+      },
+      "error": null,
+      "elapsed_s": 0.701
+    },
+    {
+      "name": "curand_rand_determinism",
+      "status": "PASS",
+      "note": "torch.rand same seed -> identical; U[0,1)",
+      "detail": {
+        "same_seed_exact": true,
+        "mean": 0.49984198808670044,
+        "std": 0.2887950837612152,
+        "min": 1.2362143024802208e-06,
+        "max": 0.9999988675117493,
+        "in_unit_interval": true,
+        "tolerance": "exact same-seed match; U[0,1): |mean-0.5|<0.01, |std-0.2887|<0.005"
+      },
+      "error": null,
+      "elapsed_s": 0.045
+    },
+    {
+      "name": "curand_cuda_generator_determinism",
+      "status": "PASS",
+      "note": "explicit CUDA generator reproducibility",
+      "detail": {
+        "same_seed_exact": true,
+        "different_seed_differs": true,
+        "tolerance": "explicit torch.Generator(device='cuda') reproduces per seed"
+      },
+      "error": null,
+      "elapsed_s": 0.0
+    },
+    {
+      "name": "curand_dropout",
+      "status": "PASS",
+      "note": "F.dropout mask/scale determinism",
+      "detail": {
+        "same_seed_same_mask": true,
+        "zero_fraction": 0.29962825775146484,
+        "expected_zero_fraction": 0.3,
+        "kept_scale": 1.4285714285714286,
+        "kept_value_max_err": 0.0,
+        "kept_values": 734393,
+        "tolerance": "same mask for same seed; zero fraction 0.3+-0.003; kept==1/(1-p)"
+      },
+      "error": null,
+      "elapsed_s": 0.175
+    }
+  ]
+}

@@ -1,0 +1,94 @@
+{
+  "area": "cuda_libraries",
+  "agent": "agent-16",
+  "section": "expected",
+  "started": "2026-11-29T18:27:40",
+  "updated": "2026-11-29T18:27:42",
+  "gpu": {
+    "torch": "2.7.1+cu118",
+    "torch_cuda": "11.8",
+    "python": "3.10.11",
+    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+    "compute_capability": "8.6",
+    "multi_processor_count": 20,
+    "total_memory_gb": 7.984,
+    "cudnn_available": true
+  },
+  "env": {
+    "HIP_PATH": "G:\\zluda\\hip",
+    "ZLUDA_CC": "8.6",
+    "HIP_VISIBLE_DEVICES": "0",
+    "TORCH_CUDNN_V8_API_DISABLED": "1",
+    "ROCBLAS_USE_HIPBLASLT": "0",
+    "ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH": "G:\\zluda\\tensile_overrides\\gfx1010_hh.csv",
+    "MIOPEN_ENABLE_LOGGING": null,
+    "ZLUDA_AUTO_OPS": null,
+    "ZLUDA_OPS_DISABLE": null,
+    "PYTHONPATH": null,
+    "CUDA_VISIBLE_DEVICES": null,
+    "torch_allow_tf32_matmul": false,
+    "torch_allow_tf32_cudnn": true,
+    "float32_matmul_precision": "highest",
+    "cudnn_enabled": true,
+    "cudnn_benchmark": false,
+    "cudnn_version_runtime": 91301
+  },
+  "tests": [
+    {
+      "name": "expected_fail_raw_cudnn_batch_norm",
+      "status": "PASS",
+      "note": "raw cuDNN batch norm expected NOT_SUPPORTED",
+      "detail": {
+        "error": "RuntimeError: cuDNN error: CUDNN_STATUS_NOT_SUPPORTED. This error may appear if you passed in a non-contiguous input.",
+        "status_code": "CUDNN_STATUS_NOT_SUPPORTED",
+        "not_supported_class": true,
+        "cudnn_error": true,
+        "unexpected_success": false,
+        "expected": "CUDNN_STATUS_NOT_SUPPORTED (raw torch.cudnn_batch_norm)"
+      },
+      "error": null,
+      "elapsed_s": 0.957
+    },
+    {
+      "name": "expected_fail_batchnorm2d_module_cudnn",
+      "status": "PASS",
+      "note": "nn.BatchNorm2d with cuDNN expected NOT_SUPPORTED",
+      "detail": {
+        "error": "RuntimeError: cuDNN error: CUDNN_STATUS_NOT_SUPPORTED. This error may appear if you passed in a non-contiguous input.",
+        "status_code": "CUDNN_STATUS_NOT_SUPPORTED",
+        "not_supported_class": true,
+        "cudnn_error": true,
+        "unexpected_success": false,
+        "expected": "CUDNN_STATUS_NOT_SUPPORTED (plain nn.BatchNorm2d forward with cuDNN enabled; native fallback proven in section dnn)"
+      },
+      "error": null,
+      "elapsed_s": 0.304
+    },
+    {
+      "name": "expected_fail_cudnn_lstm",
+      "status": "PASS",
+      "note": "nn.LSTM with cuDNN expected INTERNAL_ERROR",
+      "detail": {
+        "error": "RuntimeError: cuDNN error: CUDNN_STATUS_INTERNAL_ERROR",
+        "status_code": "CUDNN_STATUS_INTERNAL_ERROR",
+        "not_supported_class": false,
+        "cudnn_error": true,
+        "unexpected_success": false,
+        "expected": "CUDNN_STATUS_INTERNAL_ERROR (nn.LSTM forward with cuDNN enabled; native fallback proven in section dnn)"
+      },
+      "error": null,
+      "elapsed_s": 0.014
+    },
+    {
+      "name": "expected_fail_process_alive",
+      "status": "PASS",
+      "note": "process/context survives the caught cuDNN errors",
+      "detail": {
+        "process_alive": true,
+        "matmul_finite": true
+      },
+      "error": null,
+      "elapsed_s": 1.146
+    }
+  ]
+}

@@ -1,0 +1,221 @@
+[
+ {
+  "case": "blaslt_matmul_f16",
+  "rc_create": 0,
+  "rc_matmul": 7,
+  "rc_descs": [
+   0,
+   0,
+   0,
+   0
+  ],
+  "relerr": 1.0,
+  "max_abs": 32.1283,
+  "finite": true,
+  "status": "FAIL"
+ },
+ {
+  "case": "blaslt_get_version",
+  "status": "ABORT_NO_OUTPUT",
+  "exit": -1073740791
+ },
+ {
+  "case": "blaslt_get_cudart_version",
+  "status": "ABORT_NO_OUTPUT",
+  "exit": -1073740791
+ },
+ {
+  "case": "cudnn8_version",
+  "status": "OK",
+  "cudnn8_version": 8907,
+  "torch_cudnn_version": 91301
+ },
+ {
+  "case": "cudnn8_algo_query",
+  "status": "OK",
+  "rc": 0,
+  "returned": 2,
+  "algos": [
+   [
+    6,
+    0
+   ],
+   [
+    2,
+    0
+   ]
+  ]
+ },
+ {
+  "case": "cudnn8_workspace",
+  "status": "OK",
+  "sizes": {
+   "0": {
+    "rc": 0,
+    "size": 0
+   },
+   "1": {
+    "rc": 0,
+    "size": 0
+   },
+   "2": {
+    "rc": 0,
+    "size": 0
+   },
+   "3": {
+    "rc": 0,
+    "size": 0
+   },
+   "4": {
+    "rc": 0,
+    "size": 0
+   },
+   "5": {
+    "rc": 0,
+    "size": 0
+   },
+   "6": {
+    "rc": 0,
+    "size": 0
+   },
+   "7": {
+    "rc": 0,
+    "size": 0
+   }
+  },
+  "note": "FIXED: unknown algorithms return SUCCESS with workspace 0"
+ },
+ {
+  "case": "cudnn8_conv_forward",
+  "status": "OK",
+  "rc_fwd": 0,
+  "workspace": 0
+ },
+ {
+  "case": "cudnn8_getcudartversion",
+  "status": "ABORT_NO_OUTPUT",
+  "exit": -1073740791
+ },
+ {
+  "case": "cudnn8_getmaxdeviceversion",
+  "status": "ABORT_NO_OUTPUT",
+  "exit": -1073740791
+ },
+ {
+  "case": "cudnn8_getlasterrorstring",
+  "status": "ERROR",
+  "error": "AttributeError: function 'cudnnGetLastErrorString' not found"
+ },
+ {
+  "case": "cusparse_exports",
+  "status": "OK",
+  "missing": [],
+  "note": "FIXED: cusparseSdense2csr/cusparseScsrmv/cusparseScoo2csr exported"
+ },
+ {
+  "case": "torch_csr_mm",
+  "status": "OK",
+  "err": 0.0,
+  "shape": [
+   64,
+   16
+  ]
+ },
+ {
+  "case": "torch_fft",
+  "status": "OK",
+  "err": 4.76837158203125e-07
+ },
+ {
+  "case": "torch_cudagraph",
+  "status": "OK",
+  "graph_created": true
+ },
+ {
+  "case": "torch_sparse_coo_mm",
+  "status": "OK",
+  "err": 0.0
+ },
+ {
+  "case": "torch_linalg_solve",
+  "status": "ERROR",
+  "error": "RuntimeError: cusolver error: CUSOLVER_STATUS_INTERNAL_ERROR, when calling `cusolverDnSgetrf( handle, m, n, dA, ldda, static_cast<float*>(dataPtr.get()), ipiv, info)`. If you keep seeing this error, you may use `torch.backends.cuda.preferred_linalg_library()` to try linear algebra operators with other supported b"
+ },
+ {
+  "case": "torch_linalg_inv",
+  "status": "ERROR",
+  "error": "RuntimeError: cusolver error: CUSOLVER_STATUS_INTERNAL_ERROR, when calling `cusolverDnSgetrf( handle, m, n, dA, ldda, static_cast<float*>(dataPtr.get()), ipiv, info)`. If you keep seeing this error, you may use `torch.backends.cuda.preferred_linalg_library()` to try linear algebra operators with other supported b"
+ },
+ {
+  "case": "torch_sdpa_math",
+  "status": "OK",
+  "finite": true
+ },
+ {
+  "case": "torch_sdpa_default",
+  "status": "ERROR",
+  "error": "RuntimeError: CUDA error: unspecified launch failure\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING=1\nCompile with `TORCH_USE_CUDA_DSA` to enable device-side assertions.\n"
+ },
+ {
+  "case": "torch_randint",
+  "status": "OK",
+  "min": 0,
+  "max": 998
+ },
+ {
+  "case": "mem_cudaMallocManaged",
+  "status": "OK",
+  "rc": 0
+ },
+ {
+  "case": "mem_cudaMallocAsync",
+  "status": "OK",
+  "rc": 0
+ },
+ {
+  "case": "mem_cudaMemset2D",
+  "status": "OK",
+  "rc": 0
+ },
+ {
+  "case": "mem_cudaHostRegister",
+  "status": "OK",
+  "rc": 0
+ },
+ {
+  "case": "mem_cuMemCreate",
+  "status": "FAIL",
+  "rc": 801,
+  "note": "VMM (cuMemCreate) still unimplemented - no HIP VMM equivalent on this stack"
+ },
+ {
+  "case": "mem_cuGraphCreate",
+  "status": "OK",
+  "rc": 0,
+  "note": "FIXED: cuGraphCreate mapped to hipGraphCreate"
+ },
+ {
+  "case": "cublas_mathmode",
+  "status": "OK",
+  "rc_by_flag": {
+   "0": 0,
+   "1": 0,
+   "2": 0,
+   "3": 0,
+   "4": 0
+  },
+  "note": "FIXED: all math modes accepted (mapped to rocBLAS math mode)"
+ },
+ {
+  "case": "cusparse_scsrmv",
+  "status": "OK",
+  "rc": 0,
+  "err": 0.0,
+  "y": [
+   3.0,
+   3.0,
+   4.0
+  ],
+  "note": "FIXED: real SpMV via rocsparse_scsrmv, numeric result exact"
+ }
+]

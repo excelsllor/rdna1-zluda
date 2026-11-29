@@ -413,4 +413,100 @@ def adamw_step_(param, grad, exp_avg, exp_avg_sq, lr=1e-3, beta1=0.9,
     )
     return param
 
-__all__ = ["rms_norm", "rope_apply", "swiglu", "softmax", "chunked_cross_entropy", "layer_norm", "geglu", "adamw_step_"]
+__all__ = ["add_rms_norm", "rms_norm", "rope_apply", "swiglu", "swiglu_gemv", "softmax", "chunked_cross_entropy", "layer_norm", "geglu", "adamw_step_"]
+
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Fused gate/up + SwiGLU GEMV (decode): y[n] = silu(x.Wg[n]+bg) * (x.Wu[n]+bu)
+# ---------------------------------------------------------------------------
+@triton.jit
+def _swiglu_gemv_kernel(WG, WU, X, Y, BG, BU, N, K,
+                        BLOCK_N: tl.constexpr, BK: tl.constexpr,
+                        HAS_BIAS: tl.constexpr):
+    pid = tl.program_id(0)
+    rows = pid * BLOCK_N + tl.arange(0, BLOCK_N)
+    rmask = rows < N
+    ag = tl.zeros((BLOCK_N,), tl.float32)
+    au = tl.zeros((BLOCK_N,), tl.float32)
+    for k0 in range(0, K, BK):
+        offs = k0 + tl.arange(0, BK)
+        kmask = offs < K
+        x = tl.load(X + offs, mask=kmask, other=0.0).to(tl.float32)
+        wmask = rmask[:, None] & kmask[None, :]
+        wg = tl.load(WG + rows[:, None] * K + offs[None, :],
+                     mask=wmask, other=0.0).to(tl.float32)
+        wu = tl.load(WU + rows[:, None] * K + offs[None, :],
+                     mask=wmask, other=0.0).to(tl.float32)
+        ag += tl.sum(wg * x[None, :], axis=1)
+        au += tl.sum(wu * x[None, :], axis=1)
+    if HAS_BIAS:
+        ag += tl.load(BG + rows, mask=rmask, other=0.0).to(tl.float32)
+        au += tl.load(BU + rows, mask=rmask, other=0.0).to(tl.float32)
+    tl.store(Y + rows, ((ag * tl.sigmoid(ag)) * au).to(Y.dtype.element_ty),
+             mask=rmask)
+
+
+def swiglu_gemv(x, w_gate, w_up, bias_gate=None, bias_up=None,
+                block_n=64, block_k=256):
+    """Fused silu(x@Wg + bg) * (x@Wu + bu) for M=1 decode. Returns (N,) fp16."""
+    if (not x.is_cuda or x.dtype != torch.float16 or x.dim() != 2
+            or x.shape[0] != 1 or not x.is_contiguous()):
+        return None
+    n, k = w_gate.shape
+    if w_up.shape != (n, k) or not w_gate.is_contiguous() or not w_up.is_contiguous():
+        return None
+    had_bias = bias_gate is not None and bias_up is not None
+    if had_bias and (bias_gate.shape != (n,) or bias_up.shape != (n,)
+                     or bias_gate.dtype != torch.float16
+                     or bias_up.dtype != torch.float16):
+        return None
+    y = torch.empty(n, device=x.device, dtype=torch.float16)
+    grid = (triton.cdiv(n, block_n),)
+    _swiglu_gemv_kernel[grid](
+        w_gate, w_up, x, y,
+        bias_gate if had_bias else y, bias_up if had_bias else y,
+        n, k, BLOCK_N=block_n, BK=block_k, HAS_BIAS=had_bias,
+        num_warps=4, num_stages=1,
+    )
+    return y
+
+# ---------------------------------------------------------------------------
+# Fused residual add + RMSNorm: y = rms_norm(x + delta) * weight, and the
+# pre-norm residual (x + delta) is returned too because the next layer needs it.
+# Replaces two bandwidth-bound kernels (add, rms_norm) per transformer layer.
+# ---------------------------------------------------------------------------
+@triton.jit
+def _add_rms_norm_kernel(X, D, W, Y, R, N, BLOCK: tl.constexpr, eps):
+    row = tl.program_id(0)
+    offs = tl.arange(0, BLOCK)
+    mask = offs < N
+    x = tl.load(X + row * N + offs, mask=mask, other=0.0).to(tl.float32)
+    d = tl.load(D + row * N + offs, mask=mask, other=0.0).to(tl.float32)
+    res = x + d
+    ms = tl.sum(tl.where(mask, res * res, 0.0)) / N
+    rstd = 1.0 / tl.sqrt(ms + eps)
+    w = tl.load(W + offs, mask=mask, other=0.0).to(tl.float32)
+    tl.store(Y + row * N + offs, (res * rstd * w).to(Y.dtype.element_ty), mask=mask)
+    tl.store(R + row * N + offs, res.to(R.dtype.element_ty), mask=mask)
+
+
+def add_rms_norm(x, delta, weight, eps=1e-6):
+    """Fused residual add + RMSNorm. Returns (normed, residual) with x's dtype."""
+    n = x.shape[-1]
+    if (not x.is_cuda or x.dtype != torch.float16 or x.shape != delta.shape
+            or weight.shape != (n,) or weight.dtype != torch.float16):
+        return None
+    if n > 8192:
+        return None
+    xf = x.reshape(-1, n)
+    df = delta.reshape(-1, n)
+    rows = xf.shape[0]
+    out = torch.empty_like(xf)
+    res = torch.empty_like(xf)
+    block = max(128, triton.next_power_of_2(n))
+    _add_rms_norm_kernel[(rows,)](xf, df, weight, out, res, n, BLOCK=block,
+                                  eps=eps, num_warps=4, num_stages=1)
+    return out.reshape(x.shape), res.reshape(x.shape)

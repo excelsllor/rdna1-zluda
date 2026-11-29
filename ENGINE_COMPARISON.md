@@ -30,6 +30,11 @@ in PyTorch runs. GPU clocks cannot be fixed (+-15-30% run-to-run spread).
   ZLUDA's `ptx`/`llvm_zluda` support; no llama.cpp binary patch can avoid those
   kernels. Same-engine Vulkan-vs-ZLUDA comparison therefore remains blocked and
   the cross-engine table below is labelled accordingly.
+
+> **Correction (2026-11-28 agent audit):** the "still blocked" part above is
+> superseded by the custom compute_86-PTX build (docs/LLAMACPP_ZLUDA_BUILD.md):
+> llama.cpp runs with `-ngl 99`, F16 GGUF, `-fa 0` (6144/3294 prefill and
+> 184 tok/s decode at 2k/8k). Only `-fa 1` and Q4/Q8 MMQ remain broken.
 - **bitsandbytes: excluded.** 0.50.2 imports and ships ROCm libraries, but its
   kernels fail under ZLUDA (`named symbol not found`, default and
   `BNB_BACKEND=rocm`). Substitute in this repo: `zluda_ops/optim8bit.py`.
@@ -105,12 +110,13 @@ is not available (ComfyUI, dynamic shapes) and for isolated ops.
 - **Decode is the main gap**: 22-28 tok/s at 1k context and 6.2 tok/s at 32k vs
   105-212 tok/s on Vulkan, i.e. 4-8x at short context and ~17x at 32k. Causes:
   one Python/kernel-launch-heavy forward per token, math SDPA for the query in
-  the default path (our flash-decoding helps ~+22%), no CUDA/HIP graphs,
+  the default path (our flash-decoding helps ~+22%), no CUDA/HIP graphs in the compiled path,
   no persistent/fused decode kernels, no batched decode.
 - **Torch.compile**: excellent for prefill on this stack (Inductor fuses the
   whole graph, peak memory drops to 1031 MB) but unusable for decode with
-  `dynamic=False` (recompilation per token) and CUDA graphs are not supported
-  by ZLUDA; `dynamic=True` also recompiles per token here. Decode-specific
+  `dynamic=False` (recompilation per token) and Inductor's reduce-overhead
+  CUDA-graph trees fail (raw CUDA-graph capture/replay does work under ZLUDA:
+  see zluda_ops/graph_decode.py and docs/CUDA_GRAPHS_ZLUDA.md); `dynamic=True`
   compilation/graph support is an open ZLUDA issue.
 - **Quantization**: steady memory is a real win (fp16 950 MB -> int4 519 MB,
   1.85x), but prefill gets slower (2031 tok/s) because dequant ALU is no
@@ -216,3 +222,47 @@ execute PTX. llama.cpp therefore reports
 offloaded layers the driver can even hard-crash. The fix is a local llama.cpp
 build with `-DCMAKE_CUDA_ARCHITECTURES=86-virtual` (PTX-only compute_86); recipe
 and verified toolchain: docs/LLAMACPP_ZLUDA_BUILD.md.
+
+---
+
+## 2026-11-27 re-measurement at max fitting context (in progress)
+
+A fresh cross-backend matrix is being measured at the **maximum context that
+fits** for each configuration, without FA and without torch.compile:
+
+- **Vulkan** (Ollama/llama.cpp, FA=0, KV f16): GGUF F32, F16, BF16, Q8_0, Q4_K_M
+  at requested contexts 2048..32768 (the actual allocated context is recorded
+  for each run).
+- **ZLUDA** (PyTorch): fp32, fp16, fp16+accum, bf16, bf16-emul and q8/q4
+  quantized weights dequantized into fp32, each with `math` and `sdpa` attention
+  backends; contexts are probed upward (2048..32768) and the largest fitting
+  context per configuration is recorded with prefill/decode throughput.
+
+Automation (one command):
+`tools\run_cross_backend_rematrix.ps1` ->
+`bench/maxctx_matrix.py`, `bench/run_vulkan_matrix.py`, `bench/summarize_rematrix.py`
+-> `docs/ENGINE_COMPARISON_REMATRIX.md` (tables below in this file are updated
+from that report).
+
+Status (2026-11-27 evening): the runner is hardened and the models are ready,
+but the measurement is still blocked by the GPU driver state.
+
+- The first run converted and imported **Q8_0 GGUF** `qwen2.5-0.5b-instruct-q8_0.gguf`
+  and the Ollama model `qwen05-q8` successfully; `qwen05-q4` (Q4_K_M) is
+  imported by the runner from the local GGUF.
+- Preliminary ZLUDA numbers from the aborted run (fp16, math SDPA, 85% VRAM):
+  4096-token prefill **2577 tok/s**, decode **23.8 tok/s**, peak 3.2 GB, and an
+  **OOM at 8192** (needs 3.5 GiB more) - so the fitting context for PyTorch
+  math-SDPA fp16 is ~4096 on this 8 GB card. These will be re-measured with the
+  final warmed-up runner.
+- Raw PyTorch SDPA default backend selection (`--attn sdpa_fast`) is **not
+  usable under ZLUDA**: it tries cuDNN cutlass `fmha_cutlassF_f16...` kernels
+  built for sm80+, logs `FATAL: kernel ... is for sm80-sm100`, and hangs/wedges
+  the AMD driver. `bench/maxctx_matrix.py` now force-disables the
+  flash/efficient/cudnn SDPA backends before any CUDA work, so the "sdpa"
+  column means the default selector with the usable math backend (the same thing
+  ZLUDA users get through `zluda_ops.auto`).
+- The driver wedged again during the sdpa experiment, so the full matrix needs
+  another reboot; after the reboot run
+  `tools\run_cross_backend_rematrix.ps1` and the tables will be filled from
+  `docs/ENGINE_COMPARISON_REMATRIX.md`.

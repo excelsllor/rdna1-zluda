@@ -4,6 +4,31 @@ Status: ZLUDA v7-preview.21 builds and runs on gfx1010 with a unified ROCm 10.1
 runtime + tuned rocBLAS 7.1.1. See `RESULTS_RDNA1.md` for measurements and
 `docs/RDNA1_BUILD_AND_USAGE.md` for build/usage instructions.
 
+## Агентный аудит (2026-11-28)
+
+6 агентов-исследователей + верификатор перепроверили стек по репо,
+JSON-результатам, логам и первоисточникам: **77/90 пунктов верифицировано**,
+найдено **12 расхождений** доков с фактами и 2 бага обвязки.
+Полный отчёт: `docs/AGENT_AUDIT_REPORT.md`.
+
+Исправлено сразу: автозагрузка `cudnn_fallback` (BN/RNN), merge
+`TUNED_M1_EXT` в `gemv._config`, replay перед проверкой logits в
+`bench/graph_decode.py`, реализован `zluda_ops.auto.uninstall()`;
+обновлены устаревшие места в `INFRA_FIXES` (21/25), `KERNEL_GAPS`
+(sgemv), `COMPAT_MATRIX` (-fa 1 + software-fallback MMA PR #551),
+`ENGINE_COMPARISON` (графы, llama.cpp), `INTEGRATION`, `ROADMAP`
+(bf16-emul), `ROADMAP_ECOSYSTEM` (RNN fallback).
+llama.cpp-эксперименты 29.11: FA=1 падает на cudaFuncSetAttribute (named symbol not found, fattn-mma-f16.cuh:2252); Q4_K_M с GGML_CUDA_FORCE_CUBLAS=1 виснет на загрузке (watchdog убил, драйвер жив) — рабочий путь по-прежнему F16, -fa 0.\n- **2026-11-29 - агентный тест-флот (5 тестеров + верификатор):** 127 PASS / 7 FAIL; отчёт docs/AGENT_TEST_REPORT_2026-11-29.md, артефакты bench/results/agent-tests-20261129/. Покрыто: инфраструктура (гейт PASS, safe-run, pre-commit), CUDA runtime (10/11; probe 20/25 после фикса pinned-бага), CUDA-библиотеки (39/39), ядра/шимы/квант (50/50), движки (llama.cpp F16/F32 OK, FA=1/Q4 нет; ComfyUI startup OK). Новые находки: cuFFT/cuSPARSE teardown-crash (exit code ненадёжен), pinned root-cause (cudart memoryType=3, cudaHostGetFlags=801), probe-баг исправлен.
+- **2026-11-29 - верификация стороннего анализа CUDA-стека:** подтверждены abort-стабы версий cuBLASLt (GetVersion/GetCudartVersion) и cuDNN8 (GetCudartVersion/GetMaxDeviceVersion) - ИСПРАВЛЕНО (11000/11080/8600); cuDNN8 workspace BAD_PARAM (algo 0..5), отсутствующие экспорты cuSPARSE (sdense2csr/scsrmv/scoo2csr), error 801 на классах памяти, cublasSetMathMode только DEFAULT, torch.linalg/SDPA падения, teardown-crash cuFFT/cuSPARSE. Устаревшие пункты (torch.fft/CUDAGraph/sparse.mm/randint) опровергнуты. Silent-garbage cuBLASLt f16 не воспроизведён (torch-матмулы 19/19 точны) - нужен канонический heuristic-вызов. Отчёт: docs/THIRD_PARTY_AUDIT_VERIFICATION.md.
+- **2026-11-29 (round 2) - фиксы по стороннему анализу:** cublas math modes все rc=0, cublasGetCudartVersion=11080, xerbla no-op; cuBLASLt version-стабы (11000/11080/0); cuDNN8 workspace-size для algo 0..7 rc=0 (size 0); cuSPARSE экспорты sdense2csr/scsrmv/scoo2csr + реальный SpMV (err 0.0); нативные memory API (cudaMallocManaged/Async/Memset2D/HostRegister) rc=0; cuGraphCreate через hipGraphCreate rc=0. Осталось: VMM/cuMemCreate 801, cuSOLVER/hipsolver, teardown-crash cuFFT/cuSPARSE, canonical cuBLASLt silent-garbage test, coop/texture/cudnn8 backward. Docs: docs/THIRD_PARTY_AUDIT_VERIFICATION.md §6.
+- **2026-11-29 - cuBLASLt canonical + teardown-crash:** канонический тест `bench/cublaslt_canonical.py` (preference -> heuristic -> matmul) показал **6/6 корректных результатов** на ZLUDA-алиасе и вендорном cublasLt64_11 (relerr 1e-4..2e-3) — silent-garbage НЕ подтверждён; ранние INVALID_VALUE были из-за неполного вызова. Teardown-краш cuFFT/cuSPARSE локализован: vendor DLL detach (ucrtbase/BEX64), не DllMain ZLUDA; обход `zluda_ops.exit.hard_exit` + нормализация кодов в гейте; root fix - за вендорными DLL/заменой на ZLUDA-крейты. См. §8 отчёта.
+- **2026-11-29 (cuSOLVER/torch.linalg):** закрыт LU-путь - добавлены cublasStrsm_v2/Dtrsm_v2 (реальные), cublasSgetrfBatched/DgetrfBatched и getrsBatched (через hipsolver, device-info temp буфер); torch.linalg solve/inv/lu/svd/det/batched solve - OK. Экспериментальный крейт zluda_solver (cuSOLVER→hipsolver) в репо, не включён. Осталось: eigvalsh (vendor syevj INTERNAL_ERROR). ROCm: только G:\zluda\hip (10.x). Артефакт: bench/results/linalg_summary.json.
+Закрыто 29.11 (вечер): fused QKV+RoPE+KV-append валидирован — GraphDecoder с `fused_attention=True` даёт 11.28 -> 8.99 ms/tok (88.7 -> 111.2 tok/s, 1.25x), logits err 0.0215 (prefill 0.0); опция встроена в GraphDecoder, артефакт в bench/results.\nЗакрыто 29.11: multi-row GEMV M=3..15 (down_proj ~2x rocBLAS, остальное fallback; bench/gemv_multirow.py PASS 18 кейсов), загрузчик GPTQ/AWQ-чекпойнта (quant_loader.py, loader_selftest 6e-5, в pre-commit), multirow-бенч.\nЗакрыто вечером 28.11: P0 safe-run (`tools/safe-run.ps1`, `tools/doctor.ps1`; preflight+watchdog проверены end-to-end), CPU pre-commit (`tools/pre_commit_cpu.ps1` + хук, PASS), GPU-гейт без --update (36 проверок, 0 регрессий, PASS), фикс багов watchdog и rematrix-пайплайна; доки приведены к артефактам. Осталось: llama.cpp FA/MMQ-эксперименты, torch.compile decode, проводка fused QKV/GQA, ComfyUI e2e, MIOpen RNN, загрузчик GPTQ/AWQ, телеметрия/профайлер.\nДополнительно сделано: GPTQ/AWQ-распаковка (`unpack_gptq_int4`/`unpack_awq_int4`, selftest 6e-5), GPU-CI (`bench/regression_gate.py` + `tools/run_gpu_ci.ps1`, PASS, baseline 10 метрик), HIP-GEMV harness (`bench/hip_gemv_proto.py`), метка «sdpa (fast off)» в rematrix.
+Топ-приоритеты из аудита: P0 стабилизация драйвера/safe-run;
+P1 llama.cpp FA/MMQ, torch.compile decode, проводка fused QKV/GQA,
+ComfyUI e2e, MIOpen RNN, GPTQ/AWQ, профайлер+GPU-CI.
+
+
 ## Facts and constraints
 
 - gfx1010: 40 CU / 20 WGP, wave32, **no matrix units (no tensor cores/MFMA)**,
@@ -47,7 +72,7 @@ runtime + tuned rocBLAS 7.1.1. See `RESULTS_RDNA1.md` for measurements and
 | **P2** | Allocator (`PYTORCH_HIP_ALLOC_CONF`), HIP Graphs, offload, gfx1010 runtime stability | **PARTIAL** | OOM/latency/stability | medium | ComfyUI workaround; no full fix |
 | **P3** | Paged attention / vLLM, prefix caching, speculative decoding | **OPEN** | serving only | high | decide on serving |
 | **P3** | 8-bit optimizer storage only; bitsandbytes/SmoothQuant int8 kernels rejected | **OPEN** | memory only | high | no int8 units |
-| **P3** | Distribution (wheels/Docker), CI on GPU, ExLlamaV2/A1111/onnx integrations | **OPEN** | usability | medium | no GPU CI yet |
+| **P3** | Distribution (wheels/Docker), CI on GPU, ExLlamaV2/A1111/onnx integrations | **PARTIAL** | usability | medium | manual GPU gate (tools/run_gpu_ci.ps1, PASS, baseline 10 metrics); automated CI still open |
 | **Icebox** | SageAttention; int8 GEMM/tensor acceleration (hardware absent); ROCm rollback; Vulkan/OpenCL backend | **REJECTED** | out of scope | — | — |
 
 Status keys: **DONE**, **PARTIAL**, **OPEN**, **BLOCKED**, **REJECTED**, and **AUDIT DONE / TEST OPEN**.
@@ -248,6 +273,237 @@ guarantee selection; transforms add memory traffic and may lose accuracy.
   dequantisation is compute/launch bound, and a tiled/split-K int4 kernel is
   the next step. GPTQ/AWQ-compatible layout is documented; their exact nibble
   order/zero-point loading and the prefill dequant-GEMM remain open.
+- **2026-11-26 - Phase 2 finished (tuning round):** sampling parallelised
+  (138.6 us standalone on 151936 vocab vs 658/3693 us before; greedy exact,
+  top-50 40/40), GEMV autotuner added (bench/autotune_gemv.py ->
+  zluda_ops/tuned_gemv_ext.py, merged as fallback in gemv._config), int8
+  prefill tuned (best 387/1624 us at M=64/512 vs fp16 dequant 207/726 us —
+  kept as VRAM option only). Final bench/phase2_kernels.py: 9/9 OK. Phase 2
+  complete for the planned kernel set; open follow-ups: wire fused QKV/GQA
+  kernels into the layer path, more e2e measurements.- **2026-11-26 - Phase 2 COMPLETE (kernels validated + e2e wired):**
+  9/9 kernel checks pass (bench/phase2_kernels.py): GQA KV-reuse decode 1.34x,
+  M=1 specialised decode 1.34x (M>1 exact after fixing the bench reference),
+  fused residual+RMSNorm, fused QKV+RoPE+KV-append, embedding gather+scale,
+  Gumbel-max sampling (greedy exact, top-50 40/40, distribution matches
+  softmax), int8 prefill GEMM (correct; slower than dequant-once+fp16, kept as
+  a VRAM option). Wired fused decoder-layer norm+MLP into
+  zluda_ops/model_patches.py: GraphDecoder replay 11.02 -> 10.36 ms/token
+  (90.8 -> 96.6 tok/s, +6.4%), logits err 0.034. Roofline: copy 85%, fill 95%,
+  large GEMV up to 77% of 448 GB/s peak; small kernels launch-bound. Fixed a
+  Triton/ZLUDA codegen bug (constexpr N in add_rms_norm) by using runtime N;
+  tl.cumsum is unreliable here so sampling uses Gumbel-max. Remaining:
+  int8-prefill tuning, parallel sampling reduction, autotune tables, wire
+  fused QKV/GQA into the layer path.- **2026-11-26 - Phase 2 kernels validated (7/7):** GQA KV-reuse decode
+  (1.32x vs head-per-program; 87.5 vs 115.9 us), specialised M=1 decode
+  (1.26x, err 2e-6), fused residual+RMSNorm (43x: 1.0 vs 46.2 us), fused
+  QKV+RoPE+KV-append (err ~1e-3), embedding gather+scale (21.3 us, exact).
+  Known issue: general M>1 decode path still disagrees with the math reference
+  (err 3.26) - tracked as open item; M=1 decode paths (dominant) are exact.
+  Remaining Phase-2 work: sampling kernels, int8/int4 prefill tiles, autotune
+  tables + roofline harness, wiring the validated kernels into GraphDecoder.
+- **2026-11-26 - Phase 2 started (kernels written, validation pending):**
+  implemented `zluda_ops/gqa_decode.py` (GQA KV-reuse flash-decoding: one
+  program per (batch, kv-head) split, looping the group heads so K/V hits L2
+  instead of DRAM - removes up to 7x redundant KV traffic) and
+  `fused.add_rms_norm` (fused residual add + RMSNorm, returns the pre-norm
+  residual). Added `bench/phase2_kernels.py` (correctness + speed) and
+  docs/PHASE2_KERNELS.md. GPU is wedged from the compatibility run and needs a
+  reboot before these can be validated.- **2026-11-26 - compatibility matrix (pre-Phase-2):** added docs/COMPAT_MATRIX.md
+  with crash-isolated results. Attention: prefill math/Triton-FA/flex
+  (slow)/flash_attn/xformers work; PyTorch sdpa_default/flash/efficient/cudnn
+  FAIL (launch failure / cutlass fmha sm80 arch fatal) -> zluda_ops.auto now
+  disables the fast SDPA backends; decode: flash-decoding 0.121 ms vs math
+  0.305 (2.5x). llama.cpp: F16 fa0 and F32 fa0 work (pp64 1762/2841, tg4
+  172/139), fa1 fails (named symbol not found), Q4/Q8 MMQ not runnable safely.
+  torch.compile: prefill works with math SDPA (6449-6733 tok/s), fails with raw
+  SDPA (cuDNN fmha) or with zluda_ops.auto (Inductor Triton Error); decode
+  compile (StaticCache) fails; reduce-overhead unsupported. ComfyUI: base mode
+  did not reach API within 200 s under ZLUDA, custom-nodes launcher fails on
+  comfyui-sam3 missing comfy_env; 0.5 MP Flux GGUF e2e not completed (needs
+  matching text encoders + more VRAM; plan after fresh reboot with minimal
+  node set at 704x704).
+- **2026-11-26 - PHASE 1 COMPLETE (acceptance suite PASS):** implemented
+  `tools/run_infra_suite.ps1` (infra probe + training suite + shim smoke):
+  infra 21/25, training 7/7, shims 4/4 -> PASS. Closed in this phase: cuFFT and
+  cuSPARSE now work, cublasSgemv works, cuDNN BN/RNN have documented fallbacks,
+  flash_attn/xformers decode paths fixed (0.16 ms per attention call), bits-
+  andbytes shim over optim8bit, training grads exact (Linear/Conv), Triton FA
+  backward, AMP, 8-bit AdamW; int8 fused GEMV and fused SwiGLU GEMV merged;
+  hipMalloc==cudaMalloc under ZLUDA. Remaining documented blockers: llama.cpp
+  FA/Q4 (ZLUDA PTX), ComfyUI e2e (Flux GGUF needs text encoders/VRAM and a fresh
+  boot run), torch.compile+StaticCache (Inductor codegen), fp64 (no Tensile),
+  CUPTI profiling. Phase 2/3 start from here. Details:
+  docs/ROADMAP_ECOSYSTEM.md.
+- **2026-11-26 - fused SwiGLU GEMV merged + model patch:** the earlier NaN in
+  the fused gate/up+SwiGLU kernel was a missing K-bound mask (out-of-bounds tile
+  reads), not a Triton codegen bug; with the mask it is correct (err 0.0078) and
+  faster than the 3-kernel path (70.9 vs 98.3 us at 4864x896 = 1.39x, 32.5 vs
+  70.5 us at 896x896 = 2.17x). zluda_ops/model_patches.py patches the Qwen2 MLP
+  decode path to use it; end-to-end graph-replay decode gain ~1%
+  (10.83 -> 10.74 ms/token at 1k) as the kernel saving is partly hidden by the
+  rest of the layer. Removed leftover debug eprintln from ZLUDA stream/graph
+  capture paths. torch.compile + StaticCache remains blocked.
+- **2026-11-26 - torch.compile + StaticCache blocked:** compiling the
+  StaticCache decode path fails in Inductor kernel generation
+  (`Triton Error [CUDA]: error`); prefill compile (plain model, DynamicCache)
+  still works (+42-49%). Decode delivery stays CUDA-graph replay
+  (`zluda_ops.graph_decode.GraphDecoder`). Open item: identify the failing
+  inductor kernel.
+- **2026-11-26 - cublasSgemv fixed:** zluda_blas had no level-2 BLAS at all, so
+  torch.mv on fp32 failed with CUBLAS_STATUS_NOT_SUPPORTED. Added sgemv /
+  sgemv_v2 / sgemv_v2_64 mapping to rocBLAS (+vtable/implemented wiring);
+  torch.mv fp32 and fp16 now work. cublasDgemv (fp64) remains unsupported (no
+  FromCuda conversion for *const f64; fp64 BLAS absent on this gfx1010 build).
+  Infra probe: 21/25 OK.
+- **2026-11-26 - kernel gaps + allocation audit:** added fused int8 GEMV
+  (`quant.int8_linear`, correct 2e-4..4e-3) - fused is memory-optimal but
+  dequant-once+tuned fp16 GEMV is faster for compute (45.6 vs 61.9 us qkv,
+  69.5 vs 123.1 gate/up). Attempted fused gate/up+SwiGLU GEMV: potential ~2x
+  but the Triton kernels produced wrong/NaN output on this stack (codegen issue,
+  left as open item). Missing-kernel list documented (GQA KV-reuse decode,
+  fused QKV+RoPE+KV append, fused residual+norm, sampling, embedding gather).
+  New library gaps found: cublasSgemv (1-D fp32 GEMV) NOT_SUPPORTED, fp64 GEMM
+  unsupported. hipMalloc vs cudaMalloc on memory-bound kernels: identical
+  (fill 421 vs 426 GB/s, copy 384 vs 383, lm_head GEMV 358 GB/s both; only
+  allocation latency differs 0.254 vs 0.212 ms). Details: docs/KERNEL_GAPS.md.
+- **2026-11-26 - cuDNN BN/RNN fallbacks:** cuDNN batchnorm and RNN are not
+  mapped in zluda_dnn8; `zluda_ops/cudnn_fallback.py` provides two fallbacks:
+  BatchNorm forwards run with cuDNN disabled (native path, auto-loaded by
+  zluda_ops.auto, `ZLUDA_CUDNN_FALLBACK=0` to disable) and
+  `rnn_context()` for LSTM/GRU (creation+forward inside the context, because the
+  backend is chosen before the call; retrying after a failed cuDNN call leaves
+  MIOpen state unusable). Infra probe: 20/24 OK (added fallback checks);
+  remaining: raw BN/RNN calls (use fallbacks), fp64 GEMM (no rocBLAS/Tensile
+  f64 for gfx1010).
+- **2026-11-26 - Phase-1 infra fixes: cuFFT + cuSPARSE now work.** cuFFT:
+  PyTorch's FFT path uses `cufftXtMakePlanMany`/`cufftXtExec`, which were
+  unimplemented (CUFFT_NOT_SUPPORTED); implemented them mapping cudaDataType
+  pairs to hipFFT transform types and dispatching hipfftExec* through a
+  per-plan kind registry. torch.fft/ifft and rfft2/irfft2 round-trips are exact.
+  cuSPARSE: implemented SetStream/GetStream (rocsparse_set_stream, plus the
+  missing hip_runtime-sys dep), Xcoo2csr (rocsparse_coo2csr) and CreateCsr
+  (rocsparse_create_csr_descr with datatype mapping); torch.sparse COO mm is
+  exact (err 0.0). Full infra probe: 18/22 OK (was 16/22). Remaining:
+  cuDNN batchnorm/RNN (work with cudnn.enabled=False native fallback) and fp64
+  GEMM (cublasDgemm NOT_SUPPORTED). Details: docs/INFRA_FIXES.md,
+  docs/ROADMAP_ECOSYSTEM.md; probe: bench/infra_probe.py.
+- **2026-11-25 - ecosystem roadmap (3 phases) + Phase-1 analysis:**
+  docs/ROADMAP_ECOSYSTEM.md created: Phase 1 close the infrastructure (status
+  matrix of every library/engine/application with evidence, verification
+  checklist, ranked fixes), Phase 2 custom fast Triton kernels for everything
+  (kernel inventory + roofline targets), Phase 3 replace hipBLAS/rocBLAS hot
+  paths with custom kernels (only where phase 2 leaves a gap). Phase-1 probes
+  already found: cuFFT FAIL (CUFFT_NOT_SUPPORTED for torch.fft), cuSPARSE FAIL
+  (cusparseSetStream not supported), cuDNN batchnorm FAIL
+  (CUDNN_STATUS_NOT_SUPPORTED), RNN/LSTM FAIL (CUDNN_STATUS_INTERNAL_ERROR +
+  MIOpen kernel argument error, process died); pooling/convT/randn/topk/sort/
+  bmm/sdpa work. Top fixes ranked: cuSPARSE stream, cuFFT plans, cuDNN
+  batchnorm, RNN/LSTM, then llama.cpp FA/Q4, torch.compile decode, shims, ComfyUI.
+- **2026-11-25 - Triton optimality + custom HIP kernels audit:** Triton GEMV
+  reaches 15-40% of bandwidth on per-layer decode matvecs (68-181 GB/s of
+  448 GB/s) and flash-decoding wastes 7x KV bandwidth on GQA; FA prefill (33%
+  of fp16 peak) and fused kernels are near practical limits. A custom HIP
+  warp-per-row fp16 GEMV prototype (clang 20 -> gfx1010 DLL, launched from
+  Python via ctypes) is 1.1-4.8x faster than Triton (qkv 4.9 vs 23.5 us, gate
+  27.6 vs 48.2, down 29.9 vs 49.7, lm_head 751 vs 820 us; 292-362 GB/s), which
+  would cut ~3.3 ms/token (~30%) from the graph-decode step. Integration caveat:
+  raw HIP launches on stream 0 are not ordered with ZLUDA streams (races, hang)
+  and per-call device sync costs ~140 us; CUDA-graph capture of external HIP
+  launches is unverified. Recommendation: do not replace the stack; focus on
+  Triton GQA KV-reuse + fused QKV/gate-up + multi-row GEMV, and only build a HIP
+  GEMV library once ZLUDA exposes proper stream/graph integration. Custom GEMM
+  is not worth it (rocBLAS+Tensile at 84% of fp32 peak). Docs:
+  docs/TRITON_HIP_AUDIT.md; prototype: tools/hip_proto/.
+- **2026-11-25 - int4 solver audit:** decode-shape comparison of the fused int4
+  GEMV vs dequant-once + tuned fp16 GEMV (M=1, group 64): dequant-once wins on
+  every shape (43 vs 63 us qkv, 70 vs 120 gate/up, 75 vs 87 down, 832 vs 2329 us
+  lm_head, i.e. up to 2.8x), while fused int4 stays the memory-optimal choice
+  (4x smaller weights). For prefill the fused tiled int4 GEMM remains faster
+  than dequant-once. Recommendation documented in docs/SOLVER_AUDIT.md.
+- **2026-11-25 - auto conv gate fixed:** auto.py installs the F.conv2d patch for
+  ZLUDA_CONV_AUTO=1 as well (line-based edit after CRLF mismatch).
+- **2026-11-25 - conv solver selection:** implemented per-shape solver
+  auto-selection in `zluda_ops/conv.py` (fp32 winograd weights cached by
+  data_ptr/_version, one-time timing of fp16 vs fp32 candidates per shape,
+  decision cached; `ZLUDA_CONV_AUTO=1`, legacy `ZLUDA_CONV_FP32=1` still works).
+  Measured: small shapes stay on fp16 (0.10 ms), mid/large shapes take the
+  cached-weight fp32 Winograd path - 1x128x32x32 0.12 vs 0.16 ms, 1x320x16x16
+  0.15 vs 0.22 ms, 1x64x128x128 0.22 vs 0.58 ms (2.7x); error 2e-3..4e-3.
+  Remaining audit items: int4 decode-shape configs, fused int8, rocFFT/SPARSE
+  paths (not exercised).
+- **2026-11-25 - solver/kernel audit (first pass):** GEMV configs were a single
+  fixed (4096,4) - swept and replaced with a shape-aware TUNED_M1 table
+  (qkv 28.5 us 2.07x vs rocBLAS, gate/up 40.1 us 2.01x, down_proj 53.7 us
+  5.29x, lm_head 798 us 12.2x). FA prefill config swept at 512..8192: current
+  config already optimal (<=1.05x). Flash-decode SPLITS heuristic already
+  optimal (1.00x) and 2.5-6.8x faster than math SDPA, but GQA was unsupported -
+  added native GQA indexing and dispatch (correctness 3e-5); graph decode now
+  89.7 tok/s @1k / 72.3 @2k. Remaining: conv solver selection, int4 decode
+  shapes, fused int8. Details: docs/SOLVER_AUDIT.md.
+- **2026-11-25 - reusable graph decoder:** added `zluda_ops/graph_decode.py`
+  (`GraphDecoder`: StaticCache prefill + CApture of one decode step + replay,
+  token/position buffers updated outside the graph). Replay-only decode:
+  **8.01 ms/tok (124.8 tok/s) at 256 ctx**, 87.6 tok/s at 1k, 72.8 at 2k; full
+  generation with token readback 119 tok/s. Eager PyTorch 25-27 tok/s, llama.cpp
+  Vulkan ~238 tok/s. lm_head matvec 151936x896: rocBLAS 9.73 ms vs Triton GEMV
+  0.86 ms (11x). The self-loop graph variant (token update inside the graph) is
+  not usable on ZLUDA (~1 tok/s, repeated tokens). docs/CUDA_GRAPHS_ZLUDA.md.
+- **2026-11-25 - bf16 emulation works on ZLUDA:** with in-place parameter
+  conversion (bf16 storage -> fp32 compute) the ZLUDA process runs bf16-emul at
+  **5488 tok/s prefill / 29.6 tok/s decode / 2073 MB**, beating both native ZLUDA
+  bf16 (3450/11.1) and ROCm bf16-emul (3812/26.0). The earlier "crash" was a
+  harness invocation without the ZLUDA launcher, not a GPU/VRAM issue.
+- **2026-11-25 - graph-replayed decode works (zLUDA):** found and fixed the
+  decode GEMV dispatch bug in `zluda_ops.auto` (decode F.linear gets (1,1,D)
+  tensors, so the 2-D-only Triton GEMV path never triggered - 0 calls, rocBLAS
+  silently used). With the flatten fix a decode step makes ~170 Triton GEMV
+  calls and no cuBLAS, which makes the whole step graph-capture safe:
+  torch.cuda.CUDAGraph capture/replay now works. Measured (Qwen2.5-0.5B fp16,
+  StaticCache, bench/graph_decode.py): eager 25.1/26.7 tok/s vs **graph-replay
+  87.6 tok/s @1k and 72.8 tok/s @2k** (3.5x / 2.7x). llama.cpp on Vulkan is
+  ~238 tok/s @2k, so PyTorch/ZLUDA is now within 2-3x instead of 8x. Remaining:
+  tune Triton GEMV for the exact decode shapes (lm_head 151936x896), support
+  position updates with the graph in a real generation loop, flash-decoding
+  tuning. Details: docs/CUDA_GRAPHS_ZLUDA.md.
+- **2026-11-25 - decode/CUDA-graphs follow-up:** measured the decode gap
+  components: launches cost only ~2 us (240 launches ~0.5 ms/token), while
+  rocBLAS GEMV costs 24.7-251 us per matvec (down_proj 1x896x4864 = 251 us vs
+  Triton 35.8 us, 7x faster); PyTorch eager decode 34.0 ms/token vs llama.cpp
+  Vulkan 4.2 ms/token. So the Vulkan advantage is kernel efficiency
+  (bandwidth-bound hand-written GEMV + few submissions per token), not launch
+  overhead; CUDA graphs alone cannot close it. torch.compile reduce-overhead now
+  reaches graph instantiation and fails on (a) DynamicCache torch.cat inside
+  the captured region (use StaticCache) and (b) cuBLAS not being graph-capture
+  safe (zluda_blas audit is the next item). bf16-emul works on ROCm (3812/26.0)
+  and on ZLUDA too (5488/29.6 tok/s); the earlier "crash" was a harness
+  invocation without the ZLUDA launcher, not a VRAM limit.
+- **2026-11-25 - CUDA graphs work under ZLUDA:** torch.cuda.CUDAGraph capture
+  and replay now work. PyTorch's runtime path called three unimplemented legacy
+  driver entry points - `cuStreamBeginCapture` (no mode arg),
+  `cuStreamGetCaptureInfo` (3-arg) and `cuGraphInstantiate` (no flags) - which
+  made `torch.cuda.graph()` fail with "operation not supported" at
+  capture_begin. Added them (stream.rs/graph.rs + implemented list), rebuilt
+  nvcuda.dll; verified driver-level (ctypes capture/instantiate/launch, bit
+  exact) and PyTorch-level (capture/replay, max err 0.0). This is the key
+  enabler for the decode gap (launch-bound: 28-51 tok/s PyTorch vs 184-238 tok/s
+  llama.cpp Vulkan). Debug logging for unimplemented APIs is opt-in via
+  ZLUDA_DEBUG_UNIMPLEMENTED=1. Docs: docs/CUDA_GRAPHS_ZLUDA.md; harness:
+  bench/graph_decode.py. Next: torch.compile reduce-overhead retest, graph
+  decode benchmark, bf16-emul retry.
+- **2026-11-25 - cross-backend comparison (Vulkan vs native ROCm vs ZLUDA):**
+  built F32/BF16 GGUF variants for Vulkan/llama.cpp; found the native ROCm torch
+  environment in `D:\comfyui\Data\Packages\ComfyUIrocm\venv` (torch
+  2.14.0+rocm10.1.0, HIP 7.16) and ran the math-SDPA matrix there. ZLUDA beats
+  native ROCm torch on this model (fp16 4831 vs 3082 prefill / 28.8 vs 19.8
+  decode; fp32 5418 vs 1177; bf16 3450 vs 2845). fp16 accumulation is the
+  biggest PyTorch knob on ZLUDA (7450 prefill math, 9460 with Triton FA) and is
+  a cuBLAS concept (ignored by ROCm, absent on Vulkan). ZLUDA attention stacks
+  measured: math, SDPA-fast (falls back to math), Triton FA (+16% prefill),
+  flex attention (works), flash_attn/flex shims (prefill good, decode needs
+  work), xformers shim OOM. Vulkan llama.cpp GGUF matrix
+  F16/F32/BF16 measured (high variance across runs). Full report:
+  docs/CROSS_BACKEND_COMPARISON.md; raw data in
+  bench/results/cross_backend_summary.json.
 - **2026-11-25 - llama.cpp under ZLUDA WORKS (custom PTX build), same-engine
   Vulkan comparison:** built llama.cpp locally with portable CUDA 12.4.1
   (nvcc 12.4.131, VS 2022) and `-DCMAKE_CUDA_ARCHITECTURES=86-virtual`
