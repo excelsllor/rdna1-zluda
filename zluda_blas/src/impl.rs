@@ -7,6 +7,8 @@ use std::{mem, ptr, sync::OnceLock};
 use zluda_common::os;
 use zluda_common::{constants, from_cuda_object, ZludaObject};
 
+use crate::gemv;
+
 fn rocblas() -> Result<&'static super::RocblasVtable, rocblas_error> {
     static LOCK: OnceLock<Result<super::RocblasVtable, rocblas_error>> = OnceLock::new();
     let unwrapped: &Result<super::RocblasVtable, rocblas_error> =
@@ -276,6 +278,147 @@ pub(crate) unsafe fn get_math_mode(handle: &Handle, mode: &mut cublasMath_t) -> 
     Ok(())
 }
 
+/// Пробует увести matvec (M == 1) в собственное ядро.
+///
+/// Поддерживаются оба расклада, в которых PyTorch присылает matvec:
+/// `C(1 x n) = x(1 x k) * w(k x n)` (`torch.mv`) и `C(m x 1) = w(m x k) * x(k x 1)`
+/// (`F.linear`/`addmm` при M == 1).
+///
+/// `None` — случай не наш (или ядро не запустилось), вызывающая сторона обязана
+/// пойти в rocBLAS. `Some(status)` — результат уже получен (сейчас всегда `Ok(())`).
+#[allow(clippy::too_many_arguments)]
+unsafe fn try_gemv_m1(
+    handle: &Handle,
+    transa: rocblas_operation,
+    transb: rocblas_operation,
+    m: ::core::ffi::c_int,
+    n: ::core::ffi::c_int,
+    k: ::core::ffi::c_int,
+    alpha: *const ::core::ffi::c_void,
+    a: *const ::core::ffi::c_void,
+    a_type: rocblas_datatype,
+    lda: ::core::ffi::c_int,
+    b: *const ::core::ffi::c_void,
+    b_type: rocblas_datatype,
+    ldb: ::core::ffi::c_int,
+    beta: *const ::core::ffi::c_void,
+    c: *mut ::core::ffi::c_void,
+    c_type: rocblas_datatype,
+    ldc: ::core::ffi::c_int,
+    compute_type: rocblas_datatype,
+) -> Option<rocblas_status> {
+    if gemv::trace() && (m == 1 || n == 1) {
+        eprintln!(
+            "zluda: gemv probe: m={m} n={n} k={k} transa={transa:?} transb={transb:?} \
+             lda={lda} ldb={ldb} ldc={ldc} a={a_type:?} b={b_type:?} c={c_type:?} \
+             compute={compute_type:?} alpha_null={} beta_null={}",
+            alpha.is_null(),
+            beta.is_null()
+        );
+    }
+    if !gemv::enabled() {
+        return None;
+    }
+    if alpha.is_null() || a.is_null() || b.is_null() || c.is_null() {
+        return None;
+    }
+    let dtype = gemv::dtype_from_rocblas(a_type)?;
+    if b_type != a_type || c_type != a_type {
+        return None;
+    }
+    // COMPUTE_16F/64F отсекаем: у них другой тип alpha/beta.
+    if compute_type != rocblas_datatype::rocblas_datatype_f32_r || k <= 0 {
+        return None;
+    }
+    let vector_width = dtype.vector_width();
+    if k % vector_width != 0 {
+        return None;
+    }
+
+    // Два фактических расклада, которые PyTorch присылает в cublasGemmEx; оба
+    // сводятся к одному ядру y[j] = alpha * dot(w[j, 0..k], x) + beta * y[j]:
+    //
+    //   mv (torch.mv): C(1 x n) = A(1 x k) * B(k x n), transa = transb = N,
+    //      A = x (lda == 1, непрерывный вектор), B = w (строка j = b[j*ldb..]),
+    //      y[j] = c[j*ldc]           -> w = b, x = a, ldw = ldb, inc_y = ldc
+    //   addmm (F.linear при M == 1): C(m x 1) = A(m x k) * B(k x 1),
+    //      transa = T (A = w, строка j = a[j*lda..]), transb = N (B = x),
+    //      C — один столбец, элементы c[j] -> w = a, x = b, ldw = lda, inc_y = 1
+    //
+    // Проверка lda == 1 (а не lda == k): при m == 1 и transa == N элемент
+    // A(0, j) лежит по адресу j * lda, т.е. непрерывный x требует ровно lda == 1.
+    let (layout, w, x, y, n_out, ldw, inc_y) = if m == 1
+        && transa == rocblas_operation::rocblas_operation_none
+        && transb == rocblas_operation::rocblas_operation_none
+        && lda == 1
+        && n > 1
+        && ldb >= k
+        && ldc >= 1
+    {
+        ("mv", b, a, c, n, ldb, ldc)
+    } else if n == 1
+        && transa == rocblas_operation::rocblas_operation_transpose
+        && transb == rocblas_operation::rocblas_operation_none
+        && lda >= k
+        && m > 0
+        && ldb >= k
+        && ldc >= m
+    {
+        ("addmm", a, b, c, m, lda, 1)
+    } else {
+        return None;
+    };
+    // Строки w непрерывны и начинаются с 16-байтовой границы.
+    if ldw % vector_width != 0 {
+        return None;
+    }
+    if (w as usize) % 16 != 0 || (x as usize) % 16 != 0 {
+        return None;
+    }
+
+    let rocblas = rocblas().ok()?;
+
+    // pointer mode живёт в rocBLAS-хэндле (его выставляет cublasSetPointerMode_v2).
+    let mut pointer_mode = rocblas_pointer_mode::rocblas_pointer_mode_host;
+    if rocblas
+        .rocblas_get_pointer_mode(handle.rocm_handle, &mut pointer_mode)
+        .is_err()
+        || pointer_mode != rocblas_pointer_mode::rocblas_pointer_mode_host
+    {
+        return None;
+    }
+
+    // Тот же stream, что использовал бы rocBLAS.
+    let mut stream = hipStream_t(ptr::null_mut());
+    if rocblas
+        .rocblas_get_stream(handle.rocm_handle, &mut stream)
+        .is_err()
+    {
+        return None;
+    }
+
+    // Для COMPUTE_32F alpha/beta — это float (не зависит от типа A/B).
+    let alpha = *(alpha as *const f32);
+    let beta = if beta.is_null() {
+        0.0
+    } else {
+        *(beta as *const f32)
+    };
+
+    if gemv::trace() {
+        eprintln!(
+            "zluda: gemv m1 -> hip kernel ({layout}): n={n_out} k={k} ldw={ldw} \
+             inc_y={inc_y} alpha={alpha} beta={beta} stream={:?} {dtype:?}",
+            stream.0
+        );
+    }
+
+    if gemv::launch(stream, dtype, w, x, y, n_out, k, ldw, inc_y, alpha, beta).is_err() {
+        return None;
+    }
+    Some(Ok(()))
+}
+
 pub(crate) unsafe fn gemm_ex(
     handle: &Handle,
     transa: rocblas_operation,
@@ -297,6 +440,12 @@ pub(crate) unsafe fn gemm_ex(
     compute_type: rocblas_datatype,
     algo: rocblas_gemm_algo,
 ) -> rocblas_status {
+    if let Some(status) = try_gemv_m1(
+        handle, transa, transb, m, n, k, alpha, a, a_type, lda, b, b_type, ldb, beta, c, c_type,
+        ldc, compute_type,
+    ) {
+        return status;
+    }
     rocblas()?.rocblas_gemm_ex(
         handle.rocm_handle,
         transa,
@@ -381,6 +530,15 @@ pub(crate) unsafe fn gemm_batched_ex(
     compute_type: rocblas_datatype,
     algo: rocblas_gemm_algo,
 ) -> rocblas_status {
+    // Same as the strided variant: batch_count == 1 is a plain matvec.
+    if batch_count == 1 && !a_array.is_null() && !b_array.is_null() && !c_array.is_null() {
+        if let Some(status) = try_gemv_m1(
+            handle, transa, transb, m, n, k, alpha, *a_array, a_type, lda, *b_array, b_type, ldb,
+            beta, *c_array, c_type, ldc, compute_type,
+        ) {
+            return status;
+        }
+    }
     rocblas()?.rocblas_gemm_batched_ex(
         handle.rocm_handle,
         transa,
@@ -435,6 +593,17 @@ pub(crate) unsafe fn gemm_strided_batched_ex(
     compute_type: rocblas_datatype,
     algo: rocblas_gemm_algo,
 ) -> rocblas_status {
+    // PyTorch's 3-D matmul/linear (batch=1, e.g. decode token x) lands in the
+    // strided-batched entry point; for batch_count == 1 it is exactly the same
+    // matvec we intercept in gemm_ex.
+    if batch_count == 1 {
+        if let Some(status) = try_gemv_m1(
+            handle, transa, transb, m, n, k, alpha, a, a_type, lda, b, b_type, ldb, beta, c,
+            c_type, ldc, compute_type,
+        ) {
+            return status;
+        }
+    }
     rocblas()?.rocblas_gemm_strided_batched_ex(
         handle.rocm_handle,
         transa,
