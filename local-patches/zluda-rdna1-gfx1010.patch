@@ -2224,7 +2224,7 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..a963badf51e87a2afc80ef9cc657bfce963e3c40
+index 0000000000000000000000000000000000000000..04d22816cd2f4220472849fc1b24aea895f582b5
 --- /dev/null
 +++ b/ROADMAP.md
 @@ -0,0 +1,709 @@
@@ -2248,7 +2248,7 @@ index 0000000000000000000000000000000000000000..a963badf51e87a2afc80ef9cc657bfce
 +(sgemv), `COMPAT_MATRIX` (-fa 1 + software-fallback MMA PR #551),
 +`ENGINE_COMPARISON` (графы, llama.cpp), `INTEGRATION`, `ROADMAP`
 +(bf16-emul), `ROADMAP_ECOSYSTEM` (RNN fallback).
-+Закрыто 29.11 (вечер): fused QKV+RoPE+KV-append валидирован — GraphDecoder с `fused_attention=True` даёт 11.28 -> 8.99 ms/tok (88.7 -> 111.2 tok/s, 1.25x), logits err 0.0215 (prefill 0.0); опция встроена в GraphDecoder, артефакт в bench/results.\nЗакрыто 29.11: multi-row GEMV M=3..15 (down_proj ~2x rocBLAS, остальное fallback; bench/gemv_multirow.py PASS 18 кейсов), загрузчик GPTQ/AWQ-чекпойнта (quant_loader.py, loader_selftest 6e-5, в pre-commit), multirow-бенч.\nЗакрыто вечером 28.11: P0 safe-run (`tools/safe-run.ps1`, `tools/doctor.ps1`; preflight+watchdog проверены end-to-end), CPU pre-commit (`tools/pre_commit_cpu.ps1` + хук, PASS), GPU-гейт без --update (36 проверок, 0 регрессий, PASS), фикс багов watchdog и rematrix-пайплайна; доки приведены к артефактам. Осталось: llama.cpp FA/MMQ-эксперименты, torch.compile decode, проводка fused QKV/GQA, ComfyUI e2e, MIOpen RNN, загрузчик GPTQ/AWQ, телеметрия/профайлер.\nДополнительно сделано: GPTQ/AWQ-распаковка (`unpack_gptq_int4`/`unpack_awq_int4`, selftest 6e-5), GPU-CI (`bench/regression_gate.py` + `tools/run_gpu_ci.ps1`, PASS, baseline 10 метрик), HIP-GEMV harness (`bench/hip_gemv_proto.py`), метка «sdpa (fast off)» в rematrix.
++llama.cpp-эксперименты 29.11: FA=1 падает на cudaFuncSetAttribute (named symbol not found, fattn-mma-f16.cuh:2252); Q4_K_M с GGML_CUDA_FORCE_CUBLAS=1 виснет на загрузке (watchdog убил, драйвер жив) — рабочий путь по-прежнему F16, -fa 0.\nЗакрыто 29.11 (вечер): fused QKV+RoPE+KV-append валидирован — GraphDecoder с `fused_attention=True` даёт 11.28 -> 8.99 ms/tok (88.7 -> 111.2 tok/s, 1.25x), logits err 0.0215 (prefill 0.0); опция встроена в GraphDecoder, артефакт в bench/results.\nЗакрыто 29.11: multi-row GEMV M=3..15 (down_proj ~2x rocBLAS, остальное fallback; bench/gemv_multirow.py PASS 18 кейсов), загрузчик GPTQ/AWQ-чекпойнта (quant_loader.py, loader_selftest 6e-5, в pre-commit), multirow-бенч.\nЗакрыто вечером 28.11: P0 safe-run (`tools/safe-run.ps1`, `tools/doctor.ps1`; preflight+watchdog проверены end-to-end), CPU pre-commit (`tools/pre_commit_cpu.ps1` + хук, PASS), GPU-гейт без --update (36 проверок, 0 регрессий, PASS), фикс багов watchdog и rematrix-пайплайна; доки приведены к артефактам. Осталось: llama.cpp FA/MMQ-эксперименты, torch.compile decode, проводка fused QKV/GQA, ComfyUI e2e, MIOpen RNN, загрузчик GPTQ/AWQ, телеметрия/профайлер.\nДополнительно сделано: GPTQ/AWQ-распаковка (`unpack_gptq_int4`/`unpack_awq_int4`, selftest 6e-5), GPU-CI (`bench/regression_gate.py` + `tools/run_gpu_ci.ps1`, PASS, baseline 10 метрик), HIP-GEMV harness (`bench/hip_gemv_proto.py`), метка «sdpa (fast off)» в rematrix.
 +Топ-приоритеты из аудита: P0 стабилизация драйвера/safe-run;
 +P1 llama.cpp FA/MMQ, torch.compile decode, проводка fused QKV/GQA,
 +ComfyUI e2e, MIOpen RNN, GPTQ/AWQ, профайлер+GPU-CI.
@@ -15857,10 +15857,10 @@ index 0000000000000000000000000000000000000000..6095e5692d477ae01e8c69cf7a3f0c0b
 +  SDPA-бэкенды при импорте.
 diff --git a/docs/AGENT_AUDIT_REPORT_V2.md b/docs/AGENT_AUDIT_REPORT_V2.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..60db33169128c65a187e3a3281640acbadacb3ab
+index 0000000000000000000000000000000000000000..fabc02e79f4b55e92b733a6eea559eec5a5e880b
 --- /dev/null
 +++ b/docs/AGENT_AUDIT_REPORT_V2.md
-@@ -0,0 +1,216 @@
+@@ -0,0 +1,235 @@
 +# Повторный агентный анализ ZLUDA/RDNA1 (round 2, 2026-11-28)
 +
 +Метод: 6 discovery-агентов + 7-й верификатор; проверка по HEAD `b341756`, диффу
@@ -16077,12 +16077,31 @@ index 0000000000000000000000000000000000000000..60db33169128c65a187e3a3281640acb
 +GraphDecoder 1k ctx: **11.28 -> 8.99 ms/tok (88.7 -> 111.2 tok/s, 1.25x)**;
 +fast-path сработал 48 раз (24 fallback = prefill). Рекомендация: включать
 +`fused_attention=True` для graph-replay decode; для eager остаётся штатный путь.
++
++
++## 2026-11-29: llama.cpp experiments (FA=1, Q4 + FORCE_CUBLAS)
++
++Both were attempted on the current fork under kill-only supervision; the GPU
++survived both (driver not wedged this time).
++
++- **F16, `-fa 1`:** still fails. `ggml_cuda_flash_attn_ext_mma_f16_case`
++  (fattn-mma-f16.cuh:2252) calls
++  `cudaFuncSetAttribute(fattn_kernel, MaxDynamicSharedMemorySize, ...)` and ZLUDA
++  returns `CUDA error: named symbol not found` -> the specific fatnn MMA kernel
++  variant is not resolvable/translatable (software-fallback MMA covers only a few
++  mma/ldmatrix shapes). FA=0 (vector kernels) remains the working path.
++- **Q4_K_M + `GGML_CUDA_FORCE_CUBLAS=1`:** model/device init succeeds (8176 MiB,
++  CC 8.6) but the run hangs during model loading/dequant before any benchmark
++  line; the watchdog killed it after the timeout, driver stayed healthy. MMQ was
++  already unusable; FORCE_CUBLAS does not rescue Q4_K_M at this stage.
++- Practical state unchanged: llama.cpp works only with the custom compute_86-PTX
++  build, F16 GGUF, `-fa 0`, `-ngl 99`, graphs/PDL disabled.
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..8926bd0612cc8e52a69d3371687f9ce9ea5e35b3
+index 0000000000000000000000000000000000000000..5ba2766c58006b59747c8fc10de9a2f11dc42515
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,107 @@
+@@ -0,0 +1,126 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -16190,6 +16209,25 @@ index 0000000000000000000000000000000000000000..8926bd0612cc8e52a69d3371687f9ce9
 +remains the blocker for decode compile; prefill compile (math SDPA) and raw
 +CUDA-graph replay (`zluda_ops.graph_decode.GraphDecoder`) remain the working
 +paths. GPU state after the failed launch: see sanity run in the same commit.
++
++
++## 2026-11-29: llama.cpp experiments (FA=1, Q4 + FORCE_CUBLAS)
++
++Both were attempted on the current fork under kill-only supervision; the GPU
++survived both (driver not wedged this time).
++
++- **F16, `-fa 1`:** still fails. `ggml_cuda_flash_attn_ext_mma_f16_case`
++  (fattn-mma-f16.cuh:2252) calls
++  `cudaFuncSetAttribute(fattn_kernel, MaxDynamicSharedMemorySize, ...)` and ZLUDA
++  returns `CUDA error: named symbol not found` -> the specific fatnn MMA kernel
++  variant is not resolvable/translatable (software-fallback MMA covers only a few
++  mma/ldmatrix shapes). FA=0 (vector kernels) remains the working path.
++- **Q4_K_M + `GGML_CUDA_FORCE_CUBLAS=1`:** model/device init succeeds (8176 MiB,
++  CC 8.6) but the run hangs during model loading/dequant before any benchmark
++  line; the watchdog killed it after the timeout, driver stayed healthy. MMQ was
++  already unusable; FORCE_CUBLAS does not rescue Q4_K_M at this stage.
++- Practical state unchanged: llama.cpp works only with the custom compute_86-PTX
++  build, F16 GGUF, `-fa 0`, `-ngl 99`, graphs/PDL disabled.
 diff --git a/docs/CROSS_BACKEND_COMPARISON.md b/docs/CROSS_BACKEND_COMPARISON.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a7530564f
@@ -16814,10 +16852,10 @@ index 0000000000000000000000000000000000000000..fc3c00a22f0b2411b516750c36fd78c7
 +`bench/results/attn_fused-20261129-173621.json`.
 diff --git a/docs/LLAMACPP_VULKAN_VS_ZLUDA.md b/docs/LLAMACPP_VULKAN_VS_ZLUDA.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..7b0329a5e53388f6a0a4cf5bda3f7160a3504bfd
+index 0000000000000000000000000000000000000000..8c95a0ec982cea63f2fd32225755ffd522585490
 --- /dev/null
 +++ b/docs/LLAMACPP_VULKAN_VS_ZLUDA.md
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,105 @@
 +# Same-engine comparison: llama.cpp Vulkan vs llama.cpp on ZLUDA (gfx1010)
 +
 +Date: 2026-11-25. GPU: Radeon RX 5700 XT (gfx1010, 8 GB). Model: Qwen2.5-0.5B
@@ -16905,7 +16943,24 @@ index 0000000000000000000000000000000000000000..7b0329a5e53388f6a0a4cf5bda3f7160
 +  -m G:\zluda\models\qwen05-gguf\qwen2.5-0.5b-instruct-fp16.gguf ^
 +  -p 2048,8192,32768 -n 32 -ngl 99 -fa 0 -r 1
 +```
-\ No newline at end of file
++
++## 2026-11-29: llama.cpp experiments (FA=1, Q4 + FORCE_CUBLAS)
++
++Both were attempted on the current fork under kill-only supervision; the GPU
++survived both (driver not wedged this time).
++
++- **F16, `-fa 1`:** still fails. `ggml_cuda_flash_attn_ext_mma_f16_case`
++  (fattn-mma-f16.cuh:2252) calls
++  `cudaFuncSetAttribute(fattn_kernel, MaxDynamicSharedMemorySize, ...)` and ZLUDA
++  returns `CUDA error: named symbol not found` -> the specific fatnn MMA kernel
++  variant is not resolvable/translatable (software-fallback MMA covers only a few
++  mma/ldmatrix shapes). FA=0 (vector kernels) remains the working path.
++- **Q4_K_M + `GGML_CUDA_FORCE_CUBLAS=1`:** model/device init succeeds (8176 MiB,
++  CC 8.6) but the run hangs during model loading/dequant before any benchmark
++  line; the watchdog killed it after the timeout, driver stayed healthy. MMQ was
++  already unusable; FORCE_CUBLAS does not rescue Q4_K_M at this stage.
++- Practical state unchanged: llama.cpp works only with the custom compute_86-PTX
++  build, F16 GGUF, `-fa 0`, `-ngl 99`, graphs/PDL disabled.
 diff --git a/docs/LLAMACPP_ZLUDA_BUILD.md b/docs/LLAMACPP_ZLUDA_BUILD.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..fa81d2ce186045a6d2d56e5048cfee7b3fbe5e86
