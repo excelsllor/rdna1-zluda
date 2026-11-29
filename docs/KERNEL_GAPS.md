@@ -109,3 +109,13 @@ groupwise scales (in/group, out)). Round-trip self-test:
 (mapping qweight/qzeros/scales tensors into these helpers) is still to be
 written; import support alone does not accelerate anything on RDNA1, it only
 reduces VRAM (7B int4 ~3.5 GB) and enables real quantized models to run.
+
+
+## Fused QKV+RoPE+KV-append (2026-11-29): validated at the layer level
+
+`zluda_ops/attn_fused.py` installs an opt-in decode fast path (one kernel for
+q/k/v + RoPE + KV append, bias-aware, graph-capture safe position tensor, mask
+aware) and `GraphDecoder(..., fused_attention=True)` uses it. Measured at 1k
+context: 11.28 -> 8.99 ms/token (88.7 -> 111.2 tok/s, 1.25x), logits max diff
+0.0215 vs the stock path (prefill identical). Artifact:
+`bench/results/attn_fused-20261129-173621.json`.

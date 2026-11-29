@@ -16,7 +16,7 @@ Requirements:
 
 Usage:
     import zluda_ops.auto  # noqa: F401  (installs the kernels)
-    dec = GraphDecoder(model, prompt_ids, max_new_tokens=64)
+    dec = GraphDecoder(model, prompt_ids, max_new_tokens=64)  # fused_attention=True -> +25% decode
     tokens = dec.generate(64)          # Python list of token ids
     print(dec.tokens_per_second)       # graph-replay decode throughput
 """
@@ -27,11 +27,17 @@ import torch
 
 
 class GraphDecoder:
-    def __init__(self, model, prompt_ids, max_new_tokens=64, dtype=torch.float16):
+    def __init__(self, model, prompt_ids, max_new_tokens=64, dtype=torch.float16,
+                 fused_attention=False):
         from transformers.cache_utils import StaticCache
 
         self.model = model
         self.dtype = dtype
+        self.fused_attention = bool(fused_attention)
+        if self.fused_attention:
+            from . import attn_fused
+
+            self._fused_layers = attn_fused.install_attention(model)
         self.prompt_len = int(prompt_ids.shape[1])
         self.max_new = int(max_new_tokens)
         max_len = self.prompt_len + self.max_new + 8

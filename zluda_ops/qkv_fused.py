@@ -57,7 +57,7 @@ def _qkv_rope_append_kernel(X, W, BQ, BK_, BV_, COS, SIN, Q_OUT, K_CACHE,
         else:
             acc_a += tl.load(BV_ + head * D + offs_h).to(tl.float32)
             acc_b += tl.load(BV_ + head * D + HALF + offs_h).to(tl.float32)
-    pos = tl.load(POS)
+    pos = tl.load(POS).to(tl.int32)
     if kind == 2:
         dst = head * NCACHE * D + pos * D
         tl.store(V_CACHE + dst + offs_h, acc_a.to(V_CACHE.dtype.element_ty))

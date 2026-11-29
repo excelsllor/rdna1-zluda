@@ -196,17 +196,21 @@ QKV+GQA в слой, ComfyUI e2e 704×704, MIOpen RNN, загрузчик GPTQ/A
 torch.compile decode, проводка fused QKV+RoPE+KV-append в GraphDecoder,
 ComfyUI e2e 704x704, MIOpen RNN, телеметрия median/MAD и профайлер.
 
-## Попытка проводки fused QKV+RoPE+KV-append (2026-11-29): экспериментально, не включено
+## Fused QKV+RoPE+KV-append: ВАЛИДИРОВАНО и включено опцией (2026-11-29)
 
-- Ядро расширено bias-поддержкой и граф-безопасной позицией-тензором
-  (`zluda_ops/qkv_fused.py`), добавлен opt-in патч слоя
-  (`zluda_ops/attn_fused.py`, `install_attention(model)`), тест
-  `bench/attn_fused_test.py`.
-- Результат: патч запускается (без падений), но логиты расходятся с эталоном
-  (max err 8.0/14.1) и скорость в GraphDecoder не улучшается (13.45 vs 12.99
-  ms/tok, 0.97x). Причина не локализована (вероятно RoPE-конвенция/маска/порядок
-  голов при GQA); патч **по умолчанию не устанавливается** и помечен как
-  экспериментальный. Рабочий путь остаётся: 3 GEMV + отдельный RoPE + штатный
-  flash-decoding, уже дающий 1.24-1.34x в auto-диспатче.
-- Следующий шаг: отладить слой на одном attention (сравнить q/k/v и RoPE с HF
-  поэлементно), затем перемерить.
+После исправления теста (он генерировал разные ids для сравниваемых прогонов),
+поддержки bias в ядре, граф-безопасной позиции и маски внимания патч слоя
+работает корректно и быстрее:
+
+- `zluda_ops/qkv_fused.py`: ядро с bias q/k/v и позицией-int64-тензором;
+- `zluda_ops/attn_fused.py`: `install_attention(model)` / `uninstall_attention`,
+  fast-path для decode (q_len=1, StaticCache, fp16, маска учитывается),
+  остальное — штатный forward; встроены счётчики `stats()`;
+- `zluda_ops/graph_decode.py`: `GraphDecoder(..., fused_attention=True)`;
+- `bench/attn_fused_test.py` сохраняет артефакт
+  `bench/results/attn_fused-20261129-173621.json`.
+
+Результаты: prefill logits err **0.0**, первый decode **0.0215** (fp16);
+GraphDecoder 1k ctx: **11.28 -> 8.99 ms/tok (88.7 -> 111.2 tok/s, 1.25x)**;
+fast-path сработал 48 раз (24 fallback = prefill). Рекомендация: включать
+`fused_attention=True` для graph-replay decode; для eager остаётся штатный путь.
