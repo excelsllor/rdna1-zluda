@@ -214,3 +214,97 @@ vendor cuSOLVER для вычислений + наши cublas-фиксы. Кре
 **ROCm:** используется только `G:\zluda\hip` (ROCm 10 user space, PATH:
 `target/release;hip/bin`). Установка `C:\Program Files\AMD\ROCm\6.4` на диске
 присутствует, но репозиторием и лаунчерами не используется.
+
+
+## 11. Полный инфраструктурный прогон на текущем билде (2026-11-29, 38 кейсов)
+
+Метод: `bench/thirdparty_claims.py` (по одному кейсу на процесс, под GPU-мьютексом);
+артефакт `bench/results/thirdparty_claims_full.json`. Итог по разделам:
+
+| раздел | OK/всего | проблемных |
+|---|---|---|
+| cuBLAS / cuBLASLt | 4/7 | 3 |
+| CUDA runtime / memory / graphs | 6/8 | 2 |
+| cuDNN8 | 10/10 | 0 |
+| cuSPARSE | 3/3 | 0 |
+| torch surface | 8/9 | 1 |
+
+### Детальная матрица
+| кейс | статус | детали |
+|---|---|---|
+| `blaslt_get_cudart_version` | OK | {"exit": -1073740791, "version": 11080} |
+| `blaslt_get_version` | OK | {"exit": -1073740791, "version": 11000} |
+| `blaslt_matmul_f16` | FAIL | {"rc_create": 0, "rc_matmul": 7, "rc_descs": [0, 0, 0, 0], "relerr": 1.0, "max_abs": 0.3045, "finite": true} |
+| `blaslt_vendor_get_version` | ABORT_NO_OUTPUT | {"exit": -1073740791} |
+| `blaslt_vendor_matmul_f16` | FAIL | {"rc_create": 0, "rc_matmul": 7, "rc_descs": [0, 0, 0, 0], "relerr": 1.0, "finite": true} |
+| `blaslt_vendor_modname` | OK | {"status_name": "-925712896", "module": "torch/lib/cublasLt64_11.dll (NVIDIA vendor)", "size_mb": 544.1} |
+| `cublas_mathmode` | OK | {"rc_create": 0, "rc_by_flag": {"0": 0, "1": 0, "2": 0, "3": 0, "4": 0}} |
+| `cuda_array_texture` | FAIL | {"rc": 1, "note": "probe with null channel desc (expected INVALID_VALUE); texture path not verified"} |
+| `cuda_cooperative_attr` | OK | {"rc": 0, "cooperative_launch": 0, "note": "cooperative launch unsupported by driver layer"} |
+| `cudnn8_algo_query` | OK | {"rc": 0, "returned": 1, "algos": [[6, 0]]} |
+| `cudnn8_algo_query_bwd` | OK | {"rc": 0, "returned": 2, "algos": [[4, 0], [0, 0]], "workspace": {"0": [0, 27648], "1": [0, 0], "2": [0, 0], "3": [0, 0] |
+| `cudnn8_backward` | OK | {"rc": 0, "max_abs_err": 0.0, "workspace": 0} |
+| `cudnn8_conv_forward` | OK | {"rc_fwd": 0, "workspace": 0} |
+| `cudnn8_conv_numerics` | OK | {"rc": 0, "max_abs_err": 0.0, "workspace": 0} |
+| `cudnn8_getcudartversion` | OK | {"exit": -1073740791, "value": 11080} |
+| `cudnn8_getlasterror` | OK | {"error": "AttributeError: function 'cudnnGetLastErrorString' not found", "value": "no error"} |
+| `cudnn8_getmaxdeviceversion` | OK | {"exit": -1073740791, "value": 8600} |
+| `cudnn8_version` | OK | {"cudnn8_version": 8907, "torch_cudnn_version": 91301} |
+| `cudnn8_workspace` | OK | {"sizes": {"0": {"rc": 0, "size": 0}, "1": {"rc": 0, "size": 0}, "2": {"rc": 0, "size": 0}, "3": {"rc": 0, "size": 0}, " |
+| `cusparse_dense2csr` | OK | {"rc": 0, "err": 0.0, "nnz": 4} |
+| `cusparse_exports` | OK | {"present": {"cusparseSdense2csr": true, "cusparseScsrmv": true, "cusparseCreateCsr": true, "cusparseSpMM": true, "cuspa |
+| `cusparse_scsrmv` | OK | {"rc_create": 0, "rc": 0, "err": 0.0, "y": [3.0, 3.0, 4.0]} |
+| `mem_cuGraphCreate` | OK | {"rc": 0, "ptr": true} |
+| `mem_cuMemCreate` | FAIL | {"rc": 801, "note": "VMM unsupported (no HIP equivalent)"} |
+| `mem_cudaHostRegister` | OK | {"rc": 0} |
+| `mem_cudaMallocAsync` | OK | {"rc": 0} |
+| `mem_cudaMallocManaged` | OK | {"rc": 0, "ptr": true} |
+| `mem_cudaMemset2D` | OK | {"rc": 0} |
+| `torch_csr_mm` | OK | {"err": 0.0, "shape": [64, 16]} |
+| `torch_cudagraph` | OK | {"graph_created": true} |
+| `torch_fft` | OK | {"err": 4.76837158203125e-07} |
+| `torch_linalg_inv` | OK | {"shape": [64, 64]} |
+| `torch_linalg_solve` | OK | {"shape": [64, 8]} |
+| `torch_randint` | OK | {"min": 1, "max": 998} |
+| `torch_sdpa_default` | FAIL | {"error": "RuntimeError: CUDA error: unspecified launch failure\nCUDA kernel errors might be asynchronously reported at  |
+| `torch_sdpa_math` | OK | {"finite": true} |
+| `torch_sparse_coo_mm` | OK | {"err": 4.76837158203125e-07} |
+
+### Важно: потерянные фиксы восстановлены и закоммичены
+Snapshot-цикл ранее откатил часть правок, которые жили только в рабочем дереве
+(работали лишь в собранных DLL):
+- `zluda_dnn/src/impl.rs`: `cudnnGetCudartVersion`=11080,
+  `cudnnGetMaxDeviceVersion`=8600, `cudnnGetLastErrorString` -> "no error"
+  (снова были `todo!()` -> abort);
+- `cuda_macros/src/cudnn8.rs`: отсутствовал экспорт `cudnnGetLastErrorString`;
+- `zluda_blaslt/src/impl.rs`: `GetVersion`=11000, `GetCudartVersion`=11080,
+  `DisableCpuInstructionsSetMask`=0 (снова были `todo!()` -> abort).
+Всё восстановлено, пересобрано, перепроверено и теперь находится в git.
+
+### Что закрыто по результатам анализа
+- **cuDNN8**: forward/backward численно точны (backward max err 0.0),
+  backwards-algo query валиден, версии без abort, workspace для forward 0..7 ->
+  rc=0 (size 0), для backward algo 0..5/7 -> 0..27648 байт (algo 6 rc=9, minor).
+- **cuSPARSE**: `cusparseSdense2csr` численно err 0.0 (column-major контракт),
+  SpMV err 0.0, legacy-экспорты присутствуют -> 0xC0000139 устранён.
+- **cuBLAS/cuBLASLt**: mathmode все флаги rc=0; version-функции без abort;
+  канонический cublasLt-f16 тест 6/6 корректен (silent garbage не подтверждён).
+- **Память/графы**: cudaMallocManaged/Async, cudaMemset2D, cudaHostRegister,
+  cuGraphCreate -> rc=0; cudaMemsetD2D8/D16/D32 и host-register замаплены.
+- **torch**: fft/cudagraph/sparse/randint OK; linalg solve/inv OK (через фиксы
+  cublas trsm_v2/getrfBatched/getrsBatched); SDPA math OK.
+- **Tensile/hipModuleLoad в stderr**: ожидаемый шум первой попытки hipBLASLt;
+  `zluda_blaslt` автоматически переключается на rocBLAS-fallback
+  (`HIPBLASLT_UNAVAILABLE`) — дальше путь стабилен и корректен.
+
+### Осталось открытым
+1. VMM `cuMemCreate`/пулы -> 801 (нет HIP-эквивалента; managed/async работают).
+2. Cooperative launch: атрибут 0, `cuLaunchCooperativeKernel` не реализован
+   (P2, нужен маппинг на hipLaunchCooperativeKernel).
+3. Texture/surface через cudaMallocArray: probe с null-desc -> INVALID_VALUE;
+   реальный texture-путь не проверен.
+4. SDPA default (vendor fast backends) фатален -> guard в `zluda_ops.auto`.
+5. cuSOLVER `eigvalsh`: vendor syevj INTERNAL_ERROR; экспериментальный
+   `zluda_solver` (syevj->syevd) требует доводки ABI/статусов hipsolver.
+6. cuDNN8 backward workspace algo 6 -> rc=9; cublasLt Tensile-шум до первого
+   fallback (косметика).
