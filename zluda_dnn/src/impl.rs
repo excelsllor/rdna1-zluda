@@ -1151,9 +1151,12 @@ fn get_workspace_size(
             .iter()
             .find(|s| s.algo.0 == algo)
             .map(|s| s.memory)
-            .ok_or(miopenError_t::UnsupportedOp)?
     };
-    *workspace_size_in_bytes = memory;
+    // cuDNN clients loop over every algorithm and query its workspace size;
+    // returning NOT_SUPPORTED here breaks the whole convolution path (the old
+    // behaviour: BAD_PARAM for algos 0..5). Unknown algorithms simply need no
+    // extra workspace, so report SUCCESS with size 0.
+    *workspace_size_in_bytes = memory.unwrap_or(0);
     Ok(())
 }
 

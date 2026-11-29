@@ -310,6 +310,82 @@ pub(crate) unsafe fn set_d2d32_async(
     hipMemset2DAsync(dst_device.0, dst_pitch, value as _, width, height, stream)
 }
 
+
+pub(crate) unsafe fn alloc_managed(
+    dptr: &mut hipDeviceptr_t,
+    bytesize: usize,
+    flags: ::core::ffi::c_uint,
+) -> CUresult {
+    // cuMemAllocManaged -> hipMallocManaged (unified/managed memory)
+    hipMallocManaged(ptr::from_mut(dptr).cast(), bytesize, flags)?;
+    if let Ok(cu_context) = context::get_current_context() {
+        let _ = add_allocation(dptr.0, bytesize, cu_context);
+    }
+    Ok(())
+}
+
+pub(crate) unsafe fn host_register_v2(
+    p: *mut ::core::ffi::c_void,
+    bytesize: usize,
+    flags: ::core::ffi::c_uint,
+) -> CUresult {
+    // cuMemHostRegister_v2 -> hipHostRegister
+    hipHostRegister(p, bytesize, flags)?;
+    Ok(())
+}
+
+pub(crate) unsafe fn host_register(
+    p: *mut ::core::ffi::c_void,
+    bytesize: usize,
+    flags: ::core::ffi::c_uint,
+) -> CUresult {
+    // cuMemHostRegister / cuMemHostRegister_v2 -> hipHostRegister
+    hipHostRegister(p, bytesize, flags)?;
+    Ok(())
+}
+
+pub(crate) unsafe fn host_unregister(p: *mut ::core::ffi::c_void) -> CUresult {
+    hipHostUnregister(p)?;
+    Ok(())
+}
+
+pub(crate) unsafe fn alloc_async(
+    dptr: &mut hipDeviceptr_t,
+    bytesize: usize,
+    stream: hipStream_t,
+) -> CUresult {
+    // cuMemAllocAsync -> hipMallocAsync (stream-ordered pool allocator)
+    hipMallocAsync(ptr::from_mut(dptr).cast(), bytesize, stream)?;
+    Ok(())
+}
+
+pub(crate) unsafe fn free_async(dptr: hipDeviceptr_t, stream: hipStream_t) -> CUresult {
+    hipFreeAsync(dptr.0, stream)?;
+    let _ = remove_allocation(dptr.0);
+    Ok(())
+}
+
+pub(crate) unsafe fn set_d2d8_v2(
+    dst_device: hipDeviceptr_t,
+    dst_pitch: usize,
+    value: ::core::ffi::c_uchar,
+    width: usize,
+    height: usize,
+) -> hipError_t {
+    hipMemset2D(dst_device.0, dst_pitch, value as _, width, height)
+}
+
+pub(crate) unsafe fn set_d2d8_async(
+    dst_device: hipDeviceptr_t,
+    dst_pitch: usize,
+    value: ::core::ffi::c_uchar,
+    width: usize,
+    height: usize,
+    stream: hipStream_t,
+) -> hipError_t {
+    hipMemset2DAsync(dst_device.0, dst_pitch, value as _, width, height, stream)
+}
+
 pub(crate) unsafe fn copy_hto_a_v2(
     dst_array: hipArray_t,
     dst_offset: usize,

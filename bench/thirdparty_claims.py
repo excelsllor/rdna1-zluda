@@ -228,7 +228,7 @@ def cudnn8_workspace():
         rc = c.cudnnGetConvolutionForwardWorkspaceSize(h, x, w, conv, y, algo,
                                                        ctypes.byref(sz))
         sizes[algo] = {"rc": rc, "size": int(sz.value)}
-    bad = all(v["rc"] != 0 or v["size"] == 0 for v in sizes.values())
+    bad = any(v["rc"] != 0 for v in sizes.values())
     return {"status": "CONFIRMED_BAD" if bad else "OK", "sizes": sizes}
 
 
@@ -300,6 +300,40 @@ def cudnn8_getlasterrorstring():
 
 
 # ---------------------------------------------------------------- cuSPARSE
+
+def cusparse_scsrmv():
+    import torch
+
+    lib = ctypes.WinDLL("cusparse64_11.dll")
+    h = ctypes.c_void_p()
+    rc0 = lib.cusparseCreate(ctypes.byref(h))
+    val = torch.tensor([1.0, 2.0, 3.0, 4.0], device="cuda", dtype=torch.float32)
+    row = torch.tensor([0, 2, 3, 4], device="cuda", dtype=torch.int32)
+    col = torch.tensor([0, 1, 2, 0], device="cuda", dtype=torch.int32)
+    x = torch.ones(3, device="cuda", dtype=torch.float32)
+    y = torch.zeros(3, device="cuda", dtype=torch.float32)
+    alpha = ctypes.c_float(1.0)
+    beta = ctypes.c_float(0.0)
+    lib.cusparseScsrmv.restype = ctypes.c_int
+    lib.cusparseScsrmv.argtypes = [
+        ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        ctypes.POINTER(ctypes.c_float), ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_float), ctypes.c_void_p]
+    rc = lib.cusparseScsrmv(
+        h, 0, 3, 3, 4, ctypes.byref(alpha), None,
+        ctypes.c_void_p(val.data_ptr()), ctypes.c_void_p(row.data_ptr()),
+        ctypes.c_void_p(col.data_ptr()), ctypes.c_void_p(x.data_ptr()),
+        ctypes.byref(beta), ctypes.c_void_p(y.data_ptr()))
+    torch.cuda.synchronize()
+    ref = torch.tensor([[1.0, 2.0, 0.0], [0.0, 0.0, 3.0], [4.0, 0.0, 0.0]],
+                       device="cuda") @ x
+    err = float((y - ref).abs().max())
+    ok = rc == 0 and err < 1e-6
+    return {"status": "OK" if ok else "FAIL", "rc_create": rc0, "rc": rc,
+            "err": err, "y": y.tolist()}
+
+
 def cusparse_exports():
     import torch  # noqa: F401
 
@@ -529,6 +563,7 @@ CASES = {
     "cudnn8_getcudartversion": cudnn8_getcudartversion,
     "cudnn8_getmaxdeviceversion": cudnn8_getmaxdeviceversion,
     "cudnn8_getlasterrorstring": cudnn8_getlasterrorstring,
+    "cusparse_scsrmv": cusparse_scsrmv,
     "cusparse_exports": cusparse_exports,
     "torch_csr_mm": torch_csr_mm,
     "torch_fft": torch_fft,

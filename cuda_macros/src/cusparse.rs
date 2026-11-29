@@ -2975,6 +2975,44 @@ extern "system" {
         csrSortedRowPtr: *mut ::core::ffi::c_int,
         idxBase: cuda_types::cusparse::cusparseIndexBase_t,
     ) -> cuda_types::cusparse::cusparseStatus_t;
+
+    fn cusparseScoo2csr(
+        handle: cuda_types::cusparse::cusparseHandle_t,
+        cooRowInd: *const ::core::ffi::c_int,
+        nnz: ::core::ffi::c_int,
+        m: ::core::ffi::c_int,
+        csrRowPtr: *mut ::core::ffi::c_int,
+        idxBase: cuda_types::cusparse::cusparseIndexBase_t,
+    ) -> cuda_types::cusparse::cusparseStatus_t;
+
+    fn cusparseScsrmv(
+        handle: cuda_types::cusparse::cusparseHandle_t,
+        transA: cuda_types::cusparse::cusparseOperation_t,
+        m: ::core::ffi::c_int,
+        n: ::core::ffi::c_int,
+        nnz: ::core::ffi::c_int,
+        alpha: *const f32,
+        descrA: cuda_types::cusparse::cusparseMatDescr_t,
+        csrValA: *const f32,
+        csrRowPtrA: *const ::core::ffi::c_int,
+        csrColIndA: *const ::core::ffi::c_int,
+        x: *const f32,
+        beta: *const f32,
+        y: *mut f32,
+    ) -> cuda_types::cusparse::cusparseStatus_t;
+
+    fn cusparseSdense2csr(
+        handle: cuda_types::cusparse::cusparseHandle_t,
+        m: ::core::ffi::c_int,
+        n: ::core::ffi::c_int,
+        descrA: cuda_types::cusparse::cusparseMatDescr_t,
+        A: *const f32,
+        lda: ::core::ffi::c_int,
+        nnzPerRow: *const ::core::ffi::c_int,
+        csrValA: *mut f32,
+        csrRowPtrA: *mut ::core::ffi::c_int,
+        csrColIndA: *mut ::core::ffi::c_int,
+    ) -> cuda_types::cusparse::cusparseStatus_t;
     #[must_use]
     fn cusparseXcsr2coo(
         handle: cuda_types::cusparse::cusparseHandle_t,

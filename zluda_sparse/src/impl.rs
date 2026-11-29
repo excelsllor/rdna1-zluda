@@ -356,3 +356,112 @@ pub(crate) unsafe fn create_csr_raw(
         cuda_types::cusparse::cusparseStatus_t::ERROR_NOT_SUPPORTED
     }
 }
+
+
+pub(crate) unsafe fn scoo2csr_raw(
+    handle: cuda_types::cusparse::cusparseHandle_t,
+    coo_row_ind: *const ::core::ffi::c_int,
+    nnz: ::core::ffi::c_int,
+    m: ::core::ffi::c_int,
+    csr_row_ptr: *mut ::core::ffi::c_int,
+) -> cuda_types::cusparse::cusparseStatus_t {
+    xcoo2csr_raw(handle, coo_row_ind, nnz, m, csr_row_ptr)
+}
+
+pub(crate) unsafe fn scsrmv_raw(
+    handle: cuda_types::cusparse::cusparseHandle_t,
+    trans: ::core::ffi::c_uint,
+    m: ::core::ffi::c_int,
+    n: ::core::ffi::c_int,
+    nnz: ::core::ffi::c_int,
+    alpha: *const f32,
+    csr_val: *const f32,
+    csr_row_ptr: *const ::core::ffi::c_int,
+    csr_col_ind: *const ::core::ffi::c_int,
+    x: *const f32,
+    beta: *const f32,
+    y: *mut f32,
+) -> cuda_types::cusparse::cusparseStatus_t {
+    let handle: rocsparse_handle = match zluda_common::FromCuda::<
+        _,
+        cuda_types::cusparse::cusparseError_t,
+    >::from_cuda(&handle)
+    {
+        Ok(h) => h,
+        Err(_) => return cuda_types::cusparse::cusparseStatus_t::ERROR_INVALID_VALUE,
+    };
+    let api = match rocsparse() {
+        Ok(api) => api,
+        Err(_) => return cuda_types::cusparse::cusparseStatus_t::ERROR_INTERNAL_ERROR,
+    };
+    let op = match trans {
+        1 => rocsparse_operation::rocsparse_operation_transpose,
+        2 => rocsparse_operation::rocsparse_operation_conjugate_transpose,
+        _ => rocsparse_operation::rocsparse_operation_none,
+    };
+    let mut descr: rocsparse_mat_descr = std::ptr::null_mut();
+    if !api.rocsparse_create_mat_descr(&mut descr).is_ok() {
+        return cuda_types::cusparse::cusparseStatus_t::ERROR_INTERNAL_ERROR;
+    }
+    let status = api.rocsparse_scsrmv(
+        handle,
+        op,
+        m,
+        n,
+        nnz,
+        alpha,
+        descr,
+        csr_val,
+        csr_row_ptr,
+        csr_col_ind,
+        std::ptr::null_mut(), // rocsparse_mat_info: not required for SpMV
+        x,
+        beta,
+        y,
+    );
+    api.rocsparse_destroy_mat_descr(descr);
+    if status.is_ok() {
+        Ok(())
+    } else {
+        cuda_types::cusparse::cusparseStatus_t::ERROR_NOT_SUPPORTED
+    }
+}
+
+pub(crate) unsafe fn sdense2csr_raw(
+    handle: cuda_types::cusparse::cusparseHandle_t,
+    m: ::core::ffi::c_int,
+    n: ::core::ffi::c_int,
+    a: *const f32,
+    lda: ::core::ffi::c_int,
+    nnz_per_row: *const ::core::ffi::c_int,
+    csr_val: *mut f32,
+    csr_row_ptr: *mut ::core::ffi::c_int,
+    csr_col_ind: *mut ::core::ffi::c_int,
+) -> cuda_types::cusparse::cusparseStatus_t {
+    let handle: rocsparse_handle = match zluda_common::FromCuda::<
+        _,
+        cuda_types::cusparse::cusparseError_t,
+    >::from_cuda(&handle)
+    {
+        Ok(h) => h,
+        Err(_) => return cuda_types::cusparse::cusparseStatus_t::ERROR_INVALID_VALUE,
+    };
+    let api = match rocsparse() {
+        Ok(api) => api,
+        Err(_) => return cuda_types::cusparse::cusparseStatus_t::ERROR_INTERNAL_ERROR,
+    };
+    let mut descr: rocsparse_mat_descr = std::ptr::null_mut();
+    if !api.rocsparse_create_mat_descr(&mut descr).is_ok() {
+        return cuda_types::cusparse::cusparseStatus_t::ERROR_INTERNAL_ERROR;
+    }
+    let status = api.rocsparse_sdense2csr(
+        handle, m, n, descr, a, lda, nnz_per_row, csr_val, csr_row_ptr, csr_col_ind,
+    );
+    api.rocsparse_destroy_mat_descr(descr);
+    if status.is_ok() {
+        Ok(())
+    } else {
+        cuda_types::cusparse::cusparseStatus_t::ERROR_NOT_SUPPORTED
+    }
+}
+
