@@ -213,6 +213,43 @@ pub(crate) fn destroy_v2(handle: cublasHandle_t) -> cublasStatus_t {
     zluda_common::drop_checked::<Handle>(handle)
 }
 
+// RDNA1 B2: cublasSgemv_v2 was previously missing entirely, so any application doing
+// matrix-vector work (torch.mv, w @ vec, BLAS level-2 users) got CUBLAS_STATUS_NOT_SUPPORTED.
+// Forwarding to rocBLAS gives a working level-2 path; a dedicated kernel can replace this
+// later if rocBLAS' generic gemv turns out too slow on skinny shapes.
+pub(crate) fn sgemv_v2(
+    handle: &Handle,
+    trans: rocblas_operation,
+    m: ::core::ffi::c_int,
+    n: ::core::ffi::c_int,
+    alpha: *const f32,
+    a: *const f32,
+    lda: ::core::ffi::c_int,
+    x: *const f32,
+    incx: ::core::ffi::c_int,
+    beta: *const f32,
+    y: *mut f32,
+    incy: ::core::ffi::c_int,
+) -> cublasStatus_t {
+    unsafe {
+        rocblas()?.rocblas_sgemv(
+            handle.rocm_handle,
+            trans,
+            m,
+            n,
+            alpha,
+            a,
+            lda,
+            x,
+            incx,
+            beta,
+            y,
+            incy,
+        )
+    }?;
+    Ok(())
+}
+
 pub(crate) unsafe fn set_pointer_mode_v2(
     handle: &Handle,
     mode: rocblas_pointer_mode,
