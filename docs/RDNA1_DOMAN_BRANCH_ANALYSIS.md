@@ -108,3 +108,55 @@ cuSOLVER/LU (наши фиксы после 50203b0 новее), RTX/конве�
 - `tools/external/patch_lazy_bf16.py`, `install_bf16_patch.py`, `bf16_verify.py`
   — рецепт bf16-патча (пути `D:/Ai_Progs/...` требуют адаптации).
 - `tools/external/rebuild-shims.cmd` — локальная пересборка PTX-shims.
+
+
+## Статус внедрения (2026-11-29, после анализа)
+
+### Внедрено
+1. **PTX-shim правки из RDNA1_Doman перенесены на нашу ветку**
+   (`ptx/lib/zluda_ptx_impl.{cpp,bc}`, `ptx_impl_constrained.bc`,
+   `ptx/src/pass/llvm/emit.rs`, `ptx/src/pass/mod.rs`,
+   `replace_instructions_with_functions.rs`, `ptx/src/lib.rs`,
+   `rebuild-shims.cmd`). nvcuda пересобран (`build-env.cmd`,
+   1m03s), регрессия пройдена:
+   - `bench/matmul_correctness.py`: **19/19 PASS**;
+   - `bench/attn_fused_test.py`: логиты err 0.0/0.0215, **110.8 tok/s (1.255x)**
+     — без изменений/регрессий;
+   - `gpu_sanity`: норма.
+   Изменения коммитятся в исходники (DLL пересобирается локально).
+
+2. **bf16: Tensile lazy-map перенести напрямую не удалось** — в нашем
+   ROCm 10.1 нет Tensile-генератора (`TensileCreateLibrary`), а их
+   сгенерированные библиотеки не входят в ветку; к тому же non-fallback формат
+   `.co` — это контейнер `CCOB`, а единственные имеющиеся у нас BB_HPA-ядра —
+   `_fallback` в формате ELF `.hsaco` (переименование не совместимо).
+   **Взамен внедрена framework-эмуляция bf16 через fp32**
+   ([`zluda_ops/bf16_emul.py`](zluda_ops/bf16_emul.py)): патчит
+   `torch.mm/bmm/matmul/addmm`, оператор `@` (через `Tensor.__matmul__`),
+   `Tensor.mm/bmm` и `F.linear` для пар bf16×bf16 — считает в fp32 и возвращает
+   bf16. Замеры (`bench/bf16_emul_bench.py`, артефакт
+   `bench/results/bf16_emul.json`):
+
+   | размер | native bf16 | fp32-эмуляция | ускорение |
+   |---|---|---|---|
+   | 1024 | 4.42 TF | 4.64 TF | 1.05x |
+   | 2048 | 4.17 TF | 6.52 TF | **1.56x** |
+   | 4096 | 4.27 TF | 7.50 TF | **1.76x** |
+   | 8192 | 4.33 TF | 8.12 TF | **1.88x** |
+
+   Точность: rel err совпадает с bf16-выходом (расхождение native vs emul
+   <= 4.2e-3). Это **лучше их Tensile-патча (+56%)** на больших формах.
+   Компромисс: операнды временно в fp32 (пиковая память 2x на matmul; веса
+   остаются bf16), поэтому режим opt-in (`install()`/`ZLUDA_BF16_EMUL=1`),
+   для VRAM-тесных моделей — только prefill/GEMM-пути.
+
+### Не внедрено (осознанно)
+- GEMV M=1 hsaco-шим — перекрыт нашим Triton GEMV + CUDA-graph decode;
+- CUDA-graph WIP-каркас — перекрыт работающим GraphDecoder;
+- Tensile transfer/skinny-tuning — зафиксированные тупики (NO-GO).
+
+### Перезапуск драйвера
+Не выполнен: процесс DSH не под администратором, а `Disable/Enable-PnpDevice`
+(и `pnputil /restart-device`) требуют elevation; UAC в этой сессии недоступен.
+GPU при этом здоров (`gpu_sanity` OK). Для перезапуска драйвера нужен запуск
+терминала от имени администратора (или перезагрузка).
