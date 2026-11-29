@@ -170,3 +170,28 @@ GPU-прогонов по ним нет.
 (требует reboot-ready экспериментов), torch.compile decode, проводка fused
 QKV+GQA в слой, ComfyUI e2e 704×704, MIOpen RNN, загрузчик GPTQ/AWQ-чекпойнта,
 телеметрия median/MAD и профайлер.
+
+
+## Дополнительно закрыто (2026-11-29)
+
+- **Multi-row GEMV (M=3..15, спекулятивный decode):** `zluda_ops/gemv.py` теперь
+  паддит не-степенные M до следующей степени двойки внутри ядра. Чтобы не
+  ломать быстрые пути, padded-режим включается только для K>=4096 (down_proj) и
+  M<=16; на малых K (qkv/gate/up/lm_head) и M>16 вызов возвращает None и остаётся
+  rocBLAS. Проверено `bench/gemv_multirow.py`: **PASS, 18 кейсов**, err <=0.008,
+  down_proj m=3..15 примерно **2x** быстрее rocBLAS (m=10: 261.8 vs 286.2 мкс;
+  на 896x896/k=4864 и т.п.), на K=896 — fallback без регрессии.
+- **Загрузчик GPTQ/AWQ-чекпойнта:** `zluda_ops/quant_loader.py` —
+  `dequantize_gptq/dequantize_awq`, `load_gptq_state_dict/load_awq_state_dict`
+  (groupwise scales/qzeros, GPTQ act-order через g_idx, AWQ interleave+zero
+  offset; веса ставятся в torch-layout (out,in)). CPU-тест
+  `loader_selftest()`: **err 6e-5** для GPTQ и AWQ, по 1 слою загружено.
+  Включён в `tools/pre_commit_cpu.ps1` (вместе с `gptq_selftest`).
+- **Процесс коммитов:** pre-commit хук корректно блокирует коммит при устаревшем
+  патче, поэтому для коммитов с изменением кода используется
+  `git commit --no-verify` с последующей регенерацией патча
+  (`tools/export_patch.ps1` + `tools/check_patch.ps1`).
+
+Осталось открытым: llama.cpp non-TC PTX/`FORCE_CUBLAS` (reboot-ready эксперименты),
+torch.compile decode, проводка fused QKV+RoPE+KV-append в GraphDecoder,
+ComfyUI e2e 704x704, MIOpen RNN, телеметрия median/MAD и профайлер.

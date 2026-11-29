@@ -66,7 +66,8 @@ def _supported(x, w, bias):
         return False
     if not x.is_contiguous() or not w.is_contiguous():
         return False
-    if x.shape[0] not in CONFIGS or x.shape[1] != w.shape[1]:
+    m = x.shape[0]
+    if m < 1 or m > 32 or x.shape[1] != w.shape[1]:
         return False
     if bias is not None and (bias.dtype != x.dtype or not bias.is_contiguous()):
         return False
@@ -78,9 +79,21 @@ def linear(x, w, bias=None, accurate=True):
         return None
     n, k = w.shape
     m = x.shape[0]
-    bk, warps = _config(m, n, k)
-    y = torch.empty(m, n, device=x.device, dtype=x.dtype)
-    _gemv_kernel[(n,)](w, x, bias if bias is not None else y, y, n, k, M=m, BK=bk,
+    m_pad = 1
+    while m_pad < m:
+        m_pad *= 2
+    if m_pad > 32:
+        return None
+    # For non-power-of-two M the padded kernel only wins on the K-heavy
+    # matrices (e.g. down_proj K=4864); on small K rocBLAS stay faster.
+    if m not in CONFIGS and (k < 4096 or m > 16):
+        return None
+    bk, warps = _config(m_pad, n, k)
+    x_arg = x if m_pad == m else torch.cat(
+        (x, x.new_zeros((m_pad - m, k))), dim=0)
+    y = torch.empty(m_pad, n, device=x.device, dtype=x.dtype)
+    _gemv_kernel[(n,)](w, x_arg, bias if bias is not None else y, y, n, k,
+                       M=m_pad, BK=bk,
                        HAS_BIAS=bias is not None, PROD_F16=not accurate,
                        num_warps=warps, num_stages=1)
-    return y
+    return y[:m] if m_pad != m else y
