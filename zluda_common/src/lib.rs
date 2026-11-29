@@ -520,10 +520,15 @@ impl<'a, E: CudaErrorType> FromCuda<'a, cublasOperation_t, E> for rocblas_operat
 
 impl<'a, E: CudaErrorType> FromCuda<'a, cublasMath_t, E> for rocblas_math_mode {
     fn from_cuda(mode: &'a cublasMath_t) -> Result<Self, E> {
+        // RDNA1 has no TF32/tensor cores; accept every cuBLAS math mode and map
+        // it to the closest rocBLAS mode instead of rejecting it with
+        // NOT_SUPPORTED (frameworks set flags like
+        // CUBLAS_MATH_DISALLOW_REDUCED_PRECISION_REDUCTION and would crash).
         Ok(match *mode {
-            cublasMath_t::CUBLAS_DEFAULT_MATH => rocblas_math_mode_::rocblas_default_math,
-            cublasMath_t::CUBLAS_TF32_TENSOR_OP_MATH => rocblas_math_mode::rocblas_xf32_xdl_math_op,
-            _ => return Err(E::NOT_SUPPORTED),
+            cublasMath_t::CUBLAS_TF32_TENSOR_OP_MATH => {
+                rocblas_math_mode::rocblas_xf32_xdl_math_op
+            }
+            _ => rocblas_math_mode_::rocblas_default_math,
         })
     }
 }
@@ -532,7 +537,9 @@ impl<'a, E: CudaErrorType> FromCuda<'a, rocblas_math_mode, E> for cublasMath_t {
     fn from_cuda(mode: &'a rocblas_math_mode) -> Result<Self, E> {
         Ok(match *mode {
             rocblas_math_mode_::rocblas_default_math => cublasMath_t::CUBLAS_DEFAULT_MATH,
-            rocblas_math_mode::rocblas_xf32_xdl_math_op => cublasMath_t::CUBLAS_TF32_TENSOR_OP_MATH,
+            rocblas_math_mode::rocblas_xf32_xdl_math_op => {
+                cublasMath_t::CUBLAS_TF32_TENSOR_OP_MATH
+            }
             _ => return Err(E::NOT_SUPPORTED),
         })
     }

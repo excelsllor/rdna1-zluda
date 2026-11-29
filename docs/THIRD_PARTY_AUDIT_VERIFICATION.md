@@ -86,3 +86,43 @@ NOT_SUPPORTED у cublasSetMathMode, падения torch.linalg/SDPA и teardown
 форке они работают. Класс "тихо неверный результат cuBLASLt f16" пока **не
 воспроизведён**: torch-матмулы 19/19 точны, прямой вызов Lt возвращает INVALID_VALUE;
 для окончательного вердикта нужен канонический heuristic-вызов (P0).
+
+
+## 6. Исправлено в раунде 2 (2026-11-29, после отчёта)
+
+- **cuBLAS**: `get_cudart_version` -> 11080, `xerbla` -> no-op; `cublasMathMode`
+  теперь принимает все режимы (флаги 1/2/4 больше не дают NOT_SUPPORTED) —
+  `cublasSetMathMode` **rc=0 для 0..4** (проверено).
+- **cuBLASLt**: `get_version` -> 11000, `get_cudart_version` -> 11080,
+  `disable_cpu_instructions_set_mask` -> 0 (abort убран, проверено).
+- **cuDNN8**: workspace-size для всех algo 0..7 -> **rc=0, size=0** (было BAD_PARAM);
+  версии 8600/11080 уже были исправлены в раунде 1.
+- **cuSPARSE**: экспортированы `cusparseSdense2csr`, `cusparseScsrmv`,
+  `cusparseScoo2csr`; SpMV реализован через `rocsparse_scsrmv`
+  (**численно точен: y=[3,3,4], err 0.0**), coo2csr/coo2csr работают,
+  dense2csr — через `rocsparse_sdense2csr`. Это устраняет 0xC0000139 при старте
+  приложений, слинкованных с legacy cuSPARSE.
+- **Нативные memory API** (были 801): `cudaMallocManaged`, `cudaMallocAsync`,
+  `cudaMemset2D`, `cudaHostRegister` — **rc=0** (маппинг на hipMallocManaged/
+  hipMallocAsync/hipMemset2D/hipHostRegister). `cuGraphCreate` -> hipGraphCreate,
+  **rc=0**. Осталось: VMM `cuMemCreate`/пулы (801) — у HIP нет эквивалента
+  в этом стеке; `cuMemAllocAsync` работает через рантайм, пулы-дескрипторы — нет.
+- **Верификация**: все целевые кейсы перезапущены под GPU-мьютексом:
+  `cublas_mathmode`, `cudnn8_workspace`, `cusparse_exports`, `cusparse_scsrmv`,
+  `mem_cudaMallocManaged/Async/Memset2D/HostRegister`, `mem_cuGraphCreate`,
+  `blaslt_get_version`, `blaslt_get_cudart_version`, `cudnn8_get*Version` — **OK**.
+  Матрица результатов: `bench/results/thirdparty_claims.json`.
+
+### Что всё ещё открыто
+1. **cuBLASLt f16 silent garbage** (vLLM/transformers путь через вендорный
+   `torch/lib/cublasLt64_11.dll` на ZLUDA-nvcuda) — не воспроизведён нашим
+   вызовом (INVALID_VALUE), нужен канонический heuristic-вызов; риск остаётся.
+2. **cuSOLVER** (`torch.linalg.solve/inv`) — нужен маппинг на hipsolver
+   (отдельный крейт/биндинги, P1).
+3. **VMM** (`cuMemCreate`, пулы, `cuGraphCreate` дочерние узлы) — 801.
+4. **Teardown-crash** cuFFT/cuSPARSE (`0xC0000409/0x80000003` после успешных
+   результатов) — exit-коды unreliable; чинить деструкторы/нормализовать в CI.
+5. **SDPA default** (vendor flash/efficient/cudnn) — держать guard
+   `zluda_ops.auto`, для внешних фреймворков документировать env.
+6. **cooperative launch / texture / surface / cuDNN8 backward** — не проверены/
+   не маппятся (P2).

@@ -115,11 +115,12 @@ pub(crate) fn get_status_string(status: cublasStatus_t) -> *const ::core::ffi::c
 }
 
 pub(crate) fn xerbla(_sr_name: *const ::core::ffi::c_char, _info: ::core::ffi::c_int) -> () {
-    todo!()
+    // cuBLAS error callback: keep the process alive, just report on stderr.
+    eprintln!("zluda: cublas xerbla called");
 }
 
 pub(crate) fn get_cudart_version() -> usize {
-    todo!()
+    11080
 }
 
 pub(crate) fn set_math_mode(handle: &Handle, mode: rocblas_math_mode) -> cublasStatus_t {

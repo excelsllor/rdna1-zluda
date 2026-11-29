@@ -2,6 +2,11 @@ use cuda_types::cuda::{CUerror, CUgraphExecUpdateResult, CUresult, CUresultConst
 use hip_runtime_sys::*;
 use zluda_common::FromCuda;
 
+pub(crate) unsafe fn create(graph: &mut hipGraph_t, flags: ::core::ffi::c_uint) -> hipError_t {
+    // cuGraphCreate -> hipGraphCreate (driver-side empty graph object)
+    hipGraphCreate(graph, flags)
+}
+
 pub(crate) unsafe fn destroy(graph: hipGraph_t) -> hipError_t {
     hipGraphDestroy(graph)
 }
