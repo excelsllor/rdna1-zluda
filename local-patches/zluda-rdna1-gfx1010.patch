@@ -3634,6 +3634,56 @@ index 0000000000000000000000000000000000000000..a6d1a013771a426b20b61d0fdc73cc8b
 +ctx = torch.matmul(torch.softmax((q_out @ kc.transpose(-1, -2)).float() * (d ** -0.5), -1).half(), vc)
 +print("attn out err (our torch vs HF):", float((ctx - ref_o).abs().max()))
 +print("done")
+diff --git a/bench/attn_fused_gen.py b/bench/attn_fused_gen.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c34a5517cf28ef68524ddcae6d55cf695e9ede43
+--- /dev/null
++++ b/bench/attn_fused_gen.py
+@@ -0,0 +1,44 @@
++"""Fused-attention decode: token-level equivalence and longer-context speed.
++
++Compares greedy generation (32 tokens) with and without
++GraphDecoder(fused_attention=True) on the same prompt, and measures replay speed
++at 1k and 2k context. Saves bench/results/attn_fused_gen.json.
++"""
++
++import sys
++
++import torch
++
++sys.path.insert(0, r"G:\zluda")
++import zluda_ops.auto  # noqa: F401
++from bench.common import save_report
++from transformers import AutoModelForCausalLM
++from zluda_ops.graph_decode import GraphDecoder
++
++torch.cuda.set_per_process_memory_fraction(0.8)
++torch.manual_seed(0)
++model = AutoModelForCausalLM.from_pretrained(
++    r"G:\zluda\models\Qwen2.5-0.5B-Instruct", local_files_only=True,
++    low_cpu_mem_usage=True, dtype=torch.float16,
++    attn_implementation="sdpa").eval().cuda()
++
++rows = []
++for ctx in (1024, 2048):
++    ids = torch.randint(0, model.config.vocab_size, (1, ctx), device="cuda")
++    base = GraphDecoder(model, ids, max_new_tokens=32)
++    base_tokens = base.generate(32)
++    base_ms = base.replay_benchmark(16)
++    fused = GraphDecoder(model, ids, max_new_tokens=32, fused_attention=True)
++    fused_tokens = fused.generate(32)
++    fused_ms = fused.replay_benchmark(16)
++    same = sum(1 for a, b in zip(base_tokens, fused_tokens) if a == b)
++    row = {"ctx": ctx, "tokens_equal": f"{same}/32",
++           "base_ms": round(base_ms, 3), "fused_ms": round(fused_ms, 3),
++           "speedup": round(base_ms / fused_ms, 3),
++           "base_tok_s": round(1000 / base_ms, 1),
++           "fused_tok_s": round(1000 / fused_ms, 1)}
++    rows.append(row)
++    print(row, flush=True)
++save_report("attn_fused_gen", {"rows": rows})
++print("SUMMARY fused-attention decode: " + ", ".join(f"ctx={r['ctx']}:{r['speedup']}x" for r in rows), flush=True)
++print("done", flush=True)
 diff --git a/bench/attn_fused_test.py b/bench/attn_fused_test.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..617a6d98a8276623155479fa6994c1a573ea9a75
@@ -3999,6 +4049,240 @@ index 0000000000000000000000000000000000000000..ee209b7f3947190c45bd443cf5034d21
 +        print(f"sdpa math causal s={s}: {ms:8.2f} ms")
 +except Exception as e:
 +    print("sdpa math: FAIL", type(e).__name__, str(e)[:200])
+diff --git a/bench/comfy_e2e.py b/bench/comfy_e2e.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..d1e3f07b393ab45b2b0ba5f1e2f36d5eef2bcfda
+--- /dev/null
++++ b/bench/comfy_e2e.py
+@@ -0,0 +1,132 @@
++import json
++import os
++import subprocess
++import time
++import urllib.request
++
++REPO = r"G:\zluda"
++API = "http://127.0.0.1:8188"
++log = open(os.path.join(os.environ["TEMP"], "comfy_e2e.log"), "wb")
++proc = subprocess.Popen(["cmd", "/c", os.path.join(REPO, "comfy-zluda-nodes.cmd")],
++                        cwd=REPO, stdout=log, stderr=subprocess.STDOUT,
++                        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
++
++
++def get(path):
++    with urllib.request.urlopen(API + path, timeout=60) as r:
++        return json.loads(r.read().decode())
++
++
++info = None
++for _ in range(120):
++    time.sleep(5)
++    try:
++        info = get("/object_info")
++        print("server up", flush=True)
++        break
++    except Exception:
++        if proc.poll() is not None:
++            break
++
++result = {"status": "unknown"}
++if info:
++    def options(node, field):
++        try:
++            d = info[node]["input"]["required"][field]
++            for item in d:
++                if isinstance(item, dict) and "options" in item:
++                    return item["options"]
++                if isinstance(item, list):
++                    return item
++        except Exception:
++            return []
++        return []
++
++    def pick(options_list, keys, default=None):
++        for k in keys:
++            for o in options_list:
++                if k in str(o).lower():
++                    return o
++        return options_list[0] if options_list else default
++
++    unet = pick(options("PRO_UnetLoaderGGUF", "unet_name"),
++                ["unstableRevolutionF2K", "f2k", "flux"],
++                "unstableRevolutionF2K_AlphaF2K4BQ51.gguf")
++    clip = pick(options("CLIPLoaderGGUF", "clip_name"),
++                ["qwen3-vl-4b-heretic-q4_k_m", "qwen3vl", "qwen"], None)
++    clip_types = options("CLIPLoaderGGUF", "type")
++    clip_type = pick(clip_types, ["flux2", "flux", "qwen"], "flux2")
++    vae = pick(options("VAELoader", "vae_name"), ["flux2-vae", "flux2", "flux"], None)
++    print("chosen:", unet, clip, clip_type, vae, flush=True)
++
++    graph = {
++        "10": {"class_type": "PRO_UnetLoaderGGUF", "inputs": {"unet_name": unet}},
++        "11": {"class_type": "CLIPLoaderGGUF", "inputs": {"clip_name": clip, "type": clip_type}},
++        "12": {"class_type": "VAELoader", "inputs": {"vae_name": vae}},
++        "13": {"class_type": "CLIPTextEncode",
++               "inputs": {"text": "a simple red apple on a table", "clip": ["11", 0]}},
++        "14": {"class_type": "CLIPTextEncode",
++               "inputs": {"text": "blurry, low quality", "clip": ["11", 0]}},
++        "15": {"class_type": "EmptyLatentImage",
++               "inputs": {"width": 704, "height": 704, "batch_size": 1}},
++        "16": {"class_type": "KSampler",
++               "inputs": {"model": ["10", 0], "positive": ["13", 0],
++                          "negative": ["14", 0], "latent_image": ["15", 0],
++                          "seed": 12345, "steps": 4, "cfg": 1.0,
++                          "sampler_name": "euler", "scheduler": "normal",
++                          "denoise": 1.0}},
++        "17": {"class_type": "VAEDecode",
++               "inputs": {"samples": ["16", 0], "vae": ["12", 0]}},
++        "18": {"class_type": "SaveImage",
++               "inputs": {"filename_prefix": "zluda_audit", "images": ["17", 0]}},
++    }
++    req = urllib.request.Request(API + "/prompt",
++                                 data=json.dumps({"prompt": graph}).encode(),
++                                 headers={"Content-Type": "application/json"})
++    try:
++        with urllib.request.urlopen(req, timeout=60) as r:
++            resp = json.loads(r.read().decode())
++        pid = resp.get("prompt_id")
++        print("queued:", resp, flush=True)
++        result["prompt_id"] = pid
++        done = False
++        start = time.time()
++        last_report = 0
++        while time.time() - start < 1500:
++            time.sleep(15)
++            if time.time() - last_report > 60:
++                last_report = time.time()
++                try:
++                    sz = os.path.getsize(os.path.join(os.environ["TEMP"], "comfy_e2e.log"))
++                except Exception:
++                    sz = -1
++                print("waiting...", round(time.time() - start), "s, log bytes:", sz, flush=True)
++            try:
++                hist = get(f"/history/{pid}")
++            except Exception:
++                continue
++            if pid in hist:
++                h = hist[pid]
++                done = True
++                result["history"] = {k: str(h.get(k))[:1200] for k in
++                                     ("status", "outputs")}
++                print("history status:", str(h.get("status"))[:500], flush=True)
++                print("outputs:", str(h.get("outputs"))[:600], flush=True)
++                break
++        result["completed"] = done
++    except Exception as exc:  # noqa: BLE001
++        body = ""
++        try:
++            body = exc.read().decode()[:800]
++        except Exception:
++            pass
++        result["error"] = f"{type(exc).__name__}: {exc} {body}"
++        print("prompt error:", result["error"], flush=True)
++
++probe_log = os.path.join(os.environ["TEMP"], "comfy_e2e_result.json")
++with open(probe_log, "w", encoding="utf-8") as f:
++    json.dump(result, f, ensure_ascii=False, indent=1)
++print("result saved:", probe_log, flush=True)
++subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
++time.sleep(2)
++print("done", flush=True)
+diff --git a/bench/comfy_introspect.py b/bench/comfy_introspect.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..cb1535a8ea681ed7a544ce65fd027269f129c140
+--- /dev/null
++++ b/bench/comfy_introspect.py
+@@ -0,0 +1,41 @@
++import json
++import os
++import subprocess
++import time
++import urllib.request
++
++REPO = r"G:\zluda"
++log = open(os.path.join(os.environ["TEMP"], "comfy_introspect.log"), "wb")
++proc = subprocess.Popen(["cmd", "/c", os.path.join(REPO, "comfy-zluda-nodes.cmd")],
++                        cwd=REPO, stdout=log, stderr=subprocess.STDOUT,
++                        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
++info = None
++for _ in range(120):
++    time.sleep(5)
++    try:
++        with urllib.request.urlopen("http://127.0.0.1:8188/object_info", timeout=60) as r:
++            info = json.loads(r.read().decode())
++        break
++    except Exception:
++        if proc.poll() is not None:
++            break
++if info:
++    names = sorted(info.keys())
++    gguf = [n for n in names if "gguf" in n.lower()]
++    flux = [n for n in names if any(k in n.lower() for k in ("flux2k", "ultraflux", "f2k"))]
++    print("GGUF nodes:", gguf, flush=True)
++    print("Flux2K/UltraFlux nodes:", flux, flush=True)
++    for n in gguf[:6]:
++        d = info[n]
++        req = d.get("input", {})
++        print(f"\n== {n} ==\n required:", list(req.get("required", {}).keys()),
++              "\n optional:", list(req.get("optional", {}).keys()),
++              "\n output:", d.get("output"), flush=True)
++        for k, v in req.get("required", {}).items():
++            print("   ", k, "->", str(v)[:160], flush=True)
++    # sampler / latent / vae node availability
++    for n in ("VAELoader", "EmptyLatentImage", "KSampler", "CLIPTextEncode", "VAEDecode", "SaveImage"):
++        print(n, "present:", n in info, flush=True)
++subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
++time.sleep(2)
++print("done", flush=True)
+diff --git a/bench/comfy_probe3.py b/bench/comfy_probe3.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c5cebb42a432799cfa830ced25d76c5bdf8f6b41
+--- /dev/null
++++ b/bench/comfy_probe3.py
+@@ -0,0 +1,43 @@
++import json
++import os
++import subprocess
++import sys
++import time
++import urllib.request
++
++REPO = r"G:\zluda"
++log_path = os.path.join(os.environ["TEMP"], "comfy_nodes.log")
++log = open(log_path, "wb")
++launcher = os.environ.get("COMFY_LAUNCHER", "comfy-zluda.cmd")
++proc = subprocess.Popen(["cmd", "/c", os.path.join(REPO, launcher)],
++                        cwd=REPO, stdout=log, stderr=subprocess.STDOUT,
++                        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
++up = False
++stats = None
++start = time.time()
++for i in range(120):  # up to 10 minutes
++    time.sleep(5)
++    try:
++        with urllib.request.urlopen("http://127.0.0.1:8188/system_stats", timeout=3) as r:
++            stats = json.loads(r.read().decode())
++        up = True
++        break
++    except Exception:
++        if proc.poll() is not None:
++            break
++print("comfy up:", up, "after", round(time.time() - start, 1), "s; rc:", proc.poll(), flush=True)
++if up:
++    print("stats:", json.dumps(stats)[:400], flush=True)
++    try:
++        with urllib.request.urlopen("http://127.0.0.1:8188/object_info", timeout=60) as r:
++            info = json.loads(r.read().decode())
++        names = sorted(info.keys())
++        print("nodes:", len(names), flush=True)
++        interesting = [n for n in names if any(k in n.lower() for k in
++                                               ("gguf", "flux", "unet", "clip", "vae", "sampler", "attention"))]
++        print("interesting nodes:", interesting[:25], flush=True)
++    except Exception as exc:  # noqa: BLE001
++        print("object_info failed:", type(exc).__name__, str(exc)[:160], flush=True)
++subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
++time.sleep(2)
++print("done", flush=True)
 diff --git a/bench/common.py b/bench/common.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..b6ac8df897adde532649b2004ccc380795046e9c
@@ -4116,6 +4400,135 @@ index 0000000000000000000000000000000000000000..b6ac8df897adde532649b2004ccc3807
 +    path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 +    print(f"report: {path}")
 +    return path
+diff --git a/bench/compile_fa_test.py b/bench/compile_fa_test.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0a70da81b61a449890b78387ae86105c84c8f2db
+--- /dev/null
++++ b/bench/compile_fa_test.py
+@@ -0,0 +1,123 @@
++"""ZLUDA test: Triton flash-attention + torch.compile.
++
++Plain `torch.compile` with the Triton FA patch fails inside Inductor when it
++tries to JIT its own Triton kernels (softmax reduction) on this stack. This test
++wraps the Triton FA kernel in a `torch.library.custom_op`, which Inductor treats
++as an opaque op, and compiles the rest of the model. It measures prefill/decode
++and checks logits against the eager run.
++
++Run under run-zluda.cmd:
++    venv\\Scripts\\python.exe bench/compile_fa_test.py [--prefill 1024] [--decode 8]
++"""
++
++import argparse
++import sys
++import time
++from pathlib import Path
++
++import torch
++import torch.nn.functional as F
++from torch.nn.attention import SDPBackend, sdpa_kernel
++
++sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
++from bench.common import save_report  # noqa: E402
++
++MODEL = str(Path(__file__).resolve().parents[1] / "models" / "Qwen2.5-0.5B-Instruct")
++_orig_sdpa = F.scaled_dot_product_attention
++
++
++@torch.library.custom_op("zluda::flash_attn_fwd", mutates_args=())
++def _flash_attn_fwd(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor,
++                    causal: bool) -> torch.Tensor:
++    from zluda_ops import flash_attention as fa
++
++    return fa.flash_attn_func(q.contiguous(), k.contiguous(), v.contiguous(),
++                              causal=bool(causal))
++
++
++@_flash_attn_fwd.register_fake
++def _(q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, causal: bool):
++    return torch.empty_like(q)
++
++
++def _sdpa_patch(query, key, value, attn_mask=None, dropout_p=0.0,
++                is_causal=False, scale=None, enable_gqa=False):
++    if (attn_mask is None and dropout_p == 0.0 and scale is None
++            and query.is_cuda and query.dtype == torch.float16
++            and query.shape[-1] == 64 and query.dim() == 4
++            and key.shape[2] == query.shape[2]
++            and int(query.shape[2]) % 128 == 0):
++        return _flash_attn_fwd(query, key, value, bool(is_causal))
++    with sdpa_kernel(SDPBackend.MATH):
++        return _orig_sdpa(query, key, value, attn_mask=attn_mask,
++                          dropout_p=dropout_p, is_causal=is_causal,
++                          scale=scale, enable_gqa=enable_gqa)
++
++
++def bench(fn, warmup=3, iters=8):
++    with torch.no_grad():
++        for _ in range(warmup):
++            fn()
++        torch.cuda.synchronize()
++        t0 = time.perf_counter()
++        for _ in range(iters):
++            fn()
++        torch.cuda.synchronize()
++    return (time.perf_counter() - t0) / iters * 1e3
++
++
++def main():
++    parser = argparse.ArgumentParser()
++    parser.add_argument("--prefill", type=int, default=1024)
++    parser.add_argument("--decode", type=int, default=8)
++    parser.add_argument("--mode", default="default")
++    args = parser.parse_args()
++    if not torch.cuda.is_available():
++        print("CUDA/ZLUDA device is not available")
++        return 1
++    torch.cuda.set_per_process_memory_fraction(0.85)
++    from transformers import AutoModelForCausalLM
++
++    model = AutoModelForCausalLM.from_pretrained(
++        MODEL, local_files_only=True, low_cpu_mem_usage=True,
++        dtype=torch.float16, attn_implementation="sdpa").eval().cuda()
++    F.scaled_dot_product_attention = _sdpa_patch
++
++    ids = torch.randint(0, model.config.vocab_size, (1, args.prefill),
++                        device="cuda")
++    with torch.no_grad():
++        eager = model(input_ids=ids, use_cache=False, logits_to_keep=1).logits
++
++    def prefill(fn=model):
++        return fn(input_ids=ids, use_cache=False, logits_to_keep=1)
++
++    eager_ms = bench(prefill)
++    print(f"eager prefill: {eager_ms:.1f} ms = {args.prefill / eager_ms * 1000:.0f} tok/s", flush=True)
++
++    t0 = time.time()
++    compiled = torch.compile(model, mode=args.mode, dynamic=False)
++    with torch.no_grad():
++        out = compiled(input_ids=ids, use_cache=False, logits_to_keep=1).logits
++    torch.cuda.synchronize()
++    compile_s = time.time() - t0
++    err = float((out.float() - eager.float()).abs().max())
++    try:
++        comp_ms = bench(lambda: compiled(input_ids=ids, use_cache=False,
++                                        logits_to_keep=1))
++    except Exception as exc:  # noqa: BLE001
++        print(f"compiled prefill FAIL: {type(exc).__name__}: {str(exc)[:160]}")
++        return 1
++    print(f"compile+first run: {compile_s:.1f} s; logits err vs eager: {err:.4f}",
++          flush=True)
++    print(f"compiled prefill: {comp_ms:.1f} ms = {args.prefill / comp_ms * 1000:.0f} tok/s",
++          flush=True)
++    save_report("compile_fa_test", {
++        "prefill": args.prefill, "mode": args.mode,
++        "eager_ms": eager_ms, "eager_tok_s": args.prefill / eager_ms * 1000,
++        "compiled_ms": comp_ms, "compiled_tok_s": args.prefill / comp_ms * 1000,
++        "compile_s": compile_s, "logits_err": err})
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
 diff --git a/bench/compile_test.py b/bench/compile_test.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..3cc6326e0d09030c49d8498dfaec8d13cc826e85
