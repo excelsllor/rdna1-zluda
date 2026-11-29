@@ -372,13 +372,22 @@ pub(crate) fn unimplemented() -> cudnnStatus_t {
 }
 
 pub(crate) fn get_max_device_version() -> usize {
-    todo!()
+    // Maximum compute capability supported by the translation layer (sm_86 PTX).
+    8600
 }
 pub(crate) fn get_cudart_version() -> usize {
-    todo!()
+    11080
 }
-pub(crate) fn get_last_error_string(_message: *mut ::core::ffi::c_char, _max_size: usize) -> () {
-    todo!()
+pub(crate) fn get_last_error_string(message: *mut ::core::ffi::c_char, max_size: usize) -> () {
+    if message.is_null() || max_size == 0 {
+        return;
+    }
+    let text = b"no error";
+    let n = (max_size - 1).min(text.len());
+    unsafe {
+        ::core::ptr::copy_nonoverlapping(text.as_ptr(), message as *mut u8, n);
+        *message.add(n) = 0;
+    }
 }
 
 pub(crate) unsafe fn create(handle: &mut cudnnHandle_t) -> miopenStatus_t {
