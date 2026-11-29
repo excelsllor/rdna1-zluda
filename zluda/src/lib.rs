@@ -1,5 +1,5 @@
-use cuda_types::cuda::CUerror;
-use std::sync::atomic::{AtomicBool, Ordering};
+use cuda_types::cuda::{CUerror, CUresult};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 pub(crate) mod r#impl;
 #[cfg_attr(windows, path = "os_win.rs")]
@@ -16,6 +16,26 @@ fn deinitialize() {
     INITIALIZED.store(false, Ordering::SeqCst);
 }
 
+// Debug aid: set ZLUDA_ERRLOG=1 to print every cu* entry point that returns an
+// error, plus every Graph/Capture-named call (entry and result). Off by default;
+// the check is a single relaxed atomic load.
+pub(crate) fn errlog() -> bool {
+    static FLAG: AtomicU8 = AtomicU8::new(0);
+    match FLAG.load(Ordering::Relaxed) {
+        1 => false,
+        2 => true,
+        _ => {
+            let on = std::env::var_os("ZLUDA_ERRLOG").is_some();
+            FLAG.store(if on { 2 } else { 1 }, Ordering::Relaxed);
+            on
+        }
+    }
+}
+
+fn trace_name(name: &str) -> bool {
+    name.contains("Graph") || name.contains("Capture")
+}
+
 macro_rules! unimplemented {
     ($($abi:literal fn $fn_name:ident( $($arg_id:ident : $arg_type:ty),* ) -> $ret_type:ty;)*) => {
         $(
@@ -24,6 +44,9 @@ macro_rules! unimplemented {
             #[allow(improper_ctypes_definitions)]
             #[allow(unused_variables)]
             pub unsafe extern $abi fn $fn_name ( $( $arg_id : $arg_type),* ) -> $ret_type {
+                if errlog() {
+                    eprintln!("[zluda] UNIMPL {} -> 801", stringify!($fn_name));
+                }
                 Err(r#impl::unimplemented())
             }
         )*
@@ -40,8 +63,20 @@ macro_rules! implemented {
                 if !initialized() {
                     return Err(CUerror::DEINITIALIZED);
                 }
-                cuda_macros::cuda_normalize_fn!( crate::r#impl::$fn_name ) ($(zluda_common::FromCuda::<_, CUerror>::from_cuda(&$arg_id)?),*)?;
-                Ok(())
+                let trace = errlog() && trace_name(stringify!($fn_name));
+                if trace {
+                    eprintln!("[zluda] -> {}", stringify!($fn_name));
+                }
+                let result: CUresult = (|| {
+                    cuda_macros::cuda_normalize_fn!( crate::r#impl::$fn_name ) ($(zluda_common::FromCuda::<_, CUerror>::from_cuda(&$arg_id)?),*)?;
+                    Ok(())
+                })();
+                if let Err(e) = &result {
+                    if errlog() || trace {
+                        eprintln!("[zluda] ERR {} -> {}", stringify!($fn_name), e.0.get());
+                    }
+                }
+                result
             }
         )*
     };
@@ -142,12 +177,17 @@ cuda_macros::cuda_function_declarations!(
             cuGetExportTable,
             cuGetProcAddress_v2,
             cuGetProcAddress,
+            cuGraphCreate,
             cuGraphDestroy,
             cuGraphExecDestroy,
+            cuGraphExecGetFlags,
             cuGraphExecUpdate_v2,
             cuGraphGetNodes,
+            cuGraphInstantiate,
+            cuGraphInstantiate_v2,
             cuGraphInstantiateWithFlags,
             cuGraphLaunch,
+            cuGraphUpload,
             cuInit,
             cuKernelGetAttribute,
             cuKernelGetFunction,
@@ -214,11 +254,13 @@ cuda_macros::cuda_function_declarations!(
             cuStreamCreateWithPriority,
             cuStreamDestroy_v2,
             cuStreamEndCapture,
+            cuStreamGetCaptureInfo,
             cuStreamGetCaptureInfo_v2,
             cuStreamGetCaptureInfo_v3,
             cuStreamIsCapturing,
             cuStreamQuery,
             cuStreamSynchronize,
+            cuStreamUpdateCaptureDependencies,
             cuStreamWaitEvent,
             cuSurfObjectCreate,
             cuSurfObjectDestroy,

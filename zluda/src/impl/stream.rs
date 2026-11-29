@@ -28,6 +28,26 @@ pub(crate) fn end_capture(stream: hipStream_t, graph: *mut hipGraph_t) -> hipErr
     unsafe { hipStreamEndCapture(stream, graph) }
 }
 
+// v1 of the capture-info query. cudart's cudaStreamGetCaptureInfo() (and
+// PyTorch's graph allocator) resolve exactly this name through cuGetProcAddress,
+// so without it every CUDAGraph capture dies with 801 right after begin_capture.
+pub(crate) fn get_capture_info(
+    stream: hipStream_t,
+    capture_status: *mut hipStreamCaptureStatus,
+    id: *mut ::core::ffi::c_ulonglong,
+) -> hipError_t {
+    unsafe { hipStreamGetCaptureInfo(stream, capture_status, id) }
+}
+
+pub(crate) fn update_capture_dependencies(
+    stream: hipStream_t,
+    dependencies: *mut hipGraphNode_t,
+    num_dependencies: usize,
+    flags: ::core::ffi::c_uint,
+) -> hipError_t {
+    unsafe { hipStreamUpdateCaptureDependencies(stream, dependencies, num_dependencies, flags) }
+}
+
 pub(crate) fn is_capturing(
     stream: hipStream_t,
     capture_status: *mut hipStreamCaptureStatus,

@@ -2,12 +2,23 @@ use cuda_types::cuda::{CUerror, CUgraphExecUpdateResult, CUresult, CUresultConst
 use hip_runtime_sys::*;
 use zluda_common::FromCuda;
 
+pub(crate) unsafe fn create(graph: *mut hipGraph_t, flags: ::core::ffi::c_uint) -> hipError_t {
+    hipGraphCreate(graph, flags)
+}
+
 pub(crate) unsafe fn destroy(graph: hipGraph_t) -> hipError_t {
     hipGraphDestroy(graph)
 }
 
 pub(crate) unsafe fn exec_destroy(graph_exec: hipGraphExec_t) -> hipError_t {
     hipGraphExecDestroy(graph_exec)
+}
+
+pub(crate) unsafe fn exec_get_flags(
+    graph_exec: hipGraphExec_t,
+    flags: *mut cuda_types::cuda::cuuint64_t,
+) -> hipError_t {
+    hipGraphExecGetFlags(graph_exec, flags)
 }
 
 pub(crate) fn exec_update_v2(
@@ -66,6 +77,32 @@ pub(crate) unsafe fn get_nodes(
     num_nodes: *mut usize,
 ) -> hipError_t {
     hipGraphGetNodes(graph, nodes, num_nodes)
+}
+
+pub(crate) unsafe fn instantiate(
+    graph_exec: *mut hipGraphExec_t,
+    graph: hipGraph_t,
+    error_node: *mut hipGraphNode_t,
+    log_buffer: *mut ::core::ffi::c_char,
+    buffer_size: usize,
+) -> hipError_t {
+    hipGraphInstantiate(graph_exec, graph, error_node, log_buffer, buffer_size)
+}
+
+// CUDA 11 kept the pre-existing name `cuGraphInstantiate` with the same
+// signature as its `_v2` successor, and cudart still resolves both spellings.
+pub(crate) unsafe fn instantiate_v2(
+    graph_exec: *mut hipGraphExec_t,
+    graph: hipGraph_t,
+    error_node: *mut hipGraphNode_t,
+    log_buffer: *mut ::core::ffi::c_char,
+    buffer_size: usize,
+) -> hipError_t {
+    instantiate(graph_exec, graph, error_node, log_buffer, buffer_size)
+}
+
+pub(crate) unsafe fn upload(graph_exec: hipGraphExec_t, stream: hipStream_t) -> hipError_t {
+    hipGraphUpload(graph_exec, stream)
 }
 
 pub(crate) unsafe fn instantiate_with_flags(
