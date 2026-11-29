@@ -1,0 +1,88 @@
+# Верификация стороннего анализа CUDA-стека ZLUDA/RDNA1 (2026-11-29)
+
+Метод: каждое утверждение проверено изолированным процессом через
+`bench/thirdparty_claims.py --case ...` (abort/AV одного кейса не валит прогон),
+все GPU-команды через `tools/gpu_lock_run.ps1`. Сырые результаты:
+`bench/results/thirdparty_claims.json`, `bench/results/matmul_correctness.json`.
+Git синхронизирован: `rdna1-gfx1010` = fork (0/0), `main` = fork/main.
+
+## 1. Подтверждено (реальные проблемы)
+
+| # | утверждение | проверка | статус |
+|---|---|---|---|
+| 1 | `cublasLtGetVersion` = `todo!()` -> abort | до фикса: exit `-1073740791` (0xC0000409); после фикса: **11000**, `cublasLtGetCudartVersion` = **11080** | **CONFIRMED, ИСПРАВЛЕНО** |
+| 2 | `cudnnGetCudartVersion`/`cudnnGetMaxDeviceVersion` panic-стабы | до фикса: abort обоих; после: **11080 / 8600** | **CONFIRMED, ИСПРАВЛЕНО** |
+| 3 | `cudnnGetLastErrorString` panic/missing | символ отсутствовал в `cudnn64_8.dll`; экспорт+impl добавлены, ctypes-вызов пока AV при записи буфера -> нужен retest скомпилированным вызовом | **CONFIRMED (missing), FIX ЧАСТИЧНО** |
+| 4 | cuDNN8 workspace-size: BAD_PARAM | algo 0..5 -> rc=9 (BAD_PARAM), algo 6/7 -> rc=0 size=0 | **CONFIRMED** |
+| 5 | cuSPARSE: нет CSR/SpMV, функций не хватает | отсутствуют `cusparseSdense2csr`, `cusparseScsrmv`, `cusparseScoo2csr`; есть `cusparseCreateCsr`, `cusparseSpMM`, `cusparseXcoo2csr`, `cusparseSetStream`; 0xC0000139 у слинкованных приложений правдоподобен | **CONFIRMED** |
+| 6 | Класс памяти отсутствует (801) | `cudaMallocManaged`=801, `cudaMallocAsync`=801, `cudaMemset2D`=801, `cudaHostRegister`=801, `cuMemCreate`=801, `cuGraphCreate`=801 | **CONFIRMED** |
+| 7 | `cublasSetMathMode` только DEFAULT | флаги 1/2/4 -> 15 (NOT_SUPPORTED), флаг 3 -> 0 | **CONFIRMED (частично)** |
+| 8 | `torch.linalg.solve/inv` -> CUSOLVER INTERNAL | подтверждено на fp32: `cusolverDnSgetrf` -> CUSOLVER_STATUS_INTERNAL_ERROR | **CONFIRMED** |
+| 9 | SDPA default -> launch failure | подтверждено; math-backend работает | **CONFIRMED** |
+| 10 | teardown-crash процессов (exit code врёт) | `0xC0000409 / 0x80000003` после валидных cuFFT/cuSPARSE результатов, воспроизведено и в агентном флоте | **CONFIRMED** |
+
+## 2. Опровергнуто или уже иначе в текущем форке
+
+| # | утверждение | фактическое поведение |
+|---|---|---|
+| 11 | `torch.fft` -> CUFFT_NOT_SUPPORTED | **работает**, ifft(fft(x)) err 4.8e-7 (починили `cufftXtMakePlanMany/xtExec`) |
+| 12 | `torch.cuda.CUDAGraph` не поддержан | **работает** (capture/instantiate/replay) |
+| 13 | `torch.sparse.mm` ошибка 10 | **работает** COO и CSR, err 0.0 |
+| 14 | `torch.randint` зависает | **работает**, без зависаний |
+| 15 | cuDNN8 conv неработоспособен / NOT_SUPPORTED | raw `cudnnConvolutionForward` (algo 0) -> rc=0, **max_abs_err 0.0** против torch conv; нерабочий только workspace-запрос |
+| 16 | cuDNN8 algo query отдаёт мусор 112/96 | отдаёт валидные algo `[[6,0],[2,0]]` / `[[6,0]]` |
+| 17 | cuBLASLt f16: SUCCESS + релерр 45.8 (silent garbage) | **не воспроизведено**: и ZLUDA-крейт, и вендорный `torch/lib/cublasLt64_11.dll` (544 МБ) вернули `INVALID_VALUE(7)` на нашем вызове; torch-матмулы (fp16/bf16/fp32/addmm/bmm) - **19/19 PASS** vs CPU-эталон (`matmul_correctness.json`). Нужен канонический вызов через `cublasLtMatmulAlgoGetHeuristic` |
+| 18 | torch conv идёт через cudnn64_9, новый путь жив | подтверждено: `cudnn64_8` версия 8907, torch `cudnn.version()=91301` |
+
+## 3. Что исправлено в этом раунде
+
+- `zluda_blaslt/src/impl.rs`: `get_version` -> 11000, `get_cudart_version` -> 11080,
+  `disable_cpu_instructions_set_mask` -> 0 (было `todo!()` -> abort).
+- `zluda_dnn/src/impl.rs`: `get_max_device_version` -> 8600, `get_cudart_version` -> 11080,
+  `get_last_error_string` -> пишет "no error" в буфер (было `todo!()`).
+- `cuda_macros/src/cudnn8.rs`: добавлен экспорт `cudnnGetLastErrorString`.
+- Пересобраны `zluda_blaslt`/`zluda_dnn8`, обновлены DLL-алиасы в `target/release`.
+- Добавлены `bench/thirdparty_claims.py` (изоляция abort'ов) и
+  `bench/matmul_correctness.py` (silent-corruption sweep).
+
+## 4. Новый анализ: куда смотреть и что искать
+
+### P0 - тихая порча данных / несовместимость загрузки
+1. **cuBLASLt f16 silent garbage (главный незакрытый риск).** Нужен канонический
+   тест: `cublasLtMatmulPreferenceCreate` + `cublasLtMatmulAlgoGetHeuristic` ->
+   `cublasLtMatmul` с выбранным algo, сравнение с fp64. Проверить на **обоих**
+   DLL: ZLUDA-крейт и вендорный `torch/lib/cublasLt64_11.dll` (torch грузит
+   вендорный, 544 МБ; он исполняется на ZLUDA-nvcuda - там возможен silent
+   garbage для vLLM/transformers). Если подтвердится - подменять vendor cublasLt
+   на ZLUDA-крейт или отключать Lt в окружении vLLM.
+2. **cuSPARSE: экспорты `cusparseSdense2csr`, `cusparseScsrmv`, `cusparseScoo2csr`**
+   (rocsparse-биндинги уже есть: `rocsparse_sdense2csr/ddense2csr`,
+   `rocsparse_scsrmv/dcsrmv`, `rocsparse_csr2coo`). Чинит 0xC0000139 при старте.
+
+### P1
+3. cuDNN8: workspace-size для algo 0..7 (BAD_PARAM) - вернуть 0/валидный размер;
+   проверить backward; ретест `GetLastErrorString` скомпилированным вызовом.
+4. `cublasSetMathMode`: принимать TF32/FP16-reduced флаги (маппить на rocBLAS/hipBLAS
+   math mode или возвращать SUCCESS) - из-за этого падает
+   `allow_fp16_reduced_precision_reduction`.
+5. Нативные memory API: `cudaMemset2D`->`hipMemset2D`, `cudaMallocManaged`->
+   `hipMallocManaged`, `cudaHostRegister`->`hipHostRegister` (быстрые победы);
+   пулы/VMM (`cudaMallocAsync`, `cuMemCreate`) - сложнее.
+6. `torch.linalg` -> hipsolver/rocsolver маппинг (fp32).
+7. Teardown-crash cuFFT/cuSPARSE: найти глобальный деструктор/статик, нормализовать
+   exit-коды в CI.
+8. SDPA default: держать guard в `zluda_ops.auto`; документировать env для фреймворков.
+
+### P2
+9. `cuGraphCreate` (driver), cooperative launch, texture/surface - не маппятся (801).
+10. cuDNN8 backward AV в MIOpen; проверить на реальном фреймворке (TensorFlow/ONNX).
+
+## 5. Вывод
+
+Сторонний анализ **частично точен**: подтверждены abort-стабы версий cuBLASLt/cuDNN8,
+BAD_PARAM workspace, отсутствующие cuSPARSE-экспорты, error 801 на классах памяти,
+NOT_SUPPORTED у cublasSetMathMode, падения torch.linalg/SDPA и teardown-краши.
+Блок про "torch.fft/CUDAGraph/sparse.mm/randint не работают" **устарел** - в текущем
+форке они работают. Класс "тихо неверный результат cuBLASLt f16" пока **не
+воспроизведён**: torch-матмулы 19/19 точны, прямой вызов Lt возвращает INVALID_VALUE;
+для окончательного вердикта нужен канонический heuristic-вызов (P0).
