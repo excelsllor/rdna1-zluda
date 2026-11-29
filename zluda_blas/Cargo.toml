@@ -14,6 +14,7 @@ zluda_common = { path = "../zluda_common" }
 rocblas-sys = { path = "../ext/rocblas-sys" }
 hip_runtime-sys = { path = "../ext/hip_runtime-sys" }
 zluda_blaslt = { path = "../zluda_blaslt" }
+zluda_solver = { path = "../zluda_solver" }
 libloading = "0.8"
 
 [dev-dependencies]

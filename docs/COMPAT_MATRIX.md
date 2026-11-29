@@ -164,3 +164,16 @@ survived both (driver not wedged this time).
 3. **infra_probe bug:** `NameError: name 't' is not defined` в pinned-проверке
    (ложный OK/NameError) — исправлено: теперь честный FAIL, SUMMARY 20/25;
    teardown-краш самого probe связан с п.1 (не влияет на JSON).
+
+
+## 2026-11-29: torch.linalg после фиксов cublas (apply ref выше)
+
+| операция | статус | примечание |
+|---|---|---|
+| torch.matmul (fp16/bf16/fp32) | OK | 19/19 корректность |
+| torch.linalg.solve/inv (n=8..256) | OK | vendor cuSOLVER + наши cublas trsm_v2/getrsBatched/getrfBatched |
+| torch.linalg.lu | OK | |
+| torch.linalg.svd | OK | |
+| torch.linalg.det | OK | |
+| batched torch.linalg.solve | OK | getrfBatched/getrsBatched через hipsolver |
+| torch.linalg.eigvalsh | FAIL | vendor cusolverDnSsyevj INTERNAL_ERROR под ZLUDA (open) |

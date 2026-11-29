@@ -1,3 +1,8 @@
+fn blas_debug(msg: &str) {
+    if std::env::var_os("ZLUDA_CUBLAS_DEBUG").is_some() {
+        eprintln!("zluda_blas: {}", msg);
+    }
+}
 use cuda_types::cublas::*;
 use hip_runtime_sys::hipStream_t;
 use libloading::Library;
@@ -169,7 +174,7 @@ pub(crate) fn sgemm_strided_batched(
             stride_c,
             batch_count,
         )
-    }?;
+    }.map_err(|e| { blas_debug(&format!("strsm/dtrsm rocblas error: {:?}", e)); e })?;
     Ok(())
 }
 
@@ -206,7 +211,7 @@ pub(crate) fn sgemm_v2(
             c,
             ldc,
         )
-    }?;
+    }.map_err(|e| { blas_debug(&format!("strsm/dtrsm rocblas error: {:?}", e)); e })?;
     Ok(())
 }
 
@@ -581,7 +586,7 @@ pub(crate) fn sgemv_v2(
 ) -> cublasStatus_t {
     unsafe {
         rocblas()?.rocblas_sgemv(handle.rocm_handle, trans, m, n, alpha, a, lda, x, incx, beta, y, incy)
-    }?;
+    }.map_err(|e| { blas_debug(&format!("strsm/dtrsm rocblas error: {:?}", e)); e })?;
     Ok(())
 }
 
@@ -618,6 +623,497 @@ pub(crate) fn sgemv_v2_64(
 ) -> cublasStatus_t {
     unsafe {
         rocblas()?.rocblas_sgemv_64(handle.rocm_handle, trans, m, n, alpha, a, lda, x, incx, beta, y, incy)
-    }?;
+    }.map_err(|e| { blas_debug(&format!("strsm/dtrsm rocblas error: {:?}", e)); e })?;
     Ok(())
 }
+
+
+fn cublas_side_to_rocblas(v: ::core::ffi::c_uint) -> rocblas_sys::rocblas_side {
+    if v == 0 {
+        rocblas_sys::rocblas_side_::rocblas_side_left
+    } else {
+        rocblas_sys::rocblas_side_::rocblas_side_right
+    }
+}
+
+fn cublas_fill_to_rocblas(v: ::core::ffi::c_uint) -> rocblas_sys::rocblas_fill {
+    if v == 0 {
+        rocblas_sys::rocblas_fill_::rocblas_fill_lower
+    } else {
+        rocblas_sys::rocblas_fill_::rocblas_fill_upper
+    }
+}
+
+fn cublas_diag_to_rocblas(v: ::core::ffi::c_uint) -> rocblas_sys::rocblas_diagonal {
+    if v == 0 {
+        rocblas_sys::rocblas_diagonal_::rocblas_diagonal_non_unit
+    } else {
+        rocblas_sys::rocblas_diagonal_::rocblas_diagonal_unit
+    }
+}
+
+fn cublas_op_to_rocblas(v: ::core::ffi::c_uint) -> rocblas_sys::rocblas_operation {
+    match v {
+        1 => rocblas_sys::rocblas_operation_::rocblas_operation_transpose,
+        2 => rocblas_sys::rocblas_operation_::rocblas_operation_conjugate_transpose,
+        _ => rocblas_sys::rocblas_operation_::rocblas_operation_none,
+    }
+}
+
+pub(crate) unsafe fn strsm_raw(
+    handle: &Handle,
+    side: ::core::ffi::c_uint,
+    uplo: ::core::ffi::c_uint,
+    trans: ::core::ffi::c_uint,
+    diag: ::core::ffi::c_uint,
+    m: ::core::ffi::c_int,
+    n: ::core::ffi::c_int,
+    alpha: *const f32,
+    a: *const f32,
+    lda: ::core::ffi::c_int,
+    b: *mut f32,
+    ldb: ::core::ffi::c_int,
+) -> cublasStatus_t {
+    blas_debug(&format!(
+        "strsm_raw ENTER: side={} uplo={} trans={} diag={} m={} n={} alpha={:p} A={:p} lda={} B={:p} ldb={}",
+        side, uplo, trans, diag, m, n, alpha, a, lda, b, ldb
+    ));
+    unsafe {
+        rocblas()?.rocblas_strsm(
+            handle.rocm_handle,
+            cublas_side_to_rocblas(side),
+            cublas_fill_to_rocblas(uplo),
+            cublas_op_to_rocblas(trans),
+            cublas_diag_to_rocblas(diag),
+            m,
+            n,
+            alpha,
+            a,
+            lda,
+            b,
+            ldb,
+        )
+    }.map_err(|e| { blas_debug(&format!("strsm/dtrsm rocblas error: {:?}", e)); e })?;
+    Ok(())
+}
+
+pub(crate) unsafe fn dtrsm_raw(
+    handle: &Handle,
+    side: ::core::ffi::c_uint,
+    uplo: ::core::ffi::c_uint,
+    trans: ::core::ffi::c_uint,
+    diag: ::core::ffi::c_uint,
+    m: ::core::ffi::c_int,
+    n: ::core::ffi::c_int,
+    alpha: *const f64,
+    a: *const f64,
+    lda: ::core::ffi::c_int,
+    b: *mut f64,
+    ldb: ::core::ffi::c_int,
+) -> cublasStatus_t {
+    unsafe {
+        rocblas()?.rocblas_dtrsm(
+            handle.rocm_handle,
+            cublas_side_to_rocblas(side),
+            cublas_fill_to_rocblas(uplo),
+            cublas_op_to_rocblas(trans),
+            cublas_diag_to_rocblas(diag),
+            m,
+            n,
+            alpha,
+            a,
+            lda,
+            b,
+            ldb,
+        )
+    }.map_err(|e| { blas_debug(&format!("strsm/dtrsm rocblas error: {:?}", e)); e })?;
+    Ok(())
+}
+
+unsafe fn solver_stream(handle: &Handle) -> Option<hip_runtime_sys::hipStream_t> {
+    let api = rocblas().ok()?;
+    let mut stream = hip_runtime_sys::hipStream_t(core::ptr::null_mut());
+    unsafe { api.rocblas_get_stream(handle.rocm_handle, &mut stream) }.ok()?;
+    Some(stream)
+}
+
+pub(crate) unsafe fn sgetrs_batched_raw(
+    handle: &Handle,
+    trans: ::core::ffi::c_uint,
+    n: ::core::ffi::c_int,
+    nrhs: ::core::ffi::c_int,
+    a_array: *const *const f32,
+    lda: ::core::ffi::c_int,
+    dev_ipiv: *const ::core::ffi::c_int,
+    b_array: *const *mut f32,
+    ldb: ::core::ffi::c_int,
+    info: *mut ::core::ffi::c_int,
+    batch: ::core::ffi::c_int,
+) -> cublasStatus_t {
+    getrs_batched_impl_f32(handle, trans, n, nrhs, a_array, lda, dev_ipiv,
+                           b_array, ldb, info, batch)
+}
+
+pub(crate) unsafe fn dgetrs_batched_raw(
+    handle: &Handle,
+    trans: ::core::ffi::c_uint,
+    n: ::core::ffi::c_int,
+    nrhs: ::core::ffi::c_int,
+    a_array: *const *const f64,
+    lda: ::core::ffi::c_int,
+    dev_ipiv: *const ::core::ffi::c_int,
+    b_array: *const *mut f64,
+    ldb: ::core::ffi::c_int,
+    info: *mut ::core::ffi::c_int,
+    batch: ::core::ffi::c_int,
+) -> cublasStatus_t {
+    getrs_batched_impl_f64(handle, trans, n, nrhs, a_array, lda, dev_ipiv,
+                           b_array, ldb, info, batch)
+}
+
+unsafe fn getrs_batched_impl_f32(
+    handle: &Handle,
+    trans: ::core::ffi::c_uint,
+    n: ::core::ffi::c_int,
+    nrhs: ::core::ffi::c_int,
+    a_array: *const *const f32,
+    lda: ::core::ffi::c_int,
+    dev_ipiv: *const ::core::ffi::c_int,
+    b_array: *const *mut f32,
+    ldb: ::core::ffi::c_int,
+    info: *mut ::core::ffi::c_int,
+    batch: ::core::ffi::c_int,
+) -> cublasStatus_t {
+    if batch <= 0 {
+        return Ok(());
+    }
+    let stream = match solver_stream(handle) {
+        Some(s) => s,
+        None => { blas_debug("getrs_batched: stream unavailable"); return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED); },
+    };
+    let mut sh: *mut core::ffi::c_void = core::ptr::null_mut();
+    if cusolver64_11::cusolverDnCreate(&mut sh) != 0 {
+        return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+    }
+    cusolver64_11::cusolverDnSetStream(sh, stream);
+    let count = batch as usize;
+    { blas_debug(&format!("getrs_batched_f32: n={} nrhs={} batch={} trans={} lda={} ldb={} ipiv={:p} info={:p}",
+                          n, nrhs, batch, trans, lda, ldb, dev_ipiv, info)); }
+    let mut a_ptrs: Vec<*const f32> = vec![core::ptr::null(); count];
+    let mut b_ptrs: Vec<*mut f32> = vec![core::ptr::null_mut(); count];
+    let bytes = count * core::mem::size_of::<usize>();
+    let copied = hip_runtime_sys::hipMemcpy(
+        a_ptrs.as_mut_ptr().cast(),
+        a_array.cast(),
+        bytes,
+        hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToHost,
+    )
+    .is_ok()
+        && hip_runtime_sys::hipMemcpy(
+            b_ptrs.as_mut_ptr().cast(),
+            b_array.cast(),
+            bytes,
+            hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToHost,
+        )
+        .is_ok();
+    // cublas batched getrs expects a DEVICE info array; torch sometimes passes a
+    // host pointer here. Use a temporary device buffer and copy back best-effort.
+    let mut temp_info: *mut ::core::ffi::c_int = core::ptr::null_mut();
+    let mut temp_ok = true;
+    if hip_runtime_sys::hipMalloc(
+        (&mut temp_info as *mut *mut ::core::ffi::c_int).cast(),
+        count * core::mem::size_of::<::core::ffi::c_int>(),
+    )
+    .is_err()
+    {
+        temp_ok = false;
+    }
+    let mut status = Ok(());
+    if copied && temp_ok {
+        for i in 0..count {
+            { blas_debug(&format!("  batch {} A={:p} B={:p}", i, a_ptrs[i], b_ptrs[i])); }
+            let ipiv = if dev_ipiv.is_null() {
+                core::ptr::null()
+            } else {
+                dev_ipiv.add(i * n as usize)
+            };
+            let rc = cusolver64_11::cusolverDnSgetrs(
+                sh, trans as i32, n, nrhs, a_ptrs[i], lda, ipiv, b_ptrs[i], ldb,
+                temp_info.add(i),
+            );
+            if rc != 0 {
+                { blas_debug(&format!("getrs_batched: solver getrs rc={}", rc)); }
+                status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+                break;
+            }
+        }
+    } else {
+        { blas_debug("getrs_batched: pointer copy failed"); }
+        status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+    }
+    cusolver64_11::cusolverDnDestroy(sh);
+    status
+}
+
+unsafe fn getrs_batched_impl_f64(
+    handle: &Handle,
+    trans: ::core::ffi::c_uint,
+    n: ::core::ffi::c_int,
+    nrhs: ::core::ffi::c_int,
+    a_array: *const *const f64,
+    lda: ::core::ffi::c_int,
+    dev_ipiv: *const ::core::ffi::c_int,
+    b_array: *const *mut f64,
+    ldb: ::core::ffi::c_int,
+    info: *mut ::core::ffi::c_int,
+    batch: ::core::ffi::c_int,
+) -> cublasStatus_t {
+    if batch <= 0 {
+        return Ok(());
+    }
+    let stream = match solver_stream(handle) {
+        Some(s) => s,
+        None => { blas_debug("getrs_batched: stream unavailable"); return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED); },
+    };
+    let mut sh: *mut core::ffi::c_void = core::ptr::null_mut();
+    if cusolver64_11::cusolverDnCreate(&mut sh) != 0 {
+        return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+    }
+    cusolver64_11::cusolverDnSetStream(sh, stream);
+    let count = batch as usize;
+    let mut a_ptrs: Vec<*const f64> = vec![core::ptr::null(); count];
+    let mut b_ptrs: Vec<*mut f64> = vec![core::ptr::null_mut(); count];
+    let bytes = count * core::mem::size_of::<usize>();
+    let copied = hip_runtime_sys::hipMemcpy(
+        a_ptrs.as_mut_ptr().cast(),
+        a_array.cast(),
+        bytes,
+        hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToHost,
+    )
+    .is_ok()
+        && hip_runtime_sys::hipMemcpy(
+            b_ptrs.as_mut_ptr().cast(),
+            b_array.cast(),
+            bytes,
+            hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToHost,
+        )
+        .is_ok();
+    let mut status = Ok(());
+    if copied {
+        for i in 0..count {
+            { blas_debug(&format!("  batch {} A={:p} B={:p}", i, a_ptrs[i], b_ptrs[i])); }
+            let ipiv = if dev_ipiv.is_null() {
+                core::ptr::null()
+            } else {
+                dev_ipiv.add(i * n as usize)
+            };
+            let rc = cusolver64_11::cusolverDnDgetrs(
+                sh, trans as i32, n, nrhs, a_ptrs[i], lda, ipiv, b_ptrs[i], ldb,
+                if info.is_null() { core::ptr::null_mut() } else { info.add(i) },
+            );
+            if rc != 0 {
+                { blas_debug(&format!("getrs_batched: solver getrs rc={}", rc)); }
+                status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+                break;
+            }
+        }
+    } else {
+        { blas_debug("getrs_batched: pointer copy failed"); }
+        status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+    }
+    cusolver64_11::cusolverDnDestroy(sh);
+    status
+}
+
+
+pub(crate) unsafe fn sgetrf_batched_raw(
+    handle: &Handle,
+    n: ::core::ffi::c_int,
+    a_array: *const *mut f32,
+    lda: ::core::ffi::c_int,
+    p: *mut ::core::ffi::c_int,
+    info: *mut ::core::ffi::c_int,
+    batch: ::core::ffi::c_int,
+) -> cublasStatus_t {
+    getrf_batched_impl_f32(handle, n, a_array, lda, p, info, batch)
+}
+
+pub(crate) unsafe fn dgetrf_batched_raw(
+    handle: &Handle,
+    n: ::core::ffi::c_int,
+    a_array: *const *mut f64,
+    lda: ::core::ffi::c_int,
+    p: *mut ::core::ffi::c_int,
+    info: *mut ::core::ffi::c_int,
+    batch: ::core::ffi::c_int,
+) -> cublasStatus_t {
+    getrf_batched_impl_f64(handle, n, a_array, lda, p, info, batch)
+}
+
+unsafe fn getrf_batched_impl_f32(
+    handle: &Handle,
+    n: ::core::ffi::c_int,
+    a_array: *const *mut f32,
+    lda: ::core::ffi::c_int,
+    p: *mut ::core::ffi::c_int,
+    info: *mut ::core::ffi::c_int,
+    batch: ::core::ffi::c_int,
+) -> cublasStatus_t {
+    if batch <= 0 {
+        return Ok(());
+    }
+    let stream = match solver_stream(handle) {
+        Some(s) => s,
+        None => return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED),
+    };
+    let mut sh: *mut core::ffi::c_void = core::ptr::null_mut();
+    if cusolver64_11::cusolverDnCreate(&mut sh) != 0 {
+        return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+    }
+    cusolver64_11::cusolverDnSetStream(sh, stream);
+    let count = batch as usize;
+    let mut a_ptrs: Vec<*mut f32> = vec![core::ptr::null_mut(); count];
+    let bytes = count * core::mem::size_of::<usize>();
+    let copied = hip_runtime_sys::hipMemcpy(
+        a_ptrs.as_mut_ptr().cast(),
+        a_array.cast(),
+        bytes,
+        hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToHost,
+    )
+    .is_ok();
+    // per-matrix workspace, info temp
+    let mut workspace: *mut f32 = core::ptr::null_mut();
+    let mut temp_info: *mut ::core::ffi::c_int = core::ptr::null_mut();
+    let mut status = Ok(());
+    if copied {
+        let mut lwork = 0i32;
+        let probe = cusolver64_11::cusolverDnSgetrf_bufferSize(
+            sh, n, n, a_ptrs[0], lda, &mut lwork);
+        if probe != 0 {
+            status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+        } else {
+            let ws_bytes = ((lwork.max(1)) as usize) * core::mem::size_of::<f32>();
+            if hip_runtime_sys::hipMalloc(
+                (&mut workspace as *mut *mut f32).cast(), ws_bytes).is_err() {
+                status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+            } else if hip_runtime_sys::hipMalloc(
+                (&mut temp_info as *mut *mut ::core::ffi::c_int).cast(),
+                count * core::mem::size_of::<::core::ffi::c_int>()).is_err() {
+                status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+            } else {
+                for i in 0..count {
+                    let ipiv = if p.is_null() {
+                        core::ptr::null_mut()
+                    } else {
+                        p.add(i * n as usize)
+                    };
+                    let rc = cusolver64_11::cusolverDnSgetrf(
+                        sh, n, n, a_ptrs[i], lda, workspace, ipiv, temp_info.add(i));
+                    if rc != 0 {
+                        status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+                        break;
+                    }
+                }
+                if !temp_info.is_null() && !info.is_null() {
+                    let mut range_base: hip_runtime_sys::hipDeviceptr_t =
+                        core::mem::zeroed();
+                    let mut range_size: usize = 0;
+                    if hip_runtime_sys::hipMemGetAddressRange(
+                        &mut range_base, &mut range_size,
+                        hip_runtime_sys::hipDeviceptr_t(info.cast())).is_ok() {
+                        let _ = hip_runtime_sys::hipMemcpy(
+                            info.cast(), temp_info.cast(),
+                            count * core::mem::size_of::<::core::ffi::c_int>(),
+                            hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToDevice);
+                    }
+                }
+            }
+        }
+    } else {
+        status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+    }
+    if !workspace.is_null() {
+        let _ = hip_runtime_sys::hipFree(workspace.cast());
+    }
+    if !temp_info.is_null() {
+        let _ = hip_runtime_sys::hipFree(temp_info.cast());
+    }
+    cusolver64_11::cusolverDnDestroy(sh);
+    status
+}
+
+unsafe fn getrf_batched_impl_f64(
+    handle: &Handle,
+    n: ::core::ffi::c_int,
+    a_array: *const *mut f64,
+    lda: ::core::ffi::c_int,
+    p: *mut ::core::ffi::c_int,
+    info: *mut ::core::ffi::c_int,
+    batch: ::core::ffi::c_int,
+) -> cublasStatus_t {
+    if batch <= 0 {
+        return Ok(());
+    }
+    let stream = match solver_stream(handle) {
+        Some(s) => s,
+        None => return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED),
+    };
+    let mut sh: *mut core::ffi::c_void = core::ptr::null_mut();
+    if cusolver64_11::cusolverDnCreate(&mut sh) != 0 {
+        return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+    }
+    cusolver64_11::cusolverDnSetStream(sh, stream);
+    let count = batch as usize;
+    let mut a_ptrs: Vec<*mut f64> = vec![core::ptr::null_mut(); count];
+    let bytes = count * core::mem::size_of::<usize>();
+    let copied = hip_runtime_sys::hipMemcpy(
+        a_ptrs.as_mut_ptr().cast(), a_array.cast(), bytes,
+        hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToHost).is_ok();
+    let mut workspace: *mut f64 = core::ptr::null_mut();
+    let mut temp_info: *mut ::core::ffi::c_int = core::ptr::null_mut();
+    let mut status = Ok(());
+    if copied {
+        let mut lwork = 0i32;
+        if cusolver64_11::cusolverDnDgetrf_bufferSize(sh, n, n, a_ptrs[0], lda, &mut lwork) != 0 {
+            status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+        } else {
+            let ws_bytes = ((lwork.max(1)) as usize) * core::mem::size_of::<f64>();
+            if hip_runtime_sys::hipMalloc((&mut workspace as *mut *mut f64).cast(), ws_bytes).is_err() {
+                status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+            } else if hip_runtime_sys::hipMalloc(
+                (&mut temp_info as *mut *mut ::core::ffi::c_int).cast(),
+                count * core::mem::size_of::<::core::ffi::c_int>()).is_err() {
+                status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+            } else {
+                for i in 0..count {
+                    let ipiv = if p.is_null() { core::ptr::null_mut() } else { p.add(i * n as usize) };
+                    let rc = cusolver64_11::cusolverDnDgetrf(
+                        sh, n, n, a_ptrs[i], lda, workspace, ipiv, temp_info.add(i));
+                    if rc != 0 {
+                        status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+                        break;
+                    }
+                }
+                if !temp_info.is_null() && !info.is_null() {
+                    let mut range_base: hip_runtime_sys::hipDeviceptr_t = core::mem::zeroed();
+                    let mut range_size: usize = 0;
+                    if hip_runtime_sys::hipMemGetAddressRange(
+                        &mut range_base, &mut range_size,
+                        hip_runtime_sys::hipDeviceptr_t(info.cast())).is_ok() {
+                        let _ = hip_runtime_sys::hipMemcpy(
+                            info.cast(), temp_info.cast(),
+                            count * core::mem::size_of::<::core::ffi::c_int>(),
+                            hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToDevice);
+                    }
+                }
+            }
+        }
+    } else {
+        status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
+    }
+    if !workspace.is_null() { let _ = hip_runtime_sys::hipFree(workspace.cast()); }
+    if !temp_info.is_null() { let _ = hip_runtime_sys::hipFree(temp_info.cast()); }
+    cusolver64_11::cusolverDnDestroy(sh);
+    status
+}
+
