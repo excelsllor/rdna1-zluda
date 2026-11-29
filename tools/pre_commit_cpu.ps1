@@ -37,6 +37,14 @@ except Exception as exc:
     print("gptq_selftest FAIL:", type(exc).__name__, exc)
     ok = False
 try:
+    from zluda_ops.quant_loader import loader_selftest
+    r2 = loader_selftest()
+    print("loader_selftest:", r2)
+    ok = ok and r2["gptq_err"] < 1e-3 and r2["awq_err"] < 1e-3
+except Exception as exc:
+    print("loader_selftest FAIL:", type(exc).__name__, exc)
+    ok = False
+try:
     import zluda_ops.auto as a
     i1 = a.installed()
     u = a.uninstall()

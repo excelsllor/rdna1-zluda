@@ -84,7 +84,22 @@ caching allocator adds ~0.04 ms per 256 MB allocation); for steady-state decode
 with reuse there is no benefit in switching. Use torch allocations everywhere;
 direct hipMalloc only makes sense to bypass torch for one-off huge buffers.
 
-## 1b. Added later (2026-11-28): GPTQ/AWQ import scaffolding
+## 1b. Added later (2026-11-28/29): GPTQ/AWQ import + checkpoint loader
+
+`zluda_ops/quant.py` has `unpack_gptq_int4` / `unpack_awq_int4` (round-trip
+6e-5) and `zluda_ops/quant_loader.py` has a working checkpoint loader
+(`load_gptq_state_dict` / `load_awq_state_dict`, groupwise scales/qzeros,
+act-order g_idx, AWQ interleave; `loader_selftest` 6e-5). A real 7B int4
+checkpoint is still needed to validate the end-to-end path (no 7B assets on
+this machine); import only saves VRAM, it does not accelerate GEMM on RDNA1.
+
+## 1c. Multi-row GEMV (2026-11-29)
+
+`gemv.linear` pads non-power-of-two M (3..15) to the next power of two and uses
+the Triton kernel only for K>=4096 matrices (down_proj), where it is ~2x faster
+than rocBLAS; other shapes fall back to rocBLAS (returns None). Validated by
+`bench/gemv_multirow.py`: PASS, 18 cases, err <=0.008.
+
 
 `zluda_ops/quant.py` now provides `unpack_gptq_int4` and `unpack_awq_int4`
 (layouts follow vLLM's reference `pack_rows`/`pack_cols`/`awq_pack` helpers and
