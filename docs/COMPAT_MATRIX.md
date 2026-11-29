@@ -177,3 +177,11 @@ survived both (driver not wedged this time).
 | torch.linalg.det | OK | |
 | batched torch.linalg.solve | OK | getrfBatched/getrsBatched через hipsolver |
 | torch.linalg.eigvalsh | FAIL | vendor cusolverDnSsyevj INTERNAL_ERROR под ZLUDA (open) |
+
+
+## 2026-11-29: CUDA graphs - итог
+
+Capture/replay работает полноценно (multi-kernel, rocBLAS+Triton, полный
+decode-шаг). Скорость декода 0.5B/1k ctx: eager 44.2 ток/с, graph replay
+91.9 ток/с, graph+fused 115.8 ток/с; end-to-end graph generate 72.6/90.4 ток/с,
+токены 8/8 совпадают с eager. Детали: docs/CUDA_GRAPHS_ZLUDA.md.
