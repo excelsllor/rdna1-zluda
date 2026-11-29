@@ -2224,10 +2224,10 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..c29548de46abb13a2f5e85eb6503c8f598574d8c
+index 0000000000000000000000000000000000000000..45b3dd7508d621fbf66780f5d39340a59b63254e
 --- /dev/null
 +++ b/ROADMAP.md
-@@ -0,0 +1,712 @@
+@@ -0,0 +1,713 @@
 +# Roadmap — ZLUDA on gfx1010 (Radeon RX 5700 XT)
 +
 +Status: ZLUDA v7-preview.21 builds and runs on gfx1010 with a unified ROCm 10.1
@@ -2251,6 +2251,7 @@ index 0000000000000000000000000000000000000000..c29548de46abb13a2f5e85eb6503c8f5
 +llama.cpp-эксперименты 29.11: FA=1 падает на cudaFuncSetAttribute (named symbol not found, fattn-mma-f16.cuh:2252); Q4_K_M с GGML_CUDA_FORCE_CUBLAS=1 виснет на загрузке (watchdog убил, драйвер жив) — рабочий путь по-прежнему F16, -fa 0.\n- **2026-11-29 - агентный тест-флот (5 тестеров + верификатор):** 127 PASS / 7 FAIL; отчёт docs/AGENT_TEST_REPORT_2026-11-29.md, артефакты bench/results/agent-tests-20261129/. Покрыто: инфраструктура (гейт PASS, safe-run, pre-commit), CUDA runtime (10/11; probe 20/25 после фикса pinned-бага), CUDA-библиотеки (39/39), ядра/шимы/квант (50/50), движки (llama.cpp F16/F32 OK, FA=1/Q4 нет; ComfyUI startup OK). Новые находки: cuFFT/cuSPARSE teardown-crash (exit code ненадёжен), pinned root-cause (cudart memoryType=3, cudaHostGetFlags=801), probe-баг исправлен.
 +- **2026-11-29 - верификация стороннего анализа CUDA-стека:** подтверждены abort-стабы версий cuBLASLt (GetVersion/GetCudartVersion) и cuDNN8 (GetCudartVersion/GetMaxDeviceVersion) - ИСПРАВЛЕНО (11000/11080/8600); cuDNN8 workspace BAD_PARAM (algo 0..5), отсутствующие экспорты cuSPARSE (sdense2csr/scsrmv/scoo2csr), error 801 на классах памяти, cublasSetMathMode только DEFAULT, torch.linalg/SDPA падения, teardown-crash cuFFT/cuSPARSE. Устаревшие пункты (torch.fft/CUDAGraph/sparse.mm/randint) опровергнуты. Silent-garbage cuBLASLt f16 не воспроизведён (torch-матмулы 19/19 точны) - нужен канонический heuristic-вызов. Отчёт: docs/THIRD_PARTY_AUDIT_VERIFICATION.md.
 +- **2026-11-29 (round 2) - фиксы по стороннему анализу:** cublas math modes все rc=0, cublasGetCudartVersion=11080, xerbla no-op; cuBLASLt version-стабы (11000/11080/0); cuDNN8 workspace-size для algo 0..7 rc=0 (size 0); cuSPARSE экспорты sdense2csr/scsrmv/scoo2csr + реальный SpMV (err 0.0); нативные memory API (cudaMallocManaged/Async/Memset2D/HostRegister) rc=0; cuGraphCreate через hipGraphCreate rc=0. Осталось: VMM/cuMemCreate 801, cuSOLVER/hipsolver, teardown-crash cuFFT/cuSPARSE, canonical cuBLASLt silent-garbage test, coop/texture/cudnn8 backward. Docs: docs/THIRD_PARTY_AUDIT_VERIFICATION.md §6.
++- **2026-11-29 - cuBLASLt canonical + teardown-crash:** канонический тест `bench/cublaslt_canonical.py` (preference -> heuristic -> matmul) показал **6/6 корректных результатов** на ZLUDA-алиасе и вендорном cublasLt64_11 (relerr 1e-4..2e-3) — silent-garbage НЕ подтверждён; ранние INVALID_VALUE были из-за неполного вызова. Teardown-краш cuFFT/cuSPARSE локализован: vendor DLL detach (ucrtbase/BEX64), не DllMain ZLUDA; обход `zluda_ops.exit.hard_exit` + нормализация кодов в гейте; root fix - за вендорными DLL/заменой на ZLUDA-крейты. См. §8 отчёта.
 +Закрыто 29.11 (вечер): fused QKV+RoPE+KV-append валидирован — GraphDecoder с `fused_attention=True` даёт 11.28 -> 8.99 ms/tok (88.7 -> 111.2 tok/s, 1.25x), logits err 0.0215 (prefill 0.0); опция встроена в GraphDecoder, артефакт в bench/results.\nЗакрыто 29.11: multi-row GEMV M=3..15 (down_proj ~2x rocBLAS, остальное fallback; bench/gemv_multirow.py PASS 18 кейсов), загрузчик GPTQ/AWQ-чекпойнта (quant_loader.py, loader_selftest 6e-5, в pre-commit), multirow-бенч.\nЗакрыто вечером 28.11: P0 safe-run (`tools/safe-run.ps1`, `tools/doctor.ps1`; preflight+watchdog проверены end-to-end), CPU pre-commit (`tools/pre_commit_cpu.ps1` + хук, PASS), GPU-гейт без --update (36 проверок, 0 регрессий, PASS), фикс багов watchdog и rematrix-пайплайна; доки приведены к артефактам. Осталось: llama.cpp FA/MMQ-эксперименты, torch.compile decode, проводка fused QKV/GQA, ComfyUI e2e, MIOpen RNN, загрузчик GPTQ/AWQ, телеметрия/профайлер.\nДополнительно сделано: GPTQ/AWQ-распаковка (`unpack_gptq_int4`/`unpack_awq_int4`, selftest 6e-5), GPU-CI (`bench/regression_gate.py` + `tools/run_gpu_ci.ps1`, PASS, baseline 10 метрик), HIP-GEMV harness (`bench/hip_gemv_proto.py`), метка «sdpa (fast off)» в rematrix.
 +Топ-приоритеты из аудита: P0 стабилизация драйвера/safe-run;
 +P1 llama.cpp FA/MMQ, torch.compile decode, проводка fused QKV/GQA,
@@ -5076,6 +5077,172 @@ index 0000000000000000000000000000000000000000..da17e325af29213751f39922122e1108
 +    save_report("conv_fp16", {"rows": rows, "blocks": blocks})
 +    wins = sum(1 for r in rows if r["fwd_speedup"] > 1.0)
 +    print(f"cast path faster on {wins}/{len(rows)} shapes (fwd)", flush=True)
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/bench/cublaslt_canonical.py b/bench/cublaslt_canonical.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..c3cb5a3909181e5412f87dce8018004f00fd0bcb
+--- /dev/null
++++ b/bench/cublaslt_canonical.py
+@@ -0,0 +1,160 @@
++"""Canonical cuBLASLt test: descriptors -> heuristic -> matmul -> compare.
++
++The third-party report claims cuBLASLt f16 silently returns SUCCESS with garbage
++(relerr 45.8) under ZLUDA. Earlier ad-hoc calls returned INVALID_VALUE(7), so we
++now use the canonical sequence (heuristic-selected algorithm, explicit workspace)
++and test BOTH DLLs: the ZLUDA crate alias and the 544 MB NVIDIA vendor DLL that
++torch loads from torch/lib.
++
++Run under run-zluda.cmd. Prints SUMMARY and saves
++bench/results/cublaslt_canonical.json.
++"""
++
++import ctypes
++import json
++import os
++import sys
++from pathlib import Path
++
++import torch
++
++HERE = Path(__file__).resolve().parents[1]
++OUT = HERE / "bench" / "results" / "cublaslt_canonical.json"
++
++CUDA_R_16F = 2
++CUDA_R_32F = 0
++CUBLAS_COMPUTE_16F = 64
++CUBLAS_COMPUTE_32F = 68
++PREF_MAX_WS = 0  # CUBLASLT_MATMUL_PREF_MAX_WORKSPACE_BYTES
++
++
++class Lt:
++    def __init__(self, dll_path):
++        self.path = dll_path
++        self.lib = ctypes.WinDLL(dll_path)
++
++    def fn(self, name, restype=ctypes.c_int):
++        f = getattr(self.lib, name)
++        f.restype = restype
++        return f
++
++
++def run_case(dll_name, dll_path, dtype_name, compute, scale_type, in_type):
++    """Return dict with rc/err for one (dll, dtype, compute) combination."""
++    res = {"dll": dll_name, "dtype": dtype_name, "compute": compute,
++           "path": dll_path}
++    try:
++        L = Lt(dll_path)
++        handle = ctypes.c_void_p()
++        rc = L.fn("cublasLtCreate")(ctypes.byref(handle))
++        res["rc_create"] = rc
++        if rc != 0:
++            return res
++
++        M = N = K = 64
++        dt = torch.float16 if dtype_name == "fp16" else torch.float32
++        A = (torch.randn(M, K, dtype=dt) * 0.1)
++        B = (torch.randn(K, N, dtype=dt) * 0.1)
++        # column-major device buffers
++        A_buf = A.t().contiguous().cuda()
++        B_buf = B.t().contiguous().cuda()
++        C_buf = torch.zeros((N, M), device="cuda", dtype=dt).t().contiguous()
++        C_buf.zero_()
++        ref = (A.double() @ B.double()).cuda()
++
++        desc = ctypes.c_void_p()
++        rc_desc = L.fn("cublasLtMatmulDescCreate")(ctypes.byref(desc), compute,
++                                                  scale_type)
++        ad = ctypes.c_void_p(); bd = ctypes.c_void_p(); cd = ctypes.c_void_p()
++        rc_a = L.fn("cublasLtMatrixLayoutCreate")(ctypes.byref(ad), in_type,
++                                                  M, K, M)
++        rc_b = L.fn("cublasLtMatrixLayoutCreate")(ctypes.byref(bd), in_type,
++                                                  K, N, K)
++        rc_c = L.fn("cublasLtMatrixLayoutCreate")(ctypes.byref(cd), in_type,
++                                                  M, N, M)
++        res.update({"rc_desc": rc_desc, "rc_layouts": [rc_a, rc_b, rc_c]})
++
++        alpha = (ctypes.c_float(1.0) if scale_type == CUDA_R_32F
++                 else ctypes.c_uint16(0x3C00))
++        beta = (ctypes.c_float(0.0) if scale_type == CUDA_R_32F
++                else ctypes.c_uint16(0x0000))
++
++        # canonical: preference + heuristic algorithm
++        pref = ctypes.c_void_p()
++        rc_pref = L.fn("cublasLtMatmulPreferenceCreate")(ctypes.byref(pref))
++        ws = ctypes.c_size_t(32 * 1024 * 1024)
++        rc_set = L.fn("cublasLtMatmulPreferenceSetAttribute")(
++            pref, PREF_MAX_WS, ctypes.byref(ws), ctypes.sizeof(ws))
++        # cublasLtMatmulHeuristicResult_t: keep a generous opaque buffer and read
++        # the workspace size conservatively (0 when uncertain).
++        class Heur(ctypes.Structure):
++            _fields_ = [("opaque", ctypes.c_uint8 * 256)]
++
++        heur = Heur()
++        returned = ctypes.c_int(0)
++        rc_heur = L.fn("cublasLtMatmulAlgoGetHeuristic")(
++            handle, desc, ad, bd, cd, cd, pref, 1, ctypes.byref(heur),
++            ctypes.byref(returned))
++        res.update({"rc_pref": rc_pref, "rc_pref_set": rc_set,
++                    "rc_heur": rc_heur, "returned": returned.value})
++        if rc_heur != 0 or returned.value < 1:
++            return res
++
++        matmul = L.fn("cublasLtMatmul")
++        ws_bytes = 32 * 1024 * 1024
++        workspace = torch.empty(ws_bytes, device="cuda", dtype=torch.uint8)
++        rc_mm = matmul(handle, desc, ctypes.byref(alpha),
++                       ctypes.c_void_p(A_buf.data_ptr()), ad,
++                       ctypes.c_void_p(B_buf.data_ptr()), bd,
++                       ctypes.byref(beta),
++                       ctypes.c_void_p(C_buf.data_ptr()), cd,
++                       ctypes.c_void_p(C_buf.data_ptr()), cd,
++                       ctypes.byref(heur), ctypes.c_void_p(workspace.data_ptr()),
++                       ws_bytes, ctypes.c_void_p(0))
++        torch.cuda.synchronize()
++        got = C_buf.t().double()
++        rel = float((got - ref).abs().max() / (ref.abs().max() + 1e-12))
++        res.update({"rc_matmul": rc_mm, "relerr": round(rel, 5),
++                    "max_abs": round(float((got - ref).abs().max()), 5),
++                    "finite": bool(torch.isfinite(got).all())})
++    except Exception as exc:  # noqa: BLE001
++        res["error"] = f"{type(exc).__name__}: {str(exc)[:200]}"
++    return res
++
++
++def main():
++    torch.cuda.set_per_process_memory_fraction(0.6)
++    vendor = os.path.join(os.path.dirname(torch.__file__), "lib",
++                          "cublasLt64_11.dll")
++    targets = [("zluda-alias", "cublasLt64_11.dll")]
++    if os.path.exists(vendor):
++        targets.append(("nvidia-vendor-544mb", vendor))
++    rows = []
++    for name, path in targets:
++        for dt in ("fp16", "fp32"):
++            if dt == "fp16":
++                variants = [("f16c16", CUBLAS_COMPUTE_16F, CUDA_R_16F, CUDA_R_16F),
++                            ("f16c32", CUBLAS_COMPUTE_32F, CUDA_R_32F, CUDA_R_16F)]
++            else:
++                variants = [("f32c32", CUBLAS_COMPUTE_32F, CUDA_R_32F, CUDA_R_32F)]
++            for tag, compute, scale, in_type in variants:
++                row = run_case(name, path, dt, compute, scale, in_type)
++                row["variant"] = tag
++                rows.append(row)
++                print(json.dumps(row, default=str), flush=True)
++    bad = [r for r in rows if r.get("rc_matmul") == 0 and r.get("relerr", 1) > 0.05]
++    ok = [r for r in rows if r.get("rc_matmul") == 0 and r.get("relerr", 1) <= 0.05]
++    verdict = ("SILENT_GARBAGE" if bad else
++               ("OK" if ok and len(ok) == len([r for r in rows
++                                               if "rc_matmul" in r]) else "INCONCLUSIVE"))
++    print(f"SUMMARY {verdict}: silent_garbage={len(bad)} ok={len(ok)} "
++          f"cases={len(rows)}", flush=True)
++    OUT.write_text(json.dumps({"rows": rows, "verdict": verdict,
++                               "silent_bad": len(bad), "ok": len(ok)}, indent=1),
++                   encoding="utf-8")
++    print("report:", OUT, flush=True)
 +    return 0
 +
 +
@@ -9445,10 +9612,10 @@ index 0000000000000000000000000000000000000000..23d7a589bcba6d7f28e1fb3a64a98624
 +
 diff --git a/bench/regression_gate.py b/bench/regression_gate.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..7580b30a677d42373e2167adf24f34ca2c70dd72
+index 0000000000000000000000000000000000000000..b7fc9cb6a9d1095a02677e5abd6d4a252fef3656
 --- /dev/null
 +++ b/bench/regression_gate.py
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,160 @@
 +"""GPU regression gate for the ZLUDA/RDNA1 stack (audit item P1).
 +
 +Runs the existing GPU suites, checks every check is OK and that the measured
@@ -9533,10 +9700,23 @@ index 0000000000000000000000000000000000000000..7580b30a677d42373e2167adf24f34ca
 +    checks = {}
 +    name_prefix = {"phase2_kernels.py": "p2", "shim_smoke.py": "shim",
 +                   "train_suite.py": "train"}
++    # Known ZLUDA teardown crash: after cuFFT/cuSPARSE the vendor DLL detach
++    # aborts (0xC0000409 / 0x80000003) even when the workload printed a valid
++    # SUMMARY. Accept it only when the run clearly reported success.
++    TEARDOWN_CODES = {-1073740791, -2147483645}  # 0xC0000409, 0x80000003
 +    for r in runs:
-+        print(f"[gate] {r['script']}: rc={r['rc']} {r.get('summary')}", flush=True)
-+        if r["rc"] != 0:
-+            failures.append(f"{r['script']} exited {r['rc']}")
++        rc = r["rc"]
++        out = r.get("out") or ""
++        normalized = (rc in TEARDOWN_CODES
++                      and ("SUMMARY PASS" in out or "SUMMARY 9/9" in out
++                           or "SUMMARY 4/4" in out or "SUMMARY 7/7" in out
++                           or all(x.startswith("OK") for x in out.splitlines()
++                                  if x.startswith(("OK ", "FAIL ")))))
++        print(f"[gate] {r['script']}: rc={rc}"
++              f"{' (teardown-crash normalised)' if normalized and rc else ''} "
++              f"{r.get('summary')}", flush=True)
++        if rc != 0 and not normalized:
++            failures.append(f"{r['script']} exited {rc}")
 +        prefix = name_prefix.get(r["script"], r["script"])
 +        for line in (r.get("out") or "").splitlines():
 +            line = line.strip()
@@ -15335,6 +15515,152 @@ index 0000000000000000000000000000000000000000..0347ef4cb83812cfa0ad1a9845970310
 +      }
 +    }
 +  }
++}
+\ No newline at end of file
+diff --git a/bench/results/cublaslt_canonical.json b/bench/results/cublaslt_canonical.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..9345bd7f068ed460f4bfb7a2b5a09d0b83ef5890
+--- /dev/null
++++ b/bench/results/cublaslt_canonical.json
+@@ -0,0 +1,139 @@
++{
++ "rows": [
++  {
++   "dll": "zluda-alias",
++   "dtype": "fp16",
++   "compute": 64,
++   "path": "cublasLt64_11.dll",
++   "rc_create": 0,
++   "rc_desc": 0,
++   "rc_layouts": [
++    0,
++    0,
++    0
++   ],
++   "rc_pref": 0,
++   "rc_pref_set": 0,
++   "rc_heur": 0,
++   "returned": 1,
++   "rc_matmul": 0,
++   "relerr": 0.002,
++   "max_abs": 0.00067,
++   "finite": true,
++   "variant": "f16c16"
++  },
++  {
++   "dll": "zluda-alias",
++   "dtype": "fp16",
++   "compute": 68,
++   "path": "cublasLt64_11.dll",
++   "rc_create": 0,
++   "rc_desc": 0,
++   "rc_layouts": [
++    0,
++    0,
++    0
++   ],
++   "rc_pref": 0,
++   "rc_pref_set": 0,
++   "rc_heur": 0,
++   "returned": 1,
++   "rc_matmul": 0,
++   "relerr": 0.00034,
++   "max_abs": 0.0001,
++   "finite": true,
++   "variant": "f16c32"
++  },
++  {
++   "dll": "zluda-alias",
++   "dtype": "fp32",
++   "compute": 68,
++   "path": "cublasLt64_11.dll",
++   "rc_create": 0,
++   "rc_desc": 0,
++   "rc_layouts": [
++    0,
++    0,
++    0
++   ],
++   "rc_pref": 0,
++   "rc_pref_set": 0,
++   "rc_heur": 0,
++   "returned": 1,
++   "rc_matmul": 0,
++   "relerr": 0.0,
++   "max_abs": 0.0,
++   "finite": true,
++   "variant": "f32c32"
++  },
++  {
++   "dll": "nvidia-vendor-544mb",
++   "dtype": "fp16",
++   "compute": 64,
++   "path": "G:\\zluda\\venv\\lib\\site-packages\\torch\\lib\\cublasLt64_11.dll",
++   "rc_create": 0,
++   "rc_desc": 0,
++   "rc_layouts": [
++    0,
++    0,
++    0
++   ],
++   "rc_pref": 0,
++   "rc_pref_set": 0,
++   "rc_heur": 0,
++   "returned": 1,
++   "rc_matmul": 0,
++   "relerr": 0.00235,
++   "max_abs": 0.00077,
++   "finite": true,
++   "variant": "f16c16"
++  },
++  {
++   "dll": "nvidia-vendor-544mb",
++   "dtype": "fp16",
++   "compute": 68,
++   "path": "G:\\zluda\\venv\\lib\\site-packages\\torch\\lib\\cublasLt64_11.dll",
++   "rc_create": 0,
++   "rc_desc": 0,
++   "rc_layouts": [
++    0,
++    0,
++    0
++   ],
++   "rc_pref": 0,
++   "rc_pref_set": 0,
++   "rc_heur": 0,
++   "returned": 1,
++   "rc_matmul": 0,
++   "relerr": 0.00038,
++   "max_abs": 0.00011,
++   "finite": true,
++   "variant": "f16c32"
++  },
++  {
++   "dll": "nvidia-vendor-544mb",
++   "dtype": "fp32",
++   "compute": 68,
++   "path": "G:\\zluda\\venv\\lib\\site-packages\\torch\\lib\\cublasLt64_11.dll",
++   "rc_create": 0,
++   "rc_desc": 0,
++   "rc_layouts": [
++    0,
++    0,
++    0
++   ],
++   "rc_pref": 0,
++   "rc_pref_set": 0,
++   "rc_heur": 0,
++   "returned": 1,
++   "rc_matmul": 0,
++   "relerr": 0.0,
++   "max_abs": 0.0,
++   "finite": true,
++   "variant": "f32c32"
++  }
++ ],
++ "verdict": "OK",
++ "silent_bad": 0,
++ "ok": 6
 +}
 \ No newline at end of file
 diff --git a/bench/results/gate_baseline.json b/bench/results/gate_baseline.json
@@ -26246,10 +26572,10 @@ index 0000000000000000000000000000000000000000..636a04d54cc6d6b12db348899fa35397
 +than dequant-once (measured earlier: 0.61-2.06 ms vs 2.67-3.79 ms at 4096).
 diff --git a/docs/THIRD_PARTY_AUDIT_VERIFICATION.md b/docs/THIRD_PARTY_AUDIT_VERIFICATION.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..f36cee9b32cf1321b026bd3e269cba0601f3698b
+index 0000000000000000000000000000000000000000..7bef9d2672712aaafa859c9c99899aa8cd2417b4
 --- /dev/null
 +++ b/docs/THIRD_PARTY_AUDIT_VERIFICATION.md
-@@ -0,0 +1,138 @@
+@@ -0,0 +1,167 @@
 +# Верификация стороннего анализа CUDA-стека ZLUDA/RDNA1 (2026-11-29)
 +
 +Метод: каждое утверждение проверено изолированным процессом через
@@ -26388,6 +26714,35 @@ index 0000000000000000000000000000000000000000..f36cee9b32cf1321b026bd3e269cba06
 +`bench/matmul_correctness.py` после фиксов: **19/19 PASS** (fp16/bf16/fp32/addmm/bmm).
 +Вывод: при обновлении ZLUDA-библиотек ожидайте разовый долгий первый запуск,
 +не трактуйте его как деградацию.
++
++
++## 8. Teardown-crash cuFFT/cuSPARSE: диагноз и обход (2026-11-29)
++
++Воспроизведение: процесс, использующий CUDA-FFT или cuSPARSE, завершается с
++`-1073740791` (0xC0000409), WER: faulting module `ucrtbase.dll`, тип `BEX64`.
++Дополнительные факты:
++
++- `os._exit(0)` и `sys.exit` не помогают: краш происходит на DLL_PROCESS_DETACH;
++- CPU-варианты `torch.fft`/`torch.sparse.mm` завершаются чисто (exit 0);
++- бисекция: base CUDA-процесс exit 0, fft и sparse — 0xC0000409;
++- отключение ZLUDA `DllMain`-detach (`deinitialize()`) **не устранило** краш →
++  источник не в нашем DllMain, а в detach-пути вендорных `cufft64_10.dll`/
++  `cusparse64_11.dll`, которые torch грузит из `torch/lib` и исполняет поверх
++  ZLUDA-nvcuda;
++- `ZLUDA_DEBUG_UNIMPLEMENTED=1` не показал вызовов в момент detach (stderr
++  теряется при abort);
++- **обход подтверждён:** после результата вызвать flush + `TerminateProcess`
++  (`kernel32!TerminateProcess(GetCurrentProcess(), 0)`) — процесс завершается
++  с кодом 0, detach пропускается.
++
++Реализовано:
++- `zluda_ops/exit.py`: `hard_exit(code=0)`, `install_atexit()`,
++  `auto_install_from_env()` (`ZLUDA_HARD_EXIT=1`);
++- `bench/regression_gate.py` нормализует известные teardown-коды
++  (`-1073740791`, `-2147483645`) в PASS, если прогон сообщил валидный SUMMARY;
++- корневое исправление остаётся за vendor-DLL (или за заменой cuFFT/cuSPARSE
++  на крейты ZLUDA в окружении), поэтому для приложений рекомендуется явный
++  `hard_exit()` в конце процесса.
 diff --git a/docs/TRITON_HIP_AUDIT.md b/docs/TRITON_HIP_AUDIT.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..aaa31b05bf5d97e9bac1f9ee66dbfcd6d87e6db8
@@ -32747,6 +33102,68 @@ index 0000000000000000000000000000000000000000..843fab7774c8c67912e8ec68e7999e89
 +
 +__all__ = ["embedding_lookup"]
 \ No newline at end of file
+diff --git a/zluda_ops/exit.py b/zluda_ops/exit.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..911e1780c466f8c850bb71de843dfd93150037c2
+--- /dev/null
++++ b/zluda_ops/exit.py
+@@ -0,0 +1,56 @@
++"""Hard exit helper for the ZLUDA/RDNA1 stack (teardown-crash workaround).
++
++Symptom: after cuFFT/cuSPARSE use, the process aborts during DLL_PROCESS_DETACH
++(exit code -1073740791 / 0xC0000409, faulting module ucrtbase.dll, BEX64). The
++crash is in the vendor FFT/sparse DLL detach path and is independent of the
++ZLUDA DllMain (disabling its detach hook did not change the behaviour).
++
++Workaround: flush the standard streams and terminate the process with
++TerminateProcess, which skips DLL detach. This keeps exit codes sane for
++scripts/CI. Call it at the end of a successful run, or install it as an atexit
++handler via `install_atexit()` (opt-in; enable with ZLUDA_HARD_EXIT=1).
++
++Usage:
++    from zluda_ops.exit import hard_exit, install_atexit
++    hard_exit(0)                 # explicit, after flushing your output
++    install_atexit()             # or install once, exit normally afterwards
++"""
++
++import os
++import sys
++
++
++def hard_exit(code: int = 0):
++    """Flush stdout/stderr and terminate without running DLL detach."""
++    try:
++        sys.stdout.flush()
++        sys.stderr.flush()
++    except Exception:  # noqa: BLE001
++        pass
++    if os.name == "nt":
++        import ctypes
++
++        k32 = ctypes.WinDLL("kernel32")
++        k32.GetCurrentProcess.restype = ctypes.c_void_p
++        k32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
++        k32.TerminateProcess(k32.GetCurrentProcess(), code & 0xFFFFFFFF)
++    os._exit(code)
++
++
++def install_atexit():
++    """Register hard_exit as the last atexit handler (Windows only)."""
++    if os.name != "nt":
++        return False
++    import atexit
++
++    atexit.register(hard_exit, 0)
++    return True
++
++
++def auto_install_from_env():
++    if os.environ.get("ZLUDA_HARD_EXIT", "") not in ("", "0", "false", "False"):
++        return install_atexit()
++    return False
++
++
++__all__ = ["hard_exit", "install_atexit", "auto_install_from_env"]
 diff --git a/zluda_ops/flash_attention.py b/zluda_ops/flash_attention.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..2057cfabac282ea9a70fd6f56e1369495109d0e6
