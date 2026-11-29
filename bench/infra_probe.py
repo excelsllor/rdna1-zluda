@@ -75,7 +75,14 @@ def main():
         p = torch.empty(4096, dtype=torch.float32, pin_memory=True)
         d = p.cuda(non_blocking=True)
         out = d.cpu()
-        return {"pinned": bool(p.is_pinned()), "ok": bool(t.is_pinned())}
+        pinned = bool(p.is_pinned())
+        if not pinned:
+            raise RuntimeError(
+                "is_pinned() is False for a pin_memory tensor "
+                "(known ZLUDA gap: cudart cudaPointerGetAttributes "
+                "reports memoryType=3 instead of HOST; cudaHostGetFlags "
+                "unimplemented)")
+        return {"pinned": pinned}
 
     probe("runtime_pinned_memory", pinned_memory)
 

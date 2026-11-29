@@ -1,0 +1,158 @@
+{
+ "cudaMalloc": {
+  "rc": 0,
+  "ptr": "0x400100000"
+ },
+ "cudaHostAlloc": {
+  "rc": 0,
+  "ptr": "0x404000000"
+ },
+ "cudart_cudaPointerGetAttributes:cudaMalloc_buffer": {
+  "ptr": "0x400100000",
+  "rc": 0,
+  "last_error": 0,
+  "type": 2,
+  "device": 0,
+  "devicePointer": "0x400100000",
+  "hostPointer": "0x400100000"
+ },
+ "cudart_cudaPointerGetAttributes:cudaHostAlloc_buffer": {
+  "ptr": "0x404000000",
+  "rc": 0,
+  "last_error": 0,
+  "type": 1,
+  "device": 0,
+  "devicePointer": "0x404000000",
+  "hostPointer": "0x404000000"
+ },
+ "nvcuda_cuPointerGetAttribute:cudaMalloc_buffer:attr2": {
+  "ptr": "0x400100000",
+  "attr": 2,
+  "rc": 0,
+  "value": 2
+ },
+ "nvcuda_cuPointerGetAttribute:cudaMalloc_buffer:attr3": {
+  "ptr": "0x400100000",
+  "attr": 3,
+  "rc": 0,
+  "value": 1048576
+ },
+ "nvcuda_cuPointerGetAttribute:cudaMalloc_buffer:attr4": {
+  "ptr": "0x400100000",
+  "attr": 4,
+  "rc": 1,
+  "value": 0
+ },
+ "nvcuda_cuPointerGetAttribute:cudaMalloc_buffer:attr8": {
+  "ptr": "0x400100000",
+  "attr": 8,
+  "rc": 0,
+  "value": 2147483392
+ },
+ "nvcuda_cuPointerGetAttribute:cudaMalloc_buffer:attr9": {
+  "ptr": "0x400100000",
+  "attr": 9,
+  "rc": 0,
+  "value": 0
+ },
+ "nvcuda_cuPointerGetAttributes:cudaMalloc_buffer": {
+  "ptr": "0x400100000",
+  "attrs": [
+   2,
+   3,
+   4,
+   8
+  ],
+  "rc": 0,
+  "values": [
+   2,
+   17180917760,
+   17180917760,
+   2147483392
+  ]
+ },
+ "nvcuda_cuPointerGetAttribute:cudaHostAlloc_buffer:attr2": {
+  "ptr": "0x404000000",
+  "attr": 2,
+  "rc": 0,
+  "value": 1
+ },
+ "nvcuda_cuPointerGetAttribute:cudaHostAlloc_buffer:attr3": {
+  "ptr": "0x404000000",
+  "attr": 3,
+  "rc": 0,
+  "value": 67108864
+ },
+ "nvcuda_cuPointerGetAttribute:cudaHostAlloc_buffer:attr4": {
+  "ptr": "0x404000000",
+  "attr": 4,
+  "rc": 0,
+  "value": 67108864
+ },
+ "nvcuda_cuPointerGetAttribute:cudaHostAlloc_buffer:attr8": {
+  "ptr": "0x404000000",
+  "attr": 8,
+  "rc": 0,
+  "value": 2147483392
+ },
+ "nvcuda_cuPointerGetAttribute:cudaHostAlloc_buffer:attr9": {
+  "ptr": "0x404000000",
+  "attr": 9,
+  "rc": 0,
+  "value": 0
+ },
+ "nvcuda_cuPointerGetAttributes:cudaHostAlloc_buffer": {
+  "ptr": "0x404000000",
+  "attrs": [
+   2,
+   3,
+   4,
+   8
+  ],
+  "rc": 0,
+  "values": [
+   1,
+   17246978048,
+   17246978048,
+   2147483392
+  ]
+ },
+ "hip_hipPointerGetAttribute:cudaMalloc_buffer:attr2": {
+  "rc": 0,
+  "value": 2
+ },
+ "hip_hipPointerGetAttribute:cudaMalloc_buffer:attr3": {
+  "rc": 0,
+  "value": 1048576
+ },
+ "hip_hipPointerGetAttribute:cudaMalloc_buffer:attr4": {
+  "rc": 1,
+  "value": 0
+ },
+ "hip_hipPointerGetAttribute:cudaMalloc_buffer:attr8": {
+  "rc": 0,
+  "value": 2147483392
+ },
+ "hip_hipPointerGetAttribute:cudaHostAlloc_buffer:attr2": {
+  "rc": 0,
+  "value": 1
+ },
+ "hip_hipPointerGetAttribute:cudaHostAlloc_buffer:attr3": {
+  "rc": 0,
+  "value": 67108864
+ },
+ "hip_hipPointerGetAttribute:cudaHostAlloc_buffer:attr4": {
+  "rc": 0,
+  "value": 67108864
+ },
+ "hip_hipPointerGetAttribute:cudaHostAlloc_buffer:attr8": {
+  "rc": 0,
+  "value": 2147483392
+ },
+ "cudaFree_dev": {
+  "rc": 0
+ },
+ "cudaFreeHost": {
+  "rc": 0
+ }
+}

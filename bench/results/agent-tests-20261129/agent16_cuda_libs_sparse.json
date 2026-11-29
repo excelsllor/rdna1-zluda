@@ -1,0 +1,105 @@
+{
+  "area": "cuda_libraries",
+  "agent": "agent-16",
+  "section": "sparse",
+  "started": "2026-11-29T18:29:45",
+  "updated": "2026-11-29T18:29:47",
+  "gpu": {
+    "torch": "2.7.1+cu118",
+    "torch_cuda": "11.8",
+    "python": "3.10.11",
+    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+    "compute_capability": "8.6",
+    "multi_processor_count": 20,
+    "total_memory_gb": 7.984,
+    "cudnn_available": true
+  },
+  "env": {
+    "HIP_PATH": "G:\\zluda\\hip",
+    "ZLUDA_CC": "8.6",
+    "HIP_VISIBLE_DEVICES": "0",
+    "TORCH_CUDNN_V8_API_DISABLED": "1",
+    "ROCBLAS_USE_HIPBLASLT": "0",
+    "ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH": "G:\\zluda\\tensile_overrides\\gfx1010_hh.csv",
+    "MIOPEN_ENABLE_LOGGING": null,
+    "ZLUDA_AUTO_OPS": null,
+    "ZLUDA_OPS_DISABLE": null,
+    "PYTHONPATH": null,
+    "CUDA_VISIBLE_DEVICES": null,
+    "torch_allow_tf32_matmul": false,
+    "torch_allow_tf32_cudnn": true,
+    "float32_matmul_precision": "highest",
+    "cudnn_enabled": true,
+    "cudnn_benchmark": false,
+    "cudnn_version_runtime": 91301
+  },
+  "tests": [
+    {
+      "name": "cusparse_coo_mm_exact",
+      "status": "PASS",
+      "note": "teardown-crash attribution subset",
+      "detail": {
+        "max_abs": 0.0,
+        "rel_max": 0.0,
+        "rel_l2": 0.0,
+        "ref_absmax": 373.0,
+        "all_finite": true,
+        "nnz": 3073,
+        "path": "torch.sparse.mm(COO, dense) fp32 integer values",
+        "tolerance": "max_abs == 0 exactly (integer values, exact sums)"
+      },
+      "error": null,
+      "elapsed_s": 1.486
+    },
+    {
+      "name": "cusparse_csr_mm_exact",
+      "status": "PASS",
+      "note": "teardown-crash attribution subset",
+      "detail": {
+        "max_abs": 0.0,
+        "rel_max": 0.0,
+        "rel_l2": 0.0,
+        "ref_absmax": 373.0,
+        "all_finite": true,
+        "nnz": 3073,
+        "path": "torch.sparse.mm(CSR, dense) via cpu_to_sparse_csr_then_cuda",
+        "tolerance": "max_abs == 0 exactly (integer values, exact sums)"
+      },
+      "error": null,
+      "elapsed_s": 0.002
+    },
+    {
+      "name": "cusparse_coo_mm_random",
+      "status": "PASS",
+      "note": "teardown-crash attribution subset",
+      "detail": {
+        "max_abs": 1.6324826521696423e-06,
+        "rel_max": 1.0414291363197136e-07,
+        "rel_l2": 5.805211598261359e-08,
+        "ref_absmax": 15.675407910504994,
+        "all_finite": true,
+        "nnz": 3267,
+        "tolerance": "rel_l2<1e-5 (random fp32 values)"
+      },
+      "error": null,
+      "elapsed_s": 0.002
+    },
+    {
+      "name": "cusparse_csr_mm_random",
+      "status": "PASS",
+      "note": "teardown-crash attribution subset",
+      "detail": {
+        "max_abs": 1.9047261261562198e-06,
+        "rel_max": 1.0571119295988143e-07,
+        "rel_l2": 5.8742854892666105e-08,
+        "ref_absmax": 18.01820670852787,
+        "all_finite": true,
+        "nnz": 3339,
+        "path": "cpu_to_sparse_csr_then_cuda",
+        "tolerance": "rel_l2<1e-5 (random fp32 values)"
+      },
+      "error": null,
+      "elapsed_s": 0.002
+    }
+  ]
+}

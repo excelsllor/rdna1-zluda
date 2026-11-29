@@ -124,3 +124,43 @@ survived both (driver not wedged this time).
   already unusable; FORCE_CUBLAS does not rescue Q4_K_M at this stage.
 - Practical state unchanged: llama.cpp works only with the custom compute_86-PTX
   build, F16 GGUF, `-fa 0`, `-ngl 99`, graphs/PDL disabled.
+
+
+## 2026-11-29: агентный тест-флот (127 PASS / 7 FAIL)
+
+Полный отчёт: docs/AGENT_TEST_REPORT_2026-11-29.md (собран верификатором по
+артефактам на диске), сырые артефакты: bench/results/agent-tests-20261129/.
+
+- **Инфраструктура 4/4**: GPU-гейт PASS (36 проверок, 0 регрессий), safe-run
+  exit 0, CPU pre-commit PASS, check_patch OK.
+- **CUDA runtime**: runtime-probe 10/11; infra_probe теперь **20/25** после
+  исправления probe-бага (pinned NameError -> честный FAIL). Память/стримы/
+  события/графы: alloc/copy/free бит-в-бит, 2-стримовый fork/join err 0.0,
+  graph capture+3 replay детерминированы, mem_get_info точен (8176 MB).
+- **CUDA-библиотеки 39/39**: cuBLAS fp32/fp16/bf16/batched/GEMV/addmm,
+  cuFFT fft/ifft+C2C+rfft2 (err ~1e-7), cuSPARSE COO/CSR mm (integer exact 0.0),
+  cuRAND randn/rand/generator/dropout детерминизм, cuDNN conv/pool/convT,
+  expected-fail BN/LSTM и fp64/cuSOLVER (подтверждены точные ошибки).
+- **Ядра/шимы/квант 50/50**: phase2 9/9, shim 4/4, multirow GEMV 18/18
+  (padded путь 1.06-2.75x), fused attention 1.21-1.27x @1k и 32/32 токенов,
+  int4 1.07-3.24x, int8 2.94-12.09x vs dequant-путь.
+- **Движки 4/5**: llama.cpp F16/F32 -fa 0 работают (в общем прогоне pp64 1070 /
+  tg8 25.7 — под контеншеном агентов; чистые замеры ранее 1762/172); -fa 1
+  ожидаемо падает (named symbol) и Q4 не тестировался; ComfyUI startup 16-54 c
+  (0.45.0, 1058 нод base / 1668 nodes), e2e генерация вне ZLUDA-скоупа.
+
+### Новые инфраструктурные проблемы (agent fleet, 2026-11-29)
+
+1. **cuFFT/cuSPARSE teardown crash:** после корректных результатов процесс
+   падает на DLL_PROCESS_DETACH (0xC0000409 / 0x80000003); минимальные репро:
+   matmul exit 0, torch.fft.fft 0x80000003, torch.sparse.mm 0xC0000409.
+   Результаты/JSON валидны, но **exit code ненадёжен** для CI (добавить
+   нормализацию кодов в гейте/скриптах).
+2. **pinned root cause:** ZLUDA nvcuda/hip корректно отдают memoryType 1/2, но
+   cudart64_110 `cudaPointerGetAttributes` возвращает type=3 (managed) для
+   torch-тензоров, а `cudaHostGetFlags` = 801 NotSupported → `is_pinned()` всегда
+   False. P2: реализовать `cudaHostGetFlags/cuMemHostGetFlags` и поправить
+   type для host-памяти.
+3. **infra_probe bug:** `NameError: name 't' is not defined` в pinned-проверке
+   (ложный OK/NameError) — исправлено: теперь честный FAIL, SUMMARY 20/25;
+   teardown-краш самого probe связан с п.1 (не влияет на JSON).

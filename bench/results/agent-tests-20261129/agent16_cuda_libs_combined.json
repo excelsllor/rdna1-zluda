@@ -1,0 +1,1700 @@
+{
+  "area": "cuda_libraries",
+  "agent": "agent-16",
+  "device": "AMD Radeon RX 5700 XT [ZLUDA] (gfx1010)",
+  "stack": "ZLUDA v7-preview.21+fork, ROCm 10.1 userspace (HIP 7.16), rocBLAS 7.1.1, torch 2.7.1+cu118, venv python 3.10.11",
+  "sections": {
+    "blas": {
+      "artifact": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_blas.json",
+      "gpu": {
+        "torch": "2.7.1+cu118",
+        "torch_cuda": "11.8",
+        "python": "3.10.11",
+        "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+        "compute_capability": "8.6",
+        "multi_processor_count": 20,
+        "total_memory_gb": 7.984,
+        "cudnn_available": true
+      },
+      "env": {
+        "HIP_PATH": "G:\\zluda\\hip",
+        "ZLUDA_CC": "8.6",
+        "HIP_VISIBLE_DEVICES": "0",
+        "TORCH_CUDNN_V8_API_DISABLED": "1",
+        "ROCBLAS_USE_HIPBLASLT": "0",
+        "ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH": "G:\\zluda\\tensile_overrides\\gfx1010_hh.csv",
+        "MIOPEN_ENABLE_LOGGING": null,
+        "ZLUDA_AUTO_OPS": null,
+        "ZLUDA_OPS_DISABLE": null,
+        "PYTHONPATH": null,
+        "CUDA_VISIBLE_DEVICES": null,
+        "torch_allow_tf32_matmul": false,
+        "torch_allow_tf32_cudnn": true,
+        "float32_matmul_precision": "highest",
+        "cudnn_enabled": true,
+        "cudnn_benchmark": false,
+        "cudnn_version_runtime": 91301
+      },
+      "tests": [
+        {
+          "name": "cublas_gemm_fp32_1024x1024",
+          "status": "PASS",
+          "note": "torch.matmul -> cublasSgemm",
+          "detail": {
+            "max_abs": 0.00021997233167780905,
+            "rel_max": 1.3724149721898555e-06,
+            "rel_l2": 5.729123172896535e-07,
+            "ref_absmax": 160.28120949949735,
+            "all_finite": true,
+            "median_ms": 0.371,
+            "tolerance": "rel_l2<1e-5, rel_max<1e-4"
+          },
+          "error": null,
+          "elapsed_s": 1.092
+        },
+        {
+          "name": "cublas_gemm_fp16_1024x1024",
+          "status": "PASS",
+          "note": "torch.matmul -> cublasHgemm",
+          "detail": {
+            "max_abs": 0.06258996995165944,
+            "rel_max": 0.00039409552810305343,
+            "rel_l2": 0.00020763035736570123,
+            "ref_absmax": 158.81928488996346,
+            "all_finite": true,
+            "median_ms": 0.448,
+            "tolerance": "rel_l2<1e-2, rel_max<5e-2 (fp16 inputs, fp32 accumulate ref)"
+          },
+          "error": null,
+          "elapsed_s": 0.188
+        },
+        {
+          "name": "cublas_gemm_bf16_1024x1024",
+          "status": "PASS",
+          "note": "torch.matmul -> bf16 GEMM",
+          "detail": {
+            "max_abs": 0.4955098256468773,
+            "rel_max": 0.0032138595595637568,
+            "rel_l2": 0.0016630973463251468,
+            "ref_absmax": 154.17905370891094,
+            "all_finite": true,
+            "median_ms": 0.602,
+            "tolerance": "rel_l2<3e-2, rel_max<2e-1 (bf16 inputs/output)"
+          },
+          "error": null,
+          "elapsed_s": 0.039
+        },
+        {
+          "name": "cublas_batched_gemm_fp32_8x128x128",
+          "status": "PASS",
+          "note": "torch.bmm -> cublasGemmStridedBatched",
+          "detail": {
+            "max_abs": 2.3032577622927874e-05,
+            "rel_max": 3.997733047875586e-07,
+            "rel_l2": 2.0405722564143278e-07,
+            "ref_absmax": 57.614096156739365,
+            "all_finite": true,
+            "median_ms": 0.13,
+            "tolerance": "rel_l2<1e-5"
+          },
+          "error": null,
+          "elapsed_s": 0.005
+        },
+        {
+          "name": "cublas_batched_gemm_fp16_8x128x128",
+          "status": "PASS",
+          "note": "torch.bmm fp16",
+          "detail": {
+            "max_abs": 0.01561165414750576,
+            "rel_max": 0.0002816366520687373,
+            "rel_l2": 0.0002065676043005636,
+            "ref_absmax": 55.43189791822806,
+            "all_finite": true,
+            "median_ms": 0.126,
+            "tolerance": "rel_l2<1e-2"
+          },
+          "error": null,
+          "elapsed_s": 0.004
+        },
+        {
+          "name": "cublas_gemv_fp32_1024",
+          "status": "PASS",
+          "note": "torch.mv -> cublasSgemv",
+          "detail": {
+            "max_abs": 1.140451597336778e-05,
+            "rel_max": 1.031603593527711e-07,
+            "rel_l2": 8.401088877614247e-08,
+            "ref_absmax": 110.5513401166863,
+            "all_finite": true,
+            "median_ms": 0.075,
+            "tolerance": "rel_l2<1e-5"
+          },
+          "error": null,
+          "elapsed_s": 0.086
+        },
+        {
+          "name": "cublas_gemv_fp16_1024",
+          "status": "PASS",
+          "note": "torch.mv fp16",
+          "detail": {
+            "max_abs": 0.030690782994497567,
+            "rel_max": 0.00023381158949696521,
+            "rel_l2": 0.00020715056517690774,
+            "ref_absmax": 131.26288162416313,
+            "all_finite": true,
+            "median_ms": 0.106,
+            "tolerance": "rel_l2<1e-2"
+          },
+          "error": null,
+          "elapsed_s": 0.008
+        },
+        {
+          "name": "cublas_addmm_fp32_1024",
+          "status": "PASS",
+          "note": "torch.addmm -> GEMM + bias epilogue",
+          "detail": {
+            "max_abs": 0.0002079212111425477,
+            "rel_max": 1.4182344597181463e-06,
+            "rel_l2": 5.724108034430783e-07,
+            "ref_absmax": 146.60566856052068,
+            "all_finite": true,
+            "median_ms": 0.491,
+            "tolerance": "rel_l2<1e-5 (bias broadcast epilogue)"
+          },
+          "error": null,
+          "elapsed_s": 0.032
+        },
+        {
+          "name": "cublas_linear_fp16_128x1024x512",
+          "status": "PASS",
+          "note": "F.linear fp16 (addmm epilogue)",
+          "detail": {
+            "max_abs": 0.0614985516294837,
+            "rel_max": 0.0003947096852180064,
+            "rel_l2": 0.0002954802287221364,
+            "ref_absmax": 155.80704992206302,
+            "all_finite": true,
+            "median_ms": 0.4,
+            "tolerance": "rel_l2<1e-2 (F.linear = addmm bias epilogue, fp16)"
+          },
+          "error": null,
+          "elapsed_s": 0.137
+        },
+        {
+          "name": "cufft_fft_ifft_1d_4096",
+          "status": "PASS",
+          "note": "torch.fft.fft/ifft roundtrip",
+          "detail": {
+            "roundtrip_real": {
+              "max_abs": 7.152557373046875e-07,
+              "rel_max": 1.7718518651516782e-07,
+              "rel_l2": 1.8497646769252546e-07,
+              "ref_absmax": 4.036769390106201,
+              "all_finite": true
+            },
+            "roundtrip_imag_max_abs": 3.4392584780107427e-07,
+            "vs_cpu_fft": {
+              "max_abs": 2.8756813762242928e-05,
+              "rel_max": 1.7621609568802524e-07,
+              "rel_l2": 1.364685079341922e-07,
+              "ref_absmax": 163.19061916542677,
+              "all_finite": true
+            },
+            "median_ms": 0.116,
+            "tolerance": "roundtrip max_abs<1e-4; vs CPU fft rel_l2<1e-5"
+          },
+          "error": null,
+          "elapsed_s": 2.029
+        },
+        {
+          "name": "cufft_c2c_1d_4096",
+          "status": "PASS",
+          "note": "complex64 C2C fft/ifft",
+          "detail": {
+            "roundtrip": {
+              "max_abs": 9.5367431640625e-07,
+              "rel_max": 2.646688579042527e-07,
+              "rel_l2": 2.112036938178626e-07,
+              "ref_absmax": 3.603273630142212,
+              "all_finite": true
+            },
+            "vs_cpu_fft": {
+              "max_abs": 4.164959736385754e-05,
+              "rel_max": 1.314225992219316e-07,
+              "rel_l2": 1.408193938363074e-07,
+              "ref_absmax": 316.9135111498169,
+              "all_finite": true
+            },
+            "tolerance": "complex64 C2C: roundtrip max_abs<1e-4; vs CPU rel_l2<1e-5"
+          },
+          "error": null,
+          "elapsed_s": 0.001
+        },
+        {
+          "name": "cufft_rfft2_irfft2_64x96",
+          "status": "PASS",
+          "note": "torch.fft.rfft2/irfft2",
+          "detail": {
+            "roundtrip": {
+              "max_abs": 8.344650268554688e-07,
+              "rel_max": 2.1113304548861465e-07,
+              "rel_l2": 1.8407660917607536e-07,
+              "ref_absmax": 3.9523184299468994,
+              "all_finite": true
+            },
+            "vs_cpu_rfft2": {
+              "max_abs": 3.583202922641249e-05,
+              "rel_max": 1.6471573359511208e-07,
+              "rel_l2": 1.3499689011024568e-07,
+              "ref_absmax": 217.53859479199016,
+              "all_finite": true
+            },
+            "spectrum_shape": [
+              64,
+              49
+            ],
+            "tolerance": "rfft2/irfft2 64x96: roundtrip max_abs<1e-4; vs CPU rel_l2<1e-5"
+          },
+          "error": null,
+          "elapsed_s": 1.465
+        },
+        {
+          "name": "cusparse_coo_mm_exact",
+          "status": "PASS",
+          "note": "torch.sparse.mm COO fp32 integer values",
+          "detail": {
+            "max_abs": 0.0,
+            "rel_max": 0.0,
+            "rel_l2": 0.0,
+            "ref_absmax": 373.0,
+            "all_finite": true,
+            "nnz": 3073,
+            "path": "torch.sparse.mm(COO, dense) fp32 integer values",
+            "tolerance": "max_abs == 0 exactly (integer values, exact sums)"
+          },
+          "error": null,
+          "elapsed_s": 0.315
+        },
+        {
+          "name": "cusparse_csr_mm_exact",
+          "status": "PASS",
+          "note": "torch.sparse.mm CSR fp32 integer values",
+          "detail": {
+            "max_abs": 0.0,
+            "rel_max": 0.0,
+            "rel_l2": 0.0,
+            "ref_absmax": 373.0,
+            "all_finite": true,
+            "nnz": 3073,
+            "path": "torch.sparse.mm(CSR, dense) via cpu_to_sparse_csr_then_cuda",
+            "tolerance": "max_abs == 0 exactly (integer values, exact sums)"
+          },
+          "error": null,
+          "elapsed_s": 0.002
+        },
+        {
+          "name": "cusparse_coo_mm_random",
+          "status": "PASS",
+          "note": "torch.sparse.mm COO random fp32",
+          "detail": {
+            "max_abs": 1.6324826521696423e-06,
+            "rel_max": 1.0414291363197136e-07,
+            "rel_l2": 5.805211598261359e-08,
+            "ref_absmax": 15.675407910504994,
+            "all_finite": true,
+            "nnz": 3267,
+            "tolerance": "rel_l2<1e-5 (random fp32 values)"
+          },
+          "error": null,
+          "elapsed_s": 0.002
+        },
+        {
+          "name": "cusparse_csr_mm_random",
+          "status": "PASS",
+          "note": "torch.sparse.mm CSR random fp32",
+          "detail": {
+            "max_abs": 1.9047261261562198e-06,
+            "rel_max": 1.0571119295988143e-07,
+            "rel_l2": 5.8742854892666105e-08,
+            "ref_absmax": 18.01820670852787,
+            "all_finite": true,
+            "nnz": 3339,
+            "path": "cpu_to_sparse_csr_then_cuda",
+            "tolerance": "rel_l2<1e-5 (random fp32 values)"
+          },
+          "error": null,
+          "elapsed_s": 0.002
+        },
+        {
+          "name": "curand_randn_determinism",
+          "status": "PASS",
+          "note": "torch.randn same seed -> identical; stats",
+          "detail": {
+            "same_seed_exact": true,
+            "different_seed_differs": true,
+            "mean": -8.473836351186037e-05,
+            "std": 1.0011652708053589,
+            "min": -4.915647983551025,
+            "max": 4.713446617126465,
+            "samples": 1048576,
+            "tolerance": "exact same-seed match; |mean|<0.01; 0.99<std<1.01"
+          },
+          "error": null,
+          "elapsed_s": 0.701
+        },
+        {
+          "name": "curand_rand_determinism",
+          "status": "PASS",
+          "note": "torch.rand same seed -> identical; U[0,1)",
+          "detail": {
+            "same_seed_exact": true,
+            "mean": 0.49984198808670044,
+            "std": 0.2887950837612152,
+            "min": 1.2362143024802208e-06,
+            "max": 0.9999988675117493,
+            "in_unit_interval": true,
+            "tolerance": "exact same-seed match; U[0,1): |mean-0.5|<0.01, |std-0.2887|<0.005"
+          },
+          "error": null,
+          "elapsed_s": 0.045
+        },
+        {
+          "name": "curand_cuda_generator_determinism",
+          "status": "PASS",
+          "note": "explicit CUDA generator reproducibility",
+          "detail": {
+            "same_seed_exact": true,
+            "different_seed_differs": true,
+            "tolerance": "explicit torch.Generator(device='cuda') reproduces per seed"
+          },
+          "error": null,
+          "elapsed_s": 0.0
+        },
+        {
+          "name": "curand_dropout",
+          "status": "PASS",
+          "note": "F.dropout mask/scale determinism",
+          "detail": {
+            "same_seed_same_mask": true,
+            "zero_fraction": 0.29962825775146484,
+            "expected_zero_fraction": 0.3,
+            "kept_scale": 1.4285714285714286,
+            "kept_value_max_err": 0.0,
+            "kept_values": 734393,
+            "tolerance": "same mask for same seed; zero fraction 0.3+-0.003; kept==1/(1-p)"
+          },
+          "error": null,
+          "elapsed_s": 0.175
+        }
+      ]
+    },
+    "dnn": {
+      "artifact": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_dnn.json",
+      "gpu": {
+        "torch": "2.7.1+cu118",
+        "torch_cuda": "11.8",
+        "python": "3.10.11",
+        "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+        "compute_capability": "8.6",
+        "multi_processor_count": 20,
+        "total_memory_gb": 7.984,
+        "cudnn_available": true
+      },
+      "env": {
+        "HIP_PATH": "G:\\zluda\\hip",
+        "ZLUDA_CC": "8.6",
+        "HIP_VISIBLE_DEVICES": "0",
+        "TORCH_CUDNN_V8_API_DISABLED": "1",
+        "ROCBLAS_USE_HIPBLASLT": "0",
+        "ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH": "G:\\zluda\\tensile_overrides\\gfx1010_hh.csv",
+        "MIOPEN_ENABLE_LOGGING": null,
+        "ZLUDA_AUTO_OPS": null,
+        "ZLUDA_OPS_DISABLE": null,
+        "PYTHONPATH": null,
+        "CUDA_VISIBLE_DEVICES": null,
+        "torch_allow_tf32_matmul": false,
+        "torch_allow_tf32_cudnn": true,
+        "float32_matmul_precision": "highest",
+        "cudnn_enabled": true,
+        "cudnn_benchmark": false,
+        "cudnn_version_runtime": 91301
+      },
+      "tests": [
+        {
+          "name": "cudnn_conv2d_fp32_3x3",
+          "status": "PASS",
+          "note": "cuDNN->MIOpen conv2d",
+          "detail": {
+            "max_abs": 7.303162778526939e-06,
+            "rel_max": 1.6333784427125472e-07,
+            "rel_l2": 1.409012209949732e-07,
+            "ref_absmax": 44.712006645554816,
+            "all_finite": true,
+            "median_ms": 0.114,
+            "shape": [
+              4,
+              16,
+              32,
+              32
+            ],
+            "dtype": "float32",
+            "tolerance": "rel_l2<0.0001, rel_max<0.001"
+          },
+          "error": null,
+          "elapsed_s": 1.271
+        },
+        {
+          "name": "cudnn_conv2d_fp32_5x5",
+          "status": "PASS",
+          "note": "cuDNN->MIOpen conv2d 5x5",
+          "detail": {
+            "max_abs": 7.161044688785978e-06,
+            "rel_max": 1.8529155471455889e-07,
+            "rel_l2": 1.4111011068889708e-07,
+            "ref_absmax": 38.6474424040402,
+            "all_finite": true,
+            "median_ms": 0.163,
+            "shape": [
+              2,
+              8,
+              64,
+              64
+            ],
+            "dtype": "float32",
+            "tolerance": "rel_l2<0.0001, rel_max<0.001"
+          },
+          "error": null,
+          "elapsed_s": 0.005
+        },
+        {
+          "name": "cudnn_conv2d_fp16_3x3",
+          "status": "PASS",
+          "note": "cuDNN->MIOpen conv2d fp16",
+          "detail": {
+            "max_abs": 0.022473837248981,
+            "rel_max": 0.0005533852261433179,
+            "rel_l2": 0.0003104356782261263,
+            "ref_absmax": 40.611559881363064,
+            "all_finite": true,
+            "median_ms": 0.244,
+            "shape": [
+              4,
+              16,
+              32,
+              32
+            ],
+            "dtype": "float16",
+            "tolerance": "rel_l2<0.005, rel_max<0.05"
+          },
+          "error": null,
+          "elapsed_s": 0.067
+        },
+        {
+          "name": "cudnn_maxpool2d_2x2",
+          "status": "PASS",
+          "note": "F.max_pool2d exactness",
+          "detail": {
+            "max_abs": 0.0,
+            "rel_max": 0.0,
+            "rel_l2": 0.0,
+            "ref_absmax": 4.033751964569092,
+            "all_finite": true,
+            "path_note": "torch native CUDA pooling kernel (PyTorch does not use cuDNN for max_pool2d)",
+            "tolerance": "max_abs == 0 exactly (selection-only op)"
+          },
+          "error": null,
+          "elapsed_s": 0.013
+        },
+        {
+          "name": "cudnn_maxpool2d_3x3_s2_p1",
+          "status": "PASS",
+          "note": "F.max_pool2d exactness",
+          "detail": {
+            "max_abs": 0.0,
+            "rel_max": 0.0,
+            "rel_l2": 0.0,
+            "ref_absmax": 4.088483810424805,
+            "all_finite": true,
+            "tolerance": "max_abs == 0 exactly"
+          },
+          "error": null,
+          "elapsed_s": 0.001
+        },
+        {
+          "name": "cudnn_conv_transpose2d_fp32",
+          "status": "PASS",
+          "note": "cuDNN->MIOpen conv_transpose2d",
+          "detail": {
+            "max_abs": 4.8719153373788515e-06,
+            "rel_max": 1.958142871230603e-07,
+            "rel_l2": 1.226134717189495e-07,
+            "ref_absmax": 24.880285340553705,
+            "all_finite": true,
+            "median_ms": 0.168,
+            "shape": [
+              4,
+              16,
+              32,
+              32
+            ],
+            "tolerance": "rel_l2<1e-4, rel_max<1e-3"
+          },
+          "error": null,
+          "elapsed_s": 0.319
+        },
+        {
+          "name": "cudnn_conv_transpose2d_fp16",
+          "status": "PASS",
+          "note": "cuDNN->MIOpen conv_transpose2d fp16",
+          "detail": {
+            "max_abs": 0.015581952407956123,
+            "rel_max": 0.0005650356733655997,
+            "rel_l2": 0.0002887791855412119,
+            "ref_absmax": 27.576935656368732,
+            "all_finite": true,
+            "median_ms": 0.332,
+            "shape": [
+              4,
+              16,
+              32,
+              32
+            ],
+            "tolerance": "rel_l2<5e-3 (fp16)"
+          },
+          "error": null,
+          "elapsed_s": 0.181
+        },
+        {
+          "name": "native_fallback_batchnorm2d",
+          "status": "PASS",
+          "note": "cuDNN BN unmapped; native path with cudnn disabled (clean process)",
+          "detail": {
+            "max_abs": 4.7134557012995515e-07,
+            "rel_max": 1.3097968769232217e-07,
+            "rel_l2": 5.3485439035563965e-08,
+            "ref_absmax": 3.5986157734409128,
+            "all_finite": true,
+            "running_mean_err": 4.668265773943858e-10,
+            "running_var_err": 8.405318485671387e-08,
+            "eval_mode": {
+              "max_abs": 3.286096488253065e-07,
+              "rel_max": 8.943288337483596e-08,
+              "rel_l2": 5.7984052135428665e-08,
+              "ref_absmax": 3.6743716228852863,
+              "all_finite": true
+            },
+            "method": "torch.backends.cudnn.enabled=False -> native BatchNorm2d",
+            "tolerance": "train rel_l2<1e-5, running stats exact-ish, eval rel_l2<1e-5"
+          },
+          "error": null,
+          "elapsed_s": 0.425
+        },
+        {
+          "name": "native_fallback_lstm",
+          "status": "PASS",
+          "note": "cuDNN RNN unmapped; native path with cudnn disabled from creation",
+          "detail": {
+            "out": {
+              "max_abs": 4.944491782676863e-08,
+              "rel_max": 1.1446477396088733e-07,
+              "rel_l2": 1.23468339419939e-07,
+              "ref_absmax": 0.431966238308949,
+              "all_finite": true
+            },
+            "h_n": {
+              "max_abs": 4.944491782676863e-08,
+              "rel_max": 1.1446477396088733e-07,
+              "rel_l2": 1.300886548346559e-07,
+              "ref_absmax": 0.431966238308949,
+              "all_finite": true
+            },
+            "c_n": {
+              "max_abs": 7.591833817155447e-08,
+              "rel_max": 9.38018982880856e-08,
+              "rel_l2": 8.772409368374125e-08,
+              "ref_absmax": 0.8093475671291117,
+              "all_finite": true
+            },
+            "method": "torch.backends.cudnn.enabled=False -> native LSTM (cuDNN off before model creation, per zluda_ops.cudnn_fallback guidance)",
+            "tolerance": "rel_l2<1e-4 vs CPU float64 LSTM with identical weights"
+          },
+          "error": null,
+          "elapsed_s": 0.316
+        }
+      ]
+    },
+    "expected": {
+      "artifact": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_expected.json",
+      "gpu": {
+        "torch": "2.7.1+cu118",
+        "torch_cuda": "11.8",
+        "python": "3.10.11",
+        "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+        "compute_capability": "8.6",
+        "multi_processor_count": 20,
+        "total_memory_gb": 7.984,
+        "cudnn_available": true
+      },
+      "env": {
+        "HIP_PATH": "G:\\zluda\\hip",
+        "ZLUDA_CC": "8.6",
+        "HIP_VISIBLE_DEVICES": "0",
+        "TORCH_CUDNN_V8_API_DISABLED": "1",
+        "ROCBLAS_USE_HIPBLASLT": "0",
+        "ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH": "G:\\zluda\\tensile_overrides\\gfx1010_hh.csv",
+        "MIOPEN_ENABLE_LOGGING": null,
+        "ZLUDA_AUTO_OPS": null,
+        "ZLUDA_OPS_DISABLE": null,
+        "PYTHONPATH": null,
+        "CUDA_VISIBLE_DEVICES": null,
+        "torch_allow_tf32_matmul": false,
+        "torch_allow_tf32_cudnn": true,
+        "float32_matmul_precision": "highest",
+        "cudnn_enabled": true,
+        "cudnn_benchmark": false,
+        "cudnn_version_runtime": 91301
+      },
+      "tests": [
+        {
+          "name": "expected_fail_raw_cudnn_batch_norm",
+          "status": "PASS",
+          "note": "raw cuDNN batch norm expected NOT_SUPPORTED",
+          "detail": {
+            "error": "RuntimeError: cuDNN error: CUDNN_STATUS_NOT_SUPPORTED. This error may appear if you passed in a non-contiguous input.",
+            "status_code": "CUDNN_STATUS_NOT_SUPPORTED",
+            "not_supported_class": true,
+            "cudnn_error": true,
+            "unexpected_success": false,
+            "expected": "CUDNN_STATUS_NOT_SUPPORTED (raw torch.cudnn_batch_norm)"
+          },
+          "error": null,
+          "elapsed_s": 0.957
+        },
+        {
+          "name": "expected_fail_batchnorm2d_module_cudnn",
+          "status": "PASS",
+          "note": "nn.BatchNorm2d with cuDNN expected NOT_SUPPORTED",
+          "detail": {
+            "error": "RuntimeError: cuDNN error: CUDNN_STATUS_NOT_SUPPORTED. This error may appear if you passed in a non-contiguous input.",
+            "status_code": "CUDNN_STATUS_NOT_SUPPORTED",
+            "not_supported_class": true,
+            "cudnn_error": true,
+            "unexpected_success": false,
+            "expected": "CUDNN_STATUS_NOT_SUPPORTED (plain nn.BatchNorm2d forward with cuDNN enabled; native fallback proven in section dnn)"
+          },
+          "error": null,
+          "elapsed_s": 0.304
+        },
+        {
+          "name": "expected_fail_cudnn_lstm",
+          "status": "PASS",
+          "note": "nn.LSTM with cuDNN expected INTERNAL_ERROR",
+          "detail": {
+            "error": "RuntimeError: cuDNN error: CUDNN_STATUS_INTERNAL_ERROR",
+            "status_code": "CUDNN_STATUS_INTERNAL_ERROR",
+            "not_supported_class": false,
+            "cudnn_error": true,
+            "unexpected_success": false,
+            "expected": "CUDNN_STATUS_INTERNAL_ERROR (nn.LSTM forward with cuDNN enabled; native fallback proven in section dnn)"
+          },
+          "error": null,
+          "elapsed_s": 0.014
+        },
+        {
+          "name": "expected_fail_process_alive",
+          "status": "PASS",
+          "note": "process/context survives the caught cuDNN errors",
+          "detail": {
+            "process_alive": true,
+            "matmul_finite": true
+          },
+          "error": null,
+          "elapsed_s": 1.146
+        }
+      ]
+    },
+    "fp64": {
+      "artifact": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_fp64.json",
+      "gpu": {
+        "torch": "2.7.1+cu118",
+        "torch_cuda": "11.8",
+        "python": "3.10.11",
+        "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+        "compute_capability": "8.6",
+        "multi_processor_count": 20,
+        "total_memory_gb": 7.984,
+        "cudnn_available": true
+      },
+      "env": {
+        "HIP_PATH": "G:\\zluda\\hip",
+        "ZLUDA_CC": "8.6",
+        "HIP_VISIBLE_DEVICES": "0",
+        "TORCH_CUDNN_V8_API_DISABLED": "1",
+        "ROCBLAS_USE_HIPBLASLT": "0",
+        "ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH": "G:\\zluda\\tensile_overrides\\gfx1010_hh.csv",
+        "MIOPEN_ENABLE_LOGGING": null,
+        "ZLUDA_AUTO_OPS": null,
+        "ZLUDA_OPS_DISABLE": null,
+        "PYTHONPATH": null,
+        "CUDA_VISIBLE_DEVICES": null,
+        "torch_allow_tf32_matmul": false,
+        "torch_allow_tf32_cudnn": true,
+        "float32_matmul_precision": "highest",
+        "cudnn_enabled": true,
+        "cudnn_benchmark": false,
+        "cudnn_version_runtime": 91301
+      },
+      "tests": [
+        {
+          "name": "fp64_h2d_d2h_transfer",
+          "status": "PASS",
+          "note": "float64 tensor transfer sanity",
+          "detail": {
+            "bit_exact": true,
+            "dtype": "torch.float64",
+            "device": "cuda:0"
+          },
+          "error": null,
+          "elapsed_s": 0.061
+        },
+        {
+          "name": "expected_fail_fp64_matmul",
+          "status": "PASS",
+          "note": "expected FAIL: cublasDgemm NOT_SUPPORTED",
+          "detail": {
+            "error": "RuntimeError: CUDA error: CUBLAS_STATUS_NOT_SUPPORTED when calling `cublasDgemm( handle, opa, opb, m, n, k, &alpha, a, lda, b, ldb, &beta, c, ldc)`",
+            "status_code": null,
+            "not_supported_class": true,
+            "cudnn_error": false,
+            "unexpected_success": false,
+            "expected": "CUBLAS_STATUS_NOT_SUPPORTED (fp64 GEMM)",
+            "stage": "torch.matmul fp64 32x32",
+            "matched_not_supported": true
+          },
+          "error": null,
+          "elapsed_s": 0.99
+        },
+        {
+          "name": "expected_fail_fp64_mv",
+          "status": "PASS",
+          "note": "expected FAIL: cublasDgemv NOT_SUPPORTED",
+          "detail": {
+            "error": "RuntimeError: CUDA error: CUBLAS_STATUS_NOT_SUPPORTED when calling `cublasDgemv(handle, op, m, n, &alpha, a, lda, x, incx, &beta, y, incy)`",
+            "status_code": null,
+            "not_supported_class": true,
+            "cudnn_error": false,
+            "unexpected_success": false,
+            "expected": "CUBLAS_STATUS_NOT_SUPPORTED (fp64 GEMV)",
+            "stage": "torch.mv fp64 256x256",
+            "matched_not_supported": true
+          },
+          "error": null,
+          "elapsed_s": 0.003
+        },
+        {
+          "name": "expected_fail_fp64_linalg_solve",
+          "status": "PASS",
+          "note": "expected FAIL: cuSOLVER/cuBLAS fp64 NOT_SUPPORTED",
+          "detail": {
+            "error": "RuntimeError: cusolver error: CUSOLVER_STATUS_INTERNAL_ERROR, when calling `cusolverDnDgetrf( handle, m, n, dA, ldda, static_cast<double*>(dataPtr.get()), ipiv, info)`. If you keep seeing this error, you may use `torch.backends.cuda.preferred_linalg_library()` to try linear algebra operators with other supported backends. See https://pytorch.org/docs/stable/backends.html#torch.backends.cuda.preferred_linalg_library",
+            "status_code": null,
+            "not_supported_class": false,
+            "cudnn_error": false,
+            "unexpected_success": false,
+            "expected": "CUSOLVER/CUBLAS NOT_SUPPORTED (float64 linear solve)",
+            "stage": "torch.linalg.solve fp64 64",
+            "matched_not_supported": false
+          },
+          "error": null,
+          "elapsed_s": 0.125
+        },
+        {
+          "name": "linalg_solve_fp32_diagnostic",
+          "status": "PASS",
+          "note": "diagnostic only: does fp32 linalg.solve work (cuSOLVER mapping presence)",
+          "detail": {
+            "error": "RuntimeError: cusolver error: CUSOLVER_STATUS_INTERNAL_ERROR, when calling `cusolverDnSgetrf( handle, m, n, dA, ldda, static_cast<float*>(dataPtr.get()), ipiv, info)`. If you keep seeing this error, you may use `torch.backends.cuda.preferred_linalg_library()` to try linear algebra operators with other supported backends. See https://pytorch.org/docs/stable/backends.html#torch.backends.cuda.preferred_linalg_library",
+            "status_code": null,
+            "not_supported_class": false,
+            "cudnn_error": false,
+            "works": false,
+            "note": "diagnostic: fp32 linalg.solve also unavailable -> no cuSOLVER mapping at all (not only fp64)"
+          },
+          "error": null,
+          "elapsed_s": 0.001
+        },
+        {
+          "name": "fp32_context_after_fp64_errors",
+          "status": "PASS",
+          "note": "fp32 GEMM still works after caught fp64 failures",
+          "detail": {
+            "max_abs": 2.2831499052244908e-05,
+            "rel_max": 4.687132713429307e-07,
+            "rel_l2": 2.0489833945594455e-07,
+            "ref_absmax": 48.711014703785516,
+            "all_finite": true,
+            "context_healthy": true
+          },
+          "error": null,
+          "elapsed_s": 0.162
+        }
+      ]
+    }
+  },
+  "tests": [
+    {
+      "section": "blas",
+      "name": "cublas_gemm_fp32_1024x1024",
+      "status": "PASS",
+      "note": "torch.matmul -> cublasSgemm",
+      "detail": {
+        "max_abs": 0.00021997233167780905,
+        "rel_max": 1.3724149721898555e-06,
+        "rel_l2": 5.729123172896535e-07,
+        "ref_absmax": 160.28120949949735,
+        "all_finite": true,
+        "median_ms": 0.371,
+        "tolerance": "rel_l2<1e-5, rel_max<1e-4"
+      },
+      "error": null,
+      "elapsed_s": 1.092
+    },
+    {
+      "section": "blas",
+      "name": "cublas_gemm_fp16_1024x1024",
+      "status": "PASS",
+      "note": "torch.matmul -> cublasHgemm",
+      "detail": {
+        "max_abs": 0.06258996995165944,
+        "rel_max": 0.00039409552810305343,
+        "rel_l2": 0.00020763035736570123,
+        "ref_absmax": 158.81928488996346,
+        "all_finite": true,
+        "median_ms": 0.448,
+        "tolerance": "rel_l2<1e-2, rel_max<5e-2 (fp16 inputs, fp32 accumulate ref)"
+      },
+      "error": null,
+      "elapsed_s": 0.188
+    },
+    {
+      "section": "blas",
+      "name": "cublas_gemm_bf16_1024x1024",
+      "status": "PASS",
+      "note": "torch.matmul -> bf16 GEMM",
+      "detail": {
+        "max_abs": 0.4955098256468773,
+        "rel_max": 0.0032138595595637568,
+        "rel_l2": 0.0016630973463251468,
+        "ref_absmax": 154.17905370891094,
+        "all_finite": true,
+        "median_ms": 0.602,
+        "tolerance": "rel_l2<3e-2, rel_max<2e-1 (bf16 inputs/output)"
+      },
+      "error": null,
+      "elapsed_s": 0.039
+    },
+    {
+      "section": "blas",
+      "name": "cublas_batched_gemm_fp32_8x128x128",
+      "status": "PASS",
+      "note": "torch.bmm -> cublasGemmStridedBatched",
+      "detail": {
+        "max_abs": 2.3032577622927874e-05,
+        "rel_max": 3.997733047875586e-07,
+        "rel_l2": 2.0405722564143278e-07,
+        "ref_absmax": 57.614096156739365,
+        "all_finite": true,
+        "median_ms": 0.13,
+        "tolerance": "rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 0.005
+    },
+    {
+      "section": "blas",
+      "name": "cublas_batched_gemm_fp16_8x128x128",
+      "status": "PASS",
+      "note": "torch.bmm fp16",
+      "detail": {
+        "max_abs": 0.01561165414750576,
+        "rel_max": 0.0002816366520687373,
+        "rel_l2": 0.0002065676043005636,
+        "ref_absmax": 55.43189791822806,
+        "all_finite": true,
+        "median_ms": 0.126,
+        "tolerance": "rel_l2<1e-2"
+      },
+      "error": null,
+      "elapsed_s": 0.004
+    },
+    {
+      "section": "blas",
+      "name": "cublas_gemv_fp32_1024",
+      "status": "PASS",
+      "note": "torch.mv -> cublasSgemv",
+      "detail": {
+        "max_abs": 1.140451597336778e-05,
+        "rel_max": 1.031603593527711e-07,
+        "rel_l2": 8.401088877614247e-08,
+        "ref_absmax": 110.5513401166863,
+        "all_finite": true,
+        "median_ms": 0.075,
+        "tolerance": "rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 0.086
+    },
+    {
+      "section": "blas",
+      "name": "cublas_gemv_fp16_1024",
+      "status": "PASS",
+      "note": "torch.mv fp16",
+      "detail": {
+        "max_abs": 0.030690782994497567,
+        "rel_max": 0.00023381158949696521,
+        "rel_l2": 0.00020715056517690774,
+        "ref_absmax": 131.26288162416313,
+        "all_finite": true,
+        "median_ms": 0.106,
+        "tolerance": "rel_l2<1e-2"
+      },
+      "error": null,
+      "elapsed_s": 0.008
+    },
+    {
+      "section": "blas",
+      "name": "cublas_addmm_fp32_1024",
+      "status": "PASS",
+      "note": "torch.addmm -> GEMM + bias epilogue",
+      "detail": {
+        "max_abs": 0.0002079212111425477,
+        "rel_max": 1.4182344597181463e-06,
+        "rel_l2": 5.724108034430783e-07,
+        "ref_absmax": 146.60566856052068,
+        "all_finite": true,
+        "median_ms": 0.491,
+        "tolerance": "rel_l2<1e-5 (bias broadcast epilogue)"
+      },
+      "error": null,
+      "elapsed_s": 0.032
+    },
+    {
+      "section": "blas",
+      "name": "cublas_linear_fp16_128x1024x512",
+      "status": "PASS",
+      "note": "F.linear fp16 (addmm epilogue)",
+      "detail": {
+        "max_abs": 0.0614985516294837,
+        "rel_max": 0.0003947096852180064,
+        "rel_l2": 0.0002954802287221364,
+        "ref_absmax": 155.80704992206302,
+        "all_finite": true,
+        "median_ms": 0.4,
+        "tolerance": "rel_l2<1e-2 (F.linear = addmm bias epilogue, fp16)"
+      },
+      "error": null,
+      "elapsed_s": 0.137
+    },
+    {
+      "section": "blas",
+      "name": "cufft_fft_ifft_1d_4096",
+      "status": "PASS",
+      "note": "torch.fft.fft/ifft roundtrip",
+      "detail": {
+        "roundtrip_real": {
+          "max_abs": 7.152557373046875e-07,
+          "rel_max": 1.7718518651516782e-07,
+          "rel_l2": 1.8497646769252546e-07,
+          "ref_absmax": 4.036769390106201,
+          "all_finite": true
+        },
+        "roundtrip_imag_max_abs": 3.4392584780107427e-07,
+        "vs_cpu_fft": {
+          "max_abs": 2.8756813762242928e-05,
+          "rel_max": 1.7621609568802524e-07,
+          "rel_l2": 1.364685079341922e-07,
+          "ref_absmax": 163.19061916542677,
+          "all_finite": true
+        },
+        "median_ms": 0.116,
+        "tolerance": "roundtrip max_abs<1e-4; vs CPU fft rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 2.029
+    },
+    {
+      "section": "blas",
+      "name": "cufft_c2c_1d_4096",
+      "status": "PASS",
+      "note": "complex64 C2C fft/ifft",
+      "detail": {
+        "roundtrip": {
+          "max_abs": 9.5367431640625e-07,
+          "rel_max": 2.646688579042527e-07,
+          "rel_l2": 2.112036938178626e-07,
+          "ref_absmax": 3.603273630142212,
+          "all_finite": true
+        },
+        "vs_cpu_fft": {
+          "max_abs": 4.164959736385754e-05,
+          "rel_max": 1.314225992219316e-07,
+          "rel_l2": 1.408193938363074e-07,
+          "ref_absmax": 316.9135111498169,
+          "all_finite": true
+        },
+        "tolerance": "complex64 C2C: roundtrip max_abs<1e-4; vs CPU rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 0.001
+    },
+    {
+      "section": "blas",
+      "name": "cufft_rfft2_irfft2_64x96",
+      "status": "PASS",
+      "note": "torch.fft.rfft2/irfft2",
+      "detail": {
+        "roundtrip": {
+          "max_abs": 8.344650268554688e-07,
+          "rel_max": 2.1113304548861465e-07,
+          "rel_l2": 1.8407660917607536e-07,
+          "ref_absmax": 3.9523184299468994,
+          "all_finite": true
+        },
+        "vs_cpu_rfft2": {
+          "max_abs": 3.583202922641249e-05,
+          "rel_max": 1.6471573359511208e-07,
+          "rel_l2": 1.3499689011024568e-07,
+          "ref_absmax": 217.53859479199016,
+          "all_finite": true
+        },
+        "spectrum_shape": [
+          64,
+          49
+        ],
+        "tolerance": "rfft2/irfft2 64x96: roundtrip max_abs<1e-4; vs CPU rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 1.465
+    },
+    {
+      "section": "blas",
+      "name": "cusparse_coo_mm_exact",
+      "status": "PASS",
+      "note": "torch.sparse.mm COO fp32 integer values",
+      "detail": {
+        "max_abs": 0.0,
+        "rel_max": 0.0,
+        "rel_l2": 0.0,
+        "ref_absmax": 373.0,
+        "all_finite": true,
+        "nnz": 3073,
+        "path": "torch.sparse.mm(COO, dense) fp32 integer values",
+        "tolerance": "max_abs == 0 exactly (integer values, exact sums)"
+      },
+      "error": null,
+      "elapsed_s": 0.315
+    },
+    {
+      "section": "blas",
+      "name": "cusparse_csr_mm_exact",
+      "status": "PASS",
+      "note": "torch.sparse.mm CSR fp32 integer values",
+      "detail": {
+        "max_abs": 0.0,
+        "rel_max": 0.0,
+        "rel_l2": 0.0,
+        "ref_absmax": 373.0,
+        "all_finite": true,
+        "nnz": 3073,
+        "path": "torch.sparse.mm(CSR, dense) via cpu_to_sparse_csr_then_cuda",
+        "tolerance": "max_abs == 0 exactly (integer values, exact sums)"
+      },
+      "error": null,
+      "elapsed_s": 0.002
+    },
+    {
+      "section": "blas",
+      "name": "cusparse_coo_mm_random",
+      "status": "PASS",
+      "note": "torch.sparse.mm COO random fp32",
+      "detail": {
+        "max_abs": 1.6324826521696423e-06,
+        "rel_max": 1.0414291363197136e-07,
+        "rel_l2": 5.805211598261359e-08,
+        "ref_absmax": 15.675407910504994,
+        "all_finite": true,
+        "nnz": 3267,
+        "tolerance": "rel_l2<1e-5 (random fp32 values)"
+      },
+      "error": null,
+      "elapsed_s": 0.002
+    },
+    {
+      "section": "blas",
+      "name": "cusparse_csr_mm_random",
+      "status": "PASS",
+      "note": "torch.sparse.mm CSR random fp32",
+      "detail": {
+        "max_abs": 1.9047261261562198e-06,
+        "rel_max": 1.0571119295988143e-07,
+        "rel_l2": 5.8742854892666105e-08,
+        "ref_absmax": 18.01820670852787,
+        "all_finite": true,
+        "nnz": 3339,
+        "path": "cpu_to_sparse_csr_then_cuda",
+        "tolerance": "rel_l2<1e-5 (random fp32 values)"
+      },
+      "error": null,
+      "elapsed_s": 0.002
+    },
+    {
+      "section": "blas",
+      "name": "curand_randn_determinism",
+      "status": "PASS",
+      "note": "torch.randn same seed -> identical; stats",
+      "detail": {
+        "same_seed_exact": true,
+        "different_seed_differs": true,
+        "mean": -8.473836351186037e-05,
+        "std": 1.0011652708053589,
+        "min": -4.915647983551025,
+        "max": 4.713446617126465,
+        "samples": 1048576,
+        "tolerance": "exact same-seed match; |mean|<0.01; 0.99<std<1.01"
+      },
+      "error": null,
+      "elapsed_s": 0.701
+    },
+    {
+      "section": "blas",
+      "name": "curand_rand_determinism",
+      "status": "PASS",
+      "note": "torch.rand same seed -> identical; U[0,1)",
+      "detail": {
+        "same_seed_exact": true,
+        "mean": 0.49984198808670044,
+        "std": 0.2887950837612152,
+        "min": 1.2362143024802208e-06,
+        "max": 0.9999988675117493,
+        "in_unit_interval": true,
+        "tolerance": "exact same-seed match; U[0,1): |mean-0.5|<0.01, |std-0.2887|<0.005"
+      },
+      "error": null,
+      "elapsed_s": 0.045
+    },
+    {
+      "section": "blas",
+      "name": "curand_cuda_generator_determinism",
+      "status": "PASS",
+      "note": "explicit CUDA generator reproducibility",
+      "detail": {
+        "same_seed_exact": true,
+        "different_seed_differs": true,
+        "tolerance": "explicit torch.Generator(device='cuda') reproduces per seed"
+      },
+      "error": null,
+      "elapsed_s": 0.0
+    },
+    {
+      "section": "blas",
+      "name": "curand_dropout",
+      "status": "PASS",
+      "note": "F.dropout mask/scale determinism",
+      "detail": {
+        "same_seed_same_mask": true,
+        "zero_fraction": 0.29962825775146484,
+        "expected_zero_fraction": 0.3,
+        "kept_scale": 1.4285714285714286,
+        "kept_value_max_err": 0.0,
+        "kept_values": 734393,
+        "tolerance": "same mask for same seed; zero fraction 0.3+-0.003; kept==1/(1-p)"
+      },
+      "error": null,
+      "elapsed_s": 0.175
+    },
+    {
+      "section": "dnn",
+      "name": "cudnn_conv2d_fp32_3x3",
+      "status": "PASS",
+      "note": "cuDNN->MIOpen conv2d",
+      "detail": {
+        "max_abs": 7.303162778526939e-06,
+        "rel_max": 1.6333784427125472e-07,
+        "rel_l2": 1.409012209949732e-07,
+        "ref_absmax": 44.712006645554816,
+        "all_finite": true,
+        "median_ms": 0.114,
+        "shape": [
+          4,
+          16,
+          32,
+          32
+        ],
+        "dtype": "float32",
+        "tolerance": "rel_l2<0.0001, rel_max<0.001"
+      },
+      "error": null,
+      "elapsed_s": 1.271
+    },
+    {
+      "section": "dnn",
+      "name": "cudnn_conv2d_fp32_5x5",
+      "status": "PASS",
+      "note": "cuDNN->MIOpen conv2d 5x5",
+      "detail": {
+        "max_abs": 7.161044688785978e-06,
+        "rel_max": 1.8529155471455889e-07,
+        "rel_l2": 1.4111011068889708e-07,
+        "ref_absmax": 38.6474424040402,
+        "all_finite": true,
+        "median_ms": 0.163,
+        "shape": [
+          2,
+          8,
+          64,
+          64
+        ],
+        "dtype": "float32",
+        "tolerance": "rel_l2<0.0001, rel_max<0.001"
+      },
+      "error": null,
+      "elapsed_s": 0.005
+    },
+    {
+      "section": "dnn",
+      "name": "cudnn_conv2d_fp16_3x3",
+      "status": "PASS",
+      "note": "cuDNN->MIOpen conv2d fp16",
+      "detail": {
+        "max_abs": 0.022473837248981,
+        "rel_max": 0.0005533852261433179,
+        "rel_l2": 0.0003104356782261263,
+        "ref_absmax": 40.611559881363064,
+        "all_finite": true,
+        "median_ms": 0.244,
+        "shape": [
+          4,
+          16,
+          32,
+          32
+        ],
+        "dtype": "float16",
+        "tolerance": "rel_l2<0.005, rel_max<0.05"
+      },
+      "error": null,
+      "elapsed_s": 0.067
+    },
+    {
+      "section": "dnn",
+      "name": "cudnn_maxpool2d_2x2",
+      "status": "PASS",
+      "note": "F.max_pool2d exactness",
+      "detail": {
+        "max_abs": 0.0,
+        "rel_max": 0.0,
+        "rel_l2": 0.0,
+        "ref_absmax": 4.033751964569092,
+        "all_finite": true,
+        "path_note": "torch native CUDA pooling kernel (PyTorch does not use cuDNN for max_pool2d)",
+        "tolerance": "max_abs == 0 exactly (selection-only op)"
+      },
+      "error": null,
+      "elapsed_s": 0.013
+    },
+    {
+      "section": "dnn",
+      "name": "cudnn_maxpool2d_3x3_s2_p1",
+      "status": "PASS",
+      "note": "F.max_pool2d exactness",
+      "detail": {
+        "max_abs": 0.0,
+        "rel_max": 0.0,
+        "rel_l2": 0.0,
+        "ref_absmax": 4.088483810424805,
+        "all_finite": true,
+        "tolerance": "max_abs == 0 exactly"
+      },
+      "error": null,
+      "elapsed_s": 0.001
+    },
+    {
+      "section": "dnn",
+      "name": "cudnn_conv_transpose2d_fp32",
+      "status": "PASS",
+      "note": "cuDNN->MIOpen conv_transpose2d",
+      "detail": {
+        "max_abs": 4.8719153373788515e-06,
+        "rel_max": 1.958142871230603e-07,
+        "rel_l2": 1.226134717189495e-07,
+        "ref_absmax": 24.880285340553705,
+        "all_finite": true,
+        "median_ms": 0.168,
+        "shape": [
+          4,
+          16,
+          32,
+          32
+        ],
+        "tolerance": "rel_l2<1e-4, rel_max<1e-3"
+      },
+      "error": null,
+      "elapsed_s": 0.319
+    },
+    {
+      "section": "dnn",
+      "name": "cudnn_conv_transpose2d_fp16",
+      "status": "PASS",
+      "note": "cuDNN->MIOpen conv_transpose2d fp16",
+      "detail": {
+        "max_abs": 0.015581952407956123,
+        "rel_max": 0.0005650356733655997,
+        "rel_l2": 0.0002887791855412119,
+        "ref_absmax": 27.576935656368732,
+        "all_finite": true,
+        "median_ms": 0.332,
+        "shape": [
+          4,
+          16,
+          32,
+          32
+        ],
+        "tolerance": "rel_l2<5e-3 (fp16)"
+      },
+      "error": null,
+      "elapsed_s": 0.181
+    },
+    {
+      "section": "dnn",
+      "name": "native_fallback_batchnorm2d",
+      "status": "PASS",
+      "note": "cuDNN BN unmapped; native path with cudnn disabled (clean process)",
+      "detail": {
+        "max_abs": 4.7134557012995515e-07,
+        "rel_max": 1.3097968769232217e-07,
+        "rel_l2": 5.3485439035563965e-08,
+        "ref_absmax": 3.5986157734409128,
+        "all_finite": true,
+        "running_mean_err": 4.668265773943858e-10,
+        "running_var_err": 8.405318485671387e-08,
+        "eval_mode": {
+          "max_abs": 3.286096488253065e-07,
+          "rel_max": 8.943288337483596e-08,
+          "rel_l2": 5.7984052135428665e-08,
+          "ref_absmax": 3.6743716228852863,
+          "all_finite": true
+        },
+        "method": "torch.backends.cudnn.enabled=False -> native BatchNorm2d",
+        "tolerance": "train rel_l2<1e-5, running stats exact-ish, eval rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 0.425
+    },
+    {
+      "section": "dnn",
+      "name": "native_fallback_lstm",
+      "status": "PASS",
+      "note": "cuDNN RNN unmapped; native path with cudnn disabled from creation",
+      "detail": {
+        "out": {
+          "max_abs": 4.944491782676863e-08,
+          "rel_max": 1.1446477396088733e-07,
+          "rel_l2": 1.23468339419939e-07,
+          "ref_absmax": 0.431966238308949,
+          "all_finite": true
+        },
+        "h_n": {
+          "max_abs": 4.944491782676863e-08,
+          "rel_max": 1.1446477396088733e-07,
+          "rel_l2": 1.300886548346559e-07,
+          "ref_absmax": 0.431966238308949,
+          "all_finite": true
+        },
+        "c_n": {
+          "max_abs": 7.591833817155447e-08,
+          "rel_max": 9.38018982880856e-08,
+          "rel_l2": 8.772409368374125e-08,
+          "ref_absmax": 0.8093475671291117,
+          "all_finite": true
+        },
+        "method": "torch.backends.cudnn.enabled=False -> native LSTM (cuDNN off before model creation, per zluda_ops.cudnn_fallback guidance)",
+        "tolerance": "rel_l2<1e-4 vs CPU float64 LSTM with identical weights"
+      },
+      "error": null,
+      "elapsed_s": 0.316
+    },
+    {
+      "section": "expected",
+      "name": "expected_fail_raw_cudnn_batch_norm",
+      "status": "PASS",
+      "note": "raw cuDNN batch norm expected NOT_SUPPORTED",
+      "detail": {
+        "error": "RuntimeError: cuDNN error: CUDNN_STATUS_NOT_SUPPORTED. This error may appear if you passed in a non-contiguous input.",
+        "status_code": "CUDNN_STATUS_NOT_SUPPORTED",
+        "not_supported_class": true,
+        "cudnn_error": true,
+        "unexpected_success": false,
+        "expected": "CUDNN_STATUS_NOT_SUPPORTED (raw torch.cudnn_batch_norm)"
+      },
+      "error": null,
+      "elapsed_s": 0.957
+    },
+    {
+      "section": "expected",
+      "name": "expected_fail_batchnorm2d_module_cudnn",
+      "status": "PASS",
+      "note": "nn.BatchNorm2d with cuDNN expected NOT_SUPPORTED",
+      "detail": {
+        "error": "RuntimeError: cuDNN error: CUDNN_STATUS_NOT_SUPPORTED. This error may appear if you passed in a non-contiguous input.",
+        "status_code": "CUDNN_STATUS_NOT_SUPPORTED",
+        "not_supported_class": true,
+        "cudnn_error": true,
+        "unexpected_success": false,
+        "expected": "CUDNN_STATUS_NOT_SUPPORTED (plain nn.BatchNorm2d forward with cuDNN enabled; native fallback proven in section dnn)"
+      },
+      "error": null,
+      "elapsed_s": 0.304
+    },
+    {
+      "section": "expected",
+      "name": "expected_fail_cudnn_lstm",
+      "status": "PASS",
+      "note": "nn.LSTM with cuDNN expected INTERNAL_ERROR",
+      "detail": {
+        "error": "RuntimeError: cuDNN error: CUDNN_STATUS_INTERNAL_ERROR",
+        "status_code": "CUDNN_STATUS_INTERNAL_ERROR",
+        "not_supported_class": false,
+        "cudnn_error": true,
+        "unexpected_success": false,
+        "expected": "CUDNN_STATUS_INTERNAL_ERROR (nn.LSTM forward with cuDNN enabled; native fallback proven in section dnn)"
+      },
+      "error": null,
+      "elapsed_s": 0.014
+    },
+    {
+      "section": "expected",
+      "name": "expected_fail_process_alive",
+      "status": "PASS",
+      "note": "process/context survives the caught cuDNN errors",
+      "detail": {
+        "process_alive": true,
+        "matmul_finite": true
+      },
+      "error": null,
+      "elapsed_s": 1.146
+    },
+    {
+      "section": "fp64",
+      "name": "fp64_h2d_d2h_transfer",
+      "status": "PASS",
+      "note": "float64 tensor transfer sanity",
+      "detail": {
+        "bit_exact": true,
+        "dtype": "torch.float64",
+        "device": "cuda:0"
+      },
+      "error": null,
+      "elapsed_s": 0.061
+    },
+    {
+      "section": "fp64",
+      "name": "expected_fail_fp64_matmul",
+      "status": "PASS",
+      "note": "expected FAIL: cublasDgemm NOT_SUPPORTED",
+      "detail": {
+        "error": "RuntimeError: CUDA error: CUBLAS_STATUS_NOT_SUPPORTED when calling `cublasDgemm( handle, opa, opb, m, n, k, &alpha, a, lda, b, ldb, &beta, c, ldc)`",
+        "status_code": null,
+        "not_supported_class": true,
+        "cudnn_error": false,
+        "unexpected_success": false,
+        "expected": "CUBLAS_STATUS_NOT_SUPPORTED (fp64 GEMM)",
+        "stage": "torch.matmul fp64 32x32",
+        "matched_not_supported": true
+      },
+      "error": null,
+      "elapsed_s": 0.99
+    },
+    {
+      "section": "fp64",
+      "name": "expected_fail_fp64_mv",
+      "status": "PASS",
+      "note": "expected FAIL: cublasDgemv NOT_SUPPORTED",
+      "detail": {
+        "error": "RuntimeError: CUDA error: CUBLAS_STATUS_NOT_SUPPORTED when calling `cublasDgemv(handle, op, m, n, &alpha, a, lda, x, incx, &beta, y, incy)`",
+        "status_code": null,
+        "not_supported_class": true,
+        "cudnn_error": false,
+        "unexpected_success": false,
+        "expected": "CUBLAS_STATUS_NOT_SUPPORTED (fp64 GEMV)",
+        "stage": "torch.mv fp64 256x256",
+        "matched_not_supported": true
+      },
+      "error": null,
+      "elapsed_s": 0.003
+    },
+    {
+      "section": "fp64",
+      "name": "expected_fail_fp64_linalg_solve",
+      "status": "PASS",
+      "note": "expected FAIL: cuSOLVER/cuBLAS fp64 NOT_SUPPORTED",
+      "detail": {
+        "error": "RuntimeError: cusolver error: CUSOLVER_STATUS_INTERNAL_ERROR, when calling `cusolverDnDgetrf( handle, m, n, dA, ldda, static_cast<double*>(dataPtr.get()), ipiv, info)`. If you keep seeing this error, you may use `torch.backends.cuda.preferred_linalg_library()` to try linear algebra operators with other supported backends. See https://pytorch.org/docs/stable/backends.html#torch.backends.cuda.preferred_linalg_library",
+        "status_code": null,
+        "not_supported_class": false,
+        "cudnn_error": false,
+        "unexpected_success": false,
+        "expected": "CUSOLVER/CUBLAS NOT_SUPPORTED (float64 linear solve)",
+        "stage": "torch.linalg.solve fp64 64",
+        "matched_not_supported": false
+      },
+      "error": null,
+      "elapsed_s": 0.125
+    },
+    {
+      "section": "fp64",
+      "name": "linalg_solve_fp32_diagnostic",
+      "status": "PASS",
+      "note": "diagnostic only: does fp32 linalg.solve work (cuSOLVER mapping presence)",
+      "detail": {
+        "error": "RuntimeError: cusolver error: CUSOLVER_STATUS_INTERNAL_ERROR, when calling `cusolverDnSgetrf( handle, m, n, dA, ldda, static_cast<float*>(dataPtr.get()), ipiv, info)`. If you keep seeing this error, you may use `torch.backends.cuda.preferred_linalg_library()` to try linear algebra operators with other supported backends. See https://pytorch.org/docs/stable/backends.html#torch.backends.cuda.preferred_linalg_library",
+        "status_code": null,
+        "not_supported_class": false,
+        "cudnn_error": false,
+        "works": false,
+        "note": "diagnostic: fp32 linalg.solve also unavailable -> no cuSOLVER mapping at all (not only fp64)"
+      },
+      "error": null,
+      "elapsed_s": 0.001
+    },
+    {
+      "section": "fp64",
+      "name": "fp32_context_after_fp64_errors",
+      "status": "PASS",
+      "note": "fp32 GEMM still works after caught fp64 failures",
+      "detail": {
+        "max_abs": 2.2831499052244908e-05,
+        "rel_max": 4.687132713429307e-07,
+        "rel_l2": 2.0489833945594455e-07,
+        "ref_absmax": 48.711014703785516,
+        "all_finite": true,
+        "context_healthy": true
+      },
+      "error": null,
+      "elapsed_s": 0.162
+    }
+  ],
+  "counts": {
+    "PASS": 39
+  },
+  "artifacts": {
+    "blas": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_blas.json",
+    "dnn": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_dnn.json",
+    "expected": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_expected.json",
+    "fp64": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_fp64.json"
+  },
+  "gpu": {
+    "torch": "2.7.1+cu118",
+    "torch_cuda": "11.8",
+    "python": "3.10.11",
+    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+    "compute_capability": "8.6",
+    "multi_processor_count": 20,
+    "total_memory_gb": 7.984,
+    "cudnn_available": true
+  },
+  "env": {
+    "HIP_PATH": "G:\\zluda\\hip",
+    "ZLUDA_CC": "8.6",
+    "HIP_VISIBLE_DEVICES": "0",
+    "TORCH_CUDNN_V8_API_DISABLED": "1",
+    "ROCBLAS_USE_HIPBLASLT": "0",
+    "ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH": "G:\\zluda\\tensile_overrides\\gfx1010_hh.csv",
+    "MIOPEN_ENABLE_LOGGING": null,
+    "ZLUDA_AUTO_OPS": null,
+    "ZLUDA_OPS_DISABLE": null,
+    "PYTHONPATH": null,
+    "CUDA_VISIBLE_DEVICES": null,
+    "torch_allow_tf32_matmul": false,
+    "torch_allow_tf32_cudnn": true,
+    "float32_matmul_precision": "highest",
+    "cudnn_enabled": true,
+    "cudnn_benchmark": false,
+    "cudnn_version_runtime": 91301
+  },
+  "diagnostic_sections": {
+    "fft": {
+      "artifact": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_fft.json",
+      "result": "3/3 PASS",
+      "process_exit": "0xC0000409 (STATUS_STACK_BUFFER_OVERRUN) at DLL detach",
+      "tests": [
+        {
+          "name": "cufft_fft_ifft_1d_4096",
+          "status": "PASS"
+        },
+        {
+          "name": "cufft_c2c_1d_4096",
+          "status": "PASS"
+        },
+        {
+          "name": "cufft_rfft2_irfft2_64x96",
+          "status": "PASS"
+        }
+      ]
+    },
+    "sparse": {
+      "artifact": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_sparse.json",
+      "result": "4/4 PASS",
+      "process_exit": "0xC0000409 (STATUS_STACK_BUFFER_OVERRUN) at DLL detach",
+      "tests": [
+        {
+          "name": "cusparse_coo_mm_exact",
+          "status": "PASS"
+        },
+        {
+          "name": "cusparse_csr_mm_exact",
+          "status": "PASS"
+        },
+        {
+          "name": "cusparse_coo_mm_random",
+          "status": "PASS"
+        },
+        {
+          "name": "cusparse_csr_mm_random",
+          "status": "PASS"
+        }
+      ]
+    }
+  },
+  "logs": {
+    "agent16_cuda_libs_run2.log": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_run2.log",
+    "agent16_cuda_libs_run3_blas.log": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_run3_blas.log",
+    "agent16_cuda_libs_run4_blas_exitfast.log": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_run4_blas_exitfast.log",
+    "agent16_cuda_libs_run5_diag.log": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_run5_diag.log",
+    "agent16_cuda_libs_run6_minsections.log": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_run6_minsections.log"
+  },
+  "minimal_teardown_repro": {
+    "log": "C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_cuda_libs_run6_minsections.log",
+    "commands": [
+      "G:\\zluda\\run-zluda.cmd G:\\zluda\\venv\\Scripts\\python.exe -u C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_min_ctrl.py  (3-line fp32 matmul)",
+      "G:\\zluda\\run-zluda.cmd G:\\zluda\\venv\\Scripts\\python.exe -u C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_min_fft.py  (3-line torch.fft.fft)",
+      "G:\\zluda\\run-zluda.cmd G:\\zluda\\venv\\Scripts\\python.exe -u C:\\Users\\artyom\\AppData\\Local\\Temp\\agent16_min_sparse.py  (3-line torch.sparse.mm)"
+    ],
+    "observed": {
+      "min_matmul_control": {
+        "stdout": "min_matmul ok (64, 64)",
+        "exit": 0
+      },
+      "min_fft": {
+        "stdout": "min_fft ok (64,)",
+        "exit": -2147483645,
+        "exit_hex": "0x80000003 STATUS_BREAKPOINT"
+      },
+      "min_sparse": {
+        "stdout": "min_sparse ok (8, 4)",
+        "exit": -1073740791,
+        "exit_hex": "0xC0000409 STATUS_STACK_BUFFER_OVERRUN"
+      }
+    },
+    "conclusion": "A single torch.fft call or a single torch.sparse.mm call is enough to make the ZLUDA-injected python process exit abnormally at DLL detach; the matmul-only control exits 0. Outputs are correct and printed before the crash."
+  },
+  "stability_note": "All 39 checks in the main suite PASS and every artifact is written. However, processes that exercised cuFFT or cuSPARSE exit abnormally after the tests and JSON writes complete: blas section -1073740791 (0xC0000409), isolated FFT-only section -1073740791, isolated sparse-only section -1073740791; with os._exit() the blas process still exits 0xC0000409, i.e. the crash is in DLL_PROCESS_DETACH, not Python teardown. Minimal 3-line repros: matmul-only control exits 0, torch.fft.fft-only exits -2147483645 (0x80000003 STATUS_BREAKPOINT), torch.sparse.mm-only exits -1073740791 (0xC0000409). cuBLAS/cuDNN/cuSOLVER-only sections (dnn 9/9, expected 4/4, fp64 6/6) exit 0. Observed in 4 of 5 blas runs (one earlier blas run exited normally with rc=1), so it is intermittent. Functional results are unaffected, but scripts/CI must not trust the process exit code on cuFFT/cuSPARSE paths (tolerate these codes or call os._exit)."
+}

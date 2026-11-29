@@ -1,0 +1,123 @@
+{
+  "timestamp": "2026-11-29T18:15:25",
+  "torch": "2.7.1+cu118",
+  "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+  "int4": [
+    {
+      "n": 4096,
+      "k": 4096,
+      "m": 1,
+      "int4_us": 87.3,
+      "fp16_linear_us": 282.9,
+      "speedup_vs_fp16": 3.24,
+      "err_vs_dequant_ref": 0.00781,
+      "err_vs_fp16_weight": 1.2991,
+      "packed_weight_MB": 8.0,
+      "fp16_weight_MB": 32.0
+    },
+    {
+      "n": 4096,
+      "k": 4096,
+      "m": 4,
+      "int4_us": 148.4,
+      "fp16_linear_us": 284.7,
+      "speedup_vs_fp16": 1.92,
+      "err_vs_dequant_ref": 0.00781,
+      "err_vs_fp16_weight": 1.3516,
+      "packed_weight_MB": 8.0,
+      "fp16_weight_MB": 32.0
+    },
+    {
+      "n": 2048,
+      "k": 1024,
+      "m": 1,
+      "int4_us": 61.9,
+      "fp16_linear_us": 168.0,
+      "speedup_vs_fp16": 2.71,
+      "err_vs_dequant_ref": 0.00391,
+      "err_vs_fp16_weight": 0.6299,
+      "packed_weight_MB": 1.0,
+      "fp16_weight_MB": 4.0
+    },
+    {
+      "n": 896,
+      "k": 1024,
+      "m": 4,
+      "int4_us": 58.7,
+      "fp16_linear_us": 62.9,
+      "speedup_vs_fp16": 1.07,
+      "err_vs_dequant_ref": 0.00391,
+      "err_vs_fp16_weight": 0.7422,
+      "packed_weight_MB": 0.44,
+      "fp16_weight_MB": 1.75
+    }
+  ],
+  "int8": [
+    {
+      "n": 4096,
+      "k": 4096,
+      "m": 1,
+      "fused_int8_us": 106.4,
+      "dequant_plus_linear_us": 1286.0,
+      "dequant_only_us": 1024.3,
+      "fp16_on_dequant_weight_us": 286.5,
+      "speedup_fused_vs_dequant_path": 12.09,
+      "speedup_fused_vs_fp16": 2.69,
+      "dequant_share_of_path_pct": 79.6,
+      "err_vs_dequant_ref": 0.00781
+    },
+    {
+      "n": 4096,
+      "k": 4096,
+      "m": 4,
+      "fused_int8_us": 139.5,
+      "dequant_plus_linear_us": 1280.6,
+      "dequant_only_us": 1029.4,
+      "fp16_on_dequant_weight_us": 279.7,
+      "speedup_fused_vs_dequant_path": 9.18,
+      "speedup_fused_vs_fp16": 2.0,
+      "dequant_share_of_path_pct": 80.4,
+      "err_vs_dequant_ref": 0.00781
+    },
+    {
+      "n": 2048,
+      "k": 1024,
+      "m": 1,
+      "fused_int8_us": 57.2,
+      "dequant_plus_linear_us": 346.4,
+      "dequant_only_us": 184.3,
+      "fp16_on_dequant_weight_us": 171.6,
+      "speedup_fused_vs_dequant_path": 6.06,
+      "speedup_fused_vs_fp16": 3.0,
+      "dequant_share_of_path_pct": 53.2,
+      "err_vs_dequant_ref": 0.00391
+    },
+    {
+      "n": 896,
+      "k": 1024,
+      "m": 4,
+      "fused_int8_us": 58.6,
+      "dequant_plus_linear_us": 172.2,
+      "dequant_only_us": 111.3,
+      "fp16_on_dequant_weight_us": 48.0,
+      "speedup_fused_vs_dequant_path": 2.94,
+      "speedup_fused_vs_fp16": 0.82,
+      "dequant_share_of_path_pct": 64.7,
+      "err_vs_dequant_ref": 0.00391
+    }
+  ],
+  "gptq_selftest": {
+    "gptq_err": 6e-05,
+    "awq_err": 6e-05,
+    "gptq_shape": [
+      256,
+      128
+    ],
+    "awq_shape": [
+      256,
+      128
+    ]
+  },
+  "fails": [],
+  "status": "PASS"
+}

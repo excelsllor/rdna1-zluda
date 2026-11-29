@@ -1,0 +1,236 @@
+[
+ {
+  "name": "device_context",
+  "status": "PASS",
+  "detail": "ok",
+  "device_name": "AMD Radeon RX 5700 XT [ZLUDA]",
+  "torch": "2.7.1+cu118",
+  "cuda": "11.8",
+  "compute_capability": "8.6",
+  "multi_processor_count": 20,
+  "total_mem_mb": 8176.0,
+  "current_stream": "<torch.cuda.Stream device=cuda:0 cuda_stream=0x0>"
+ },
+ {
+  "name": "runtime_alloc_copy_free",
+  "status": "PASS",
+  "detail": "ok",
+  "elems": 4194304,
+  "bytes": 16777216,
+  "allocated_delta_bytes": 16777216,
+  "h2d_d2h_d2d": "bit-exact",
+  "memset": "ok",
+  "reserved_before_free_mb": 54.0,
+  "reserved_after_free_mb": 0.0
+ },
+ {
+  "name": "runtime_streams_events",
+  "status": "PASS",
+  "detail": "ok",
+  "streams": 2,
+  "events": 3,
+  "elapsed_between_streams_ms": 0.655,
+  "fork_join_err": 0.0,
+  "async_pinned_h2d": "bit-exact",
+  "concurrent_matmul": "finite"
+ },
+ {
+  "name": "runtime_pinned_flag",
+  "status": "FAIL",
+  "detail": "torch.empty(pin_memory=True).is_pinned() is False; pageable.pin_memory().is_pinned() is False",
+  "is_pinned_empty_pin_memory": false,
+  "is_pinned_pageable_cpu": false,
+  "is_pinned_cuda_device": false,
+  "is_pinned_tensor_pin_memory": false,
+  "cuda_non_blocking_payload": "ok",
+  "pinned_roundtrip_payload": "ok"
+ },
+ {
+  "name": "runtime_mem_get_info",
+  "status": "PASS",
+  "detail": "ok",
+  "total_mb": 8176.0,
+  "free_before_alloc_mb": 6467.4,
+  "free_after_alloc_mb": 6211.4,
+  "free_after_free_mb": 6467.4,
+  "drop_mb": 256.0,
+  "recovered_mb": 256.0,
+  "total_stable": true,
+  "torch_allocated_mb": 24.4,
+  "torch_reserved_mb": 60.0
+ },
+ {
+  "name": "pinned_transfer_timing",
+  "status": "PASS",
+  "detail": "ok",
+  "bytes": 134217728,
+  "pageable": {
+   "host_call_ms": 7.695,
+   "stream_event_ms": 0.168,
+   "effective_gbs": 17.44
+  },
+  "pinned": {
+   "host_call_ms": 0.053,
+   "stream_event_ms": 0.066,
+   "sync_wait_ms": 4.797,
+   "effective_gbs": 2033.6
+  },
+  "host_call_pinned_vs_pageable": 0.01,
+  "note": "host_call_ms ~= real PCIe transfer time means the non_blocking H2D blocks the host (no async overlap); stream_event_ms ~= 0 then only means the host call did the copy, not that events are broken",
+  "transfer_bit_exact": true
+ },
+ {
+  "name": "event_timing_accuracy",
+  "status": "PASS",
+  "detail": "ok",
+  "op": "matmul 4096x4096 fp16 on side stream",
+  "event_ms": 19.699,
+  "wall_ms": 20.382,
+  "event_over_wall": 0.966
+ },
+ {
+  "name": "cuda_graph_capture_replay",
+  "status": "PASS",
+  "detail": "ok",
+  "capture_stream": "non-default side stream",
+  "capturing_inside_context": true,
+  "capturing_after_context": false,
+  "replays": 3,
+  "replay_err_y": 0.0,
+  "replay_err_z": 0.0,
+  "deterministic_across_replays": true,
+  "replay_err_after_extra_replays": 0.0,
+  "graph_pool_ptr": null
+ },
+ {
+  "name": "driver_pointer_attributes_diag",
+  "status": "PASS",
+  "detail": "ok",
+  "nvcuda": "G:\\zluda\\target\\release\\nvcuda.dll",
+  "torch_pin_memory_tensor": {
+   "cuPointerGetAttribute_rc": 0,
+   "memory_type": 1
+  },
+  "torch_cuda_device_tensor": {
+   "cuPointerGetAttribute_rc": 0,
+   "memory_type": 2
+  },
+  "torch_pageable_tensor": {
+   "cuPointerGetAttribute_rc": 1,
+   "memory_type": -1
+  },
+  "torch_pin_memory_tensor_plural": {
+   "cuPointerGetAttributes_rc": 0,
+   "memory_type": 1
+  },
+  "torch_cuda_device_tensor_plural": {
+   "cuPointerGetAttributes_rc": 0,
+   "memory_type": 2
+  },
+  "cuMemHostGetFlags": {
+   "rc": 801,
+   "flags": 4294967295
+  },
+  "cuMemHostAlloc": {
+   "rc": 0,
+   "ptr": "0x407f60000"
+  },
+  "raw_cuMemHostAlloc_tensor": {
+   "cuPointerGetAttribute_rc": 0,
+   "memory_type": 1
+  },
+  "cuMemFreeHost_rc": 0,
+  "cuda_enum_expectations": {
+   "CU_MEMORYTYPE_HOST": 1,
+   "CU_MEMORYTYPE_DEVICE": 2,
+   "CU_MEMORYTYPE_ARRAY": 3,
+   "CU_MEMORYTYPE_UNIFIED": 4
+  }
+ },
+ {
+  "name": "hip_pointer_attributes_diag",
+  "status": "PASS",
+  "detail": "ok",
+  "hip_runtime": "G:\\zluda\\hip\\bin\\amdhip64_7.dll",
+  "torch_pin_memory_tensor": {
+   "hipPointerGetAttribute_rc": 0,
+   "memory_type": 1
+  },
+  "torch_cuda_device_tensor": {
+   "hipPointerGetAttribute_rc": 0,
+   "memory_type": 2
+  },
+  "hip_enum_reference": {
+   "hipMemoryTypeUnregistered": 0,
+   "hipMemoryTypeHost": 1,
+   "hipMemoryTypeDevice": 2,
+   "hipMemoryTypeArray": 3,
+   "hipMemoryTypeUnified": 4
+  }
+ },
+ {
+  "name": "cudart_pointer_attributes_diag",
+  "status": "PASS",
+  "detail": "ok",
+  "cudart": "G:\\zluda\\venv\\Lib\\site-packages\\torch\\lib\\cudart64_110.dll",
+  "torch_pin_memory_tensor": {
+   "ptr": "0x41f010000",
+   "err": 0,
+   "last_error_after_call": 0,
+   "type": 3,
+   "device": 0,
+   "devicePointer": "0x41f010000",
+   "hostPointer": "0x41f010000"
+  },
+  "torch_pageable_tensor": {
+   "ptr": "0x5eba8400100",
+   "err": 0,
+   "last_error_after_call": 0,
+   "type": 0,
+   "device": -2,
+   "devicePointer": null,
+   "hostPointer": "0x5eba8400100"
+  },
+  "torch_cuda_device_tensor": {
+   "ptr": "0x413810000",
+   "err": 0,
+   "last_error_after_call": 0,
+   "type": 3,
+   "device": 0,
+   "devicePointer": "0x413810000",
+   "hostPointer": "0x413810000"
+  },
+  "cudaHostGetFlags_pinned_tensor": {
+   "err": 801,
+   "flags": 0,
+   "last_error_after_call": 801
+  },
+  "cudaHostAlloc": {
+   "err": 0,
+   "last_error_after_call": 0,
+   "ptr": "0x407f60000",
+   "cudaHostGetFlags": {
+    "err": 801,
+    "flags": 0,
+    "last_error_after_call": 801
+   },
+   "cudaFreeHost_err": 0
+  },
+  "raw_cudaHostAlloc_buffer": {
+   "ptr": "0x407f60000",
+   "err": 0,
+   "last_error_after_call": 0,
+   "type": 3,
+   "device": 0,
+   "devicePointer": "0x407f60000",
+   "hostPointer": "0x407f60000"
+  },
+  "is_pinned_tensor_flag": false,
+  "note": "torch's CUDAHooks::isPinnedPtr does cudaPointerGetAttributes and returns attr.type == cudaMemoryTypeHost (1). Expected for pin_memory buffer: err=0 type=1; for device memory: err=0 type=2"
+ },
+ {
+  "name": "SUMMARY",
+  "status": "FAIL",
+  "detail": "10/11 checks passed, 1 failed"
+ }
+]

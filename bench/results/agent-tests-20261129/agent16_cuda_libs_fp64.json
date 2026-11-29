@@ -1,0 +1,131 @@
+{
+  "area": "cuda_libraries",
+  "agent": "agent-16",
+  "section": "fp64",
+  "started": "2026-11-29T18:27:45",
+  "updated": "2026-11-29T18:27:47",
+  "gpu": {
+    "torch": "2.7.1+cu118",
+    "torch_cuda": "11.8",
+    "python": "3.10.11",
+    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+    "compute_capability": "8.6",
+    "multi_processor_count": 20,
+    "total_memory_gb": 7.984,
+    "cudnn_available": true
+  },
+  "env": {
+    "HIP_PATH": "G:\\zluda\\hip",
+    "ZLUDA_CC": "8.6",
+    "HIP_VISIBLE_DEVICES": "0",
+    "TORCH_CUDNN_V8_API_DISABLED": "1",
+    "ROCBLAS_USE_HIPBLASLT": "0",
+    "ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH": "G:\\zluda\\tensile_overrides\\gfx1010_hh.csv",
+    "MIOPEN_ENABLE_LOGGING": null,
+    "ZLUDA_AUTO_OPS": null,
+    "ZLUDA_OPS_DISABLE": null,
+    "PYTHONPATH": null,
+    "CUDA_VISIBLE_DEVICES": null,
+    "torch_allow_tf32_matmul": false,
+    "torch_allow_tf32_cudnn": true,
+    "float32_matmul_precision": "highest",
+    "cudnn_enabled": true,
+    "cudnn_benchmark": false,
+    "cudnn_version_runtime": 91301
+  },
+  "tests": [
+    {
+      "name": "fp64_h2d_d2h_transfer",
+      "status": "PASS",
+      "note": "float64 tensor transfer sanity",
+      "detail": {
+        "bit_exact": true,
+        "dtype": "torch.float64",
+        "device": "cuda:0"
+      },
+      "error": null,
+      "elapsed_s": 0.061
+    },
+    {
+      "name": "expected_fail_fp64_matmul",
+      "status": "PASS",
+      "note": "expected FAIL: cublasDgemm NOT_SUPPORTED",
+      "detail": {
+        "error": "RuntimeError: CUDA error: CUBLAS_STATUS_NOT_SUPPORTED when calling `cublasDgemm( handle, opa, opb, m, n, k, &alpha, a, lda, b, ldb, &beta, c, ldc)`",
+        "status_code": null,
+        "not_supported_class": true,
+        "cudnn_error": false,
+        "unexpected_success": false,
+        "expected": "CUBLAS_STATUS_NOT_SUPPORTED (fp64 GEMM)",
+        "stage": "torch.matmul fp64 32x32",
+        "matched_not_supported": true
+      },
+      "error": null,
+      "elapsed_s": 0.99
+    },
+    {
+      "name": "expected_fail_fp64_mv",
+      "status": "PASS",
+      "note": "expected FAIL: cublasDgemv NOT_SUPPORTED",
+      "detail": {
+        "error": "RuntimeError: CUDA error: CUBLAS_STATUS_NOT_SUPPORTED when calling `cublasDgemv(handle, op, m, n, &alpha, a, lda, x, incx, &beta, y, incy)`",
+        "status_code": null,
+        "not_supported_class": true,
+        "cudnn_error": false,
+        "unexpected_success": false,
+        "expected": "CUBLAS_STATUS_NOT_SUPPORTED (fp64 GEMV)",
+        "stage": "torch.mv fp64 256x256",
+        "matched_not_supported": true
+      },
+      "error": null,
+      "elapsed_s": 0.003
+    },
+    {
+      "name": "expected_fail_fp64_linalg_solve",
+      "status": "PASS",
+      "note": "expected FAIL: cuSOLVER/cuBLAS fp64 NOT_SUPPORTED",
+      "detail": {
+        "error": "RuntimeError: cusolver error: CUSOLVER_STATUS_INTERNAL_ERROR, when calling `cusolverDnDgetrf( handle, m, n, dA, ldda, static_cast<double*>(dataPtr.get()), ipiv, info)`. If you keep seeing this error, you may use `torch.backends.cuda.preferred_linalg_library()` to try linear algebra operators with other supported backends. See https://pytorch.org/docs/stable/backends.html#torch.backends.cuda.preferred_linalg_library",
+        "status_code": null,
+        "not_supported_class": false,
+        "cudnn_error": false,
+        "unexpected_success": false,
+        "expected": "CUSOLVER/CUBLAS NOT_SUPPORTED (float64 linear solve)",
+        "stage": "torch.linalg.solve fp64 64",
+        "matched_not_supported": false
+      },
+      "error": null,
+      "elapsed_s": 0.125
+    },
+    {
+      "name": "linalg_solve_fp32_diagnostic",
+      "status": "PASS",
+      "note": "diagnostic only: does fp32 linalg.solve work (cuSOLVER mapping presence)",
+      "detail": {
+        "error": "RuntimeError: cusolver error: CUSOLVER_STATUS_INTERNAL_ERROR, when calling `cusolverDnSgetrf( handle, m, n, dA, ldda, static_cast<float*>(dataPtr.get()), ipiv, info)`. If you keep seeing this error, you may use `torch.backends.cuda.preferred_linalg_library()` to try linear algebra operators with other supported backends. See https://pytorch.org/docs/stable/backends.html#torch.backends.cuda.preferred_linalg_library",
+        "status_code": null,
+        "not_supported_class": false,
+        "cudnn_error": false,
+        "works": false,
+        "note": "diagnostic: fp32 linalg.solve also unavailable -> no cuSOLVER mapping at all (not only fp64)"
+      },
+      "error": null,
+      "elapsed_s": 0.001
+    },
+    {
+      "name": "fp32_context_after_fp64_errors",
+      "status": "PASS",
+      "note": "fp32 GEMM still works after caught fp64 failures",
+      "detail": {
+        "max_abs": 2.2831499052244908e-05,
+        "rel_max": 4.687132713429307e-07,
+        "rel_l2": 2.0489833945594455e-07,
+        "ref_absmax": 48.711014703785516,
+        "all_finite": true,
+        "context_healthy": true
+      },
+      "error": null,
+      "elapsed_s": 0.162
+    }
+  ]
+}
