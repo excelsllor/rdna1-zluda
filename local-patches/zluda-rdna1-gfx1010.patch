@@ -826,10 +826,10 @@ index 5baebc24710afbcb8f4b540c3163090dfb279af5..bba8bb2f756360466682415eeb2a1ffa
      "zluda_trace_blaslt",
 diff --git a/ENGINE_COMPARISON.md b/ENGINE_COMPARISON.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..065a29dcded65e695c32f7321574dc3f3e9d84f8
+index 0000000000000000000000000000000000000000..53a5fcee1e9a3e478d1967a849ae8e7c2928e05b
 --- /dev/null
 +++ b/ENGINE_COMPARISON.md
-@@ -0,0 +1,268 @@
+@@ -0,0 +1,269 @@
 +# Engine comparison: Vulkan (Ollama) vs ZLUDA (PyTorch/Triton) on gfx1010
 +
 +Final report: 2026-11-25. GPU: RX 5700 XT (gfx1010, 8 GB). Model: Qwen2.5-0.5B
@@ -997,8 +997,9 @@ index 0000000000000000000000000000000000000000..065a29dcded65e695c32f7321574dc3f
 +  vLLM/paged-attention port, ExLlamaV2/AWQ, xformers/flash-attn PTX
 +  compatibility, ComfyUI/SD/Flux real-workload measurements (conv fp16 ->
 +  fp32 Winograd workaround is available), llama.cpp HIP/ROCm build for a
-+  native-ROCm baseline on this machine (ROCm 6.4 has no gfx1010 support, so a
-+  TheRock-based build is needed), ONNX Runtime/TensorRT-like paths are out of
++  native-ROCm baseline on this machine (our ROCm 10.1/TheRock stack does
++  support gfx1010 — it is Release Ready in TheRock — so a TheRock-based
++  HIP build is viable; do not use the legacy ROCm 6.4 SDK path), ONNX Runtime/TensorRT-like paths are out of
 +  scope.
 +
 +Tooling / methodology:
