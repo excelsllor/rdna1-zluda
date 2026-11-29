@@ -85,3 +85,21 @@ G:\zluda\run-zluda.cmd C:\build\llama.cpp\build-ptx86\bin\llama-bench.exe ^
   -m G:\zluda\models\qwen05-gguf\qwen2.5-0.5b-instruct-fp16.gguf ^
   -p 2048,8192,32768 -n 32 -ngl 99 -fa 0 -r 1
 ```
+
+## 2026-11-29: llama.cpp experiments (FA=1, Q4 + FORCE_CUBLAS)
+
+Both were attempted on the current fork under kill-only supervision; the GPU
+survived both (driver not wedged this time).
+
+- **F16, `-fa 1`:** still fails. `ggml_cuda_flash_attn_ext_mma_f16_case`
+  (fattn-mma-f16.cuh:2252) calls
+  `cudaFuncSetAttribute(fattn_kernel, MaxDynamicSharedMemorySize, ...)` and ZLUDA
+  returns `CUDA error: named symbol not found` -> the specific fatnn MMA kernel
+  variant is not resolvable/translatable (software-fallback MMA covers only a few
+  mma/ldmatrix shapes). FA=0 (vector kernels) remains the working path.
+- **Q4_K_M + `GGML_CUDA_FORCE_CUBLAS=1`:** model/device init succeeds (8176 MiB,
+  CC 8.6) but the run hangs during model loading/dequant before any benchmark
+  line; the watchdog killed it after the timeout, driver stayed healthy. MMQ was
+  already unusable; FORCE_CUBLAS does not rescue Q4_K_M at this stage.
+- Practical state unchanged: llama.cpp works only with the custom compute_86-PTX
+  build, F16 GGUF, `-fa 0`, `-ngl 99`, graphs/PDL disabled.

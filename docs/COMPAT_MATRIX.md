@@ -105,3 +105,22 @@ auto): still fails while loading/launching Inductor-generated Triton kernels
 remains the blocker for decode compile; prefill compile (math SDPA) and raw
 CUDA-graph replay (`zluda_ops.graph_decode.GraphDecoder`) remain the working
 paths. GPU state after the failed launch: see sanity run in the same commit.
+
+
+## 2026-11-29: llama.cpp experiments (FA=1, Q4 + FORCE_CUBLAS)
+
+Both were attempted on the current fork under kill-only supervision; the GPU
+survived both (driver not wedged this time).
+
+- **F16, `-fa 1`:** still fails. `ggml_cuda_flash_attn_ext_mma_f16_case`
+  (fattn-mma-f16.cuh:2252) calls
+  `cudaFuncSetAttribute(fattn_kernel, MaxDynamicSharedMemorySize, ...)` and ZLUDA
+  returns `CUDA error: named symbol not found` -> the specific fatnn MMA kernel
+  variant is not resolvable/translatable (software-fallback MMA covers only a few
+  mma/ldmatrix shapes). FA=0 (vector kernels) remains the working path.
+- **Q4_K_M + `GGML_CUDA_FORCE_CUBLAS=1`:** model/device init succeeds (8176 MiB,
+  CC 8.6) but the run hangs during model loading/dequant before any benchmark
+  line; the watchdog killed it after the timeout, driver stayed healthy. MMQ was
+  already unusable; FORCE_CUBLAS does not rescue Q4_K_M at this stage.
+- Practical state unchanged: llama.cpp works only with the custom compute_86-PTX
+  build, F16 GGUF, `-fa 0`, `-ngl 99`, graphs/PDL disabled.
