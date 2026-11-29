@@ -160,3 +160,22 @@ cuSOLVER/LU (наши фиксы после 50203b0 новее), RTX/конве�
 (и `pnputil /restart-device`) требуют elevation; UAC в этой сессии недоступен.
 GPU при этом здоров (`gpu_sanity` OK). Для перезапуска драйвера нужен запуск
 терминала от имени администратора (или перезагрузка).
+
+## Полный post-PTX регресс (2026-11-29, после переноса shim-правок и пересборки nvcuda)
+
+Прогон `tools/post_ptx_regression.ps1` (все тесты под GPU-lock, артефакт
+`bench/results/post_ptx_regression.json`):
+
+| Тест | Результат |
+|---|---|
+| GPU CI gate (`regression_gate.py --tag ci-20261129-230036`) | **PASS**, checks=36, bad=0, regressions=0 |
+| phase2 kernels | **9/9 PASS** |
+| shim smoke | **4/4 PASS** |
+| train suite | **7/7 PASS** |
+| matmul correctness | **19/19 PASS** (fp16/bf16/fp32/addmm/bmm) |
+| infra probe | **20/25** (ожидаемо: BN/LSTM/GRU, fp64 Dgemm, прочее) |
+| cudagraph_quick | eager 25.3 tok/s → graph 89.5 → **graph+fused 114.7 tok/s** (8.718 ms/tok), tokens equal 8/8, launch 2.63x |
+| llama.cpp F16 `-fa 0` | pp64 **3154.8 ± 28.3 t/s**, tg8 **187.9 ± 1.5 t/s** |
+
+Вывод: PTX/ISA-порт (8 файлов, +233/−22) и пересобранный `nvcuda.dll` не внесли
+регрессий ни в ядра, ни в обучение, ни в графики/логиты, ни в llama.cpp-путь.

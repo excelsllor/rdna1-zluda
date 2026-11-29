@@ -1,5 +1,5 @@
 {
- "tag": "ci-20261128-232040",
+ "tag": "ci-20261129-230036",
  "gpu": "AMD Radeon RX 5700 XT [ZLUDA]",
  "protocol": "single run; ordered suites; per-suite medians",
  "checks": {
@@ -7,7 +7,7 @@
   "p2:gqa_decode_speed                   {'gqa_us':": "OK",
   "p2:add_rms_norm_correctness           {'res_err':": "OK",
   "p2:add_rms_norm_speed                 {'fused_us'": "OK",
-  "p2:gqa_decode_m1_speed                {'m1_us': 1": "OK",
+  "p2:gqa_decode_m1_speed                {'m1_us': 8": "OK",
   "p2:embedding_gather_scale             {'err': 0.0": "OK",
   "p2:sampling_kernel                    {'greedy_ok": "OK",
   "p2:int8_prefill_matmul                {'err': 0.0": "OK",
@@ -41,20 +41,20 @@
   "train:optim8bit_step": "OK"
  },
  "metrics": {
-  "gqa_decode_speed:gqa_us": 99.9,
-  "gqa_decode_speed:old_us": 117.3,
-  "add_rms_norm_speed:fused_us": 66.5,
-  "add_rms_norm_speed:two_kernel_us": 78.9,
-  "gqa_decode_m1_speed:m1_us": 124.0,
-  "gqa_decode_m1_speed:old_us": 162.0,
-  "embedding_gather_scale:us": 45.0,
-  "sampling_kernel:us": 438.0,
-  "int8_prefill_matmul:int8_us": 473.6,
-  "int8_prefill_matmul:dequant_fp16_us": 232.4
+  "gqa_decode_speed:gqa_us": 83.9,
+  "gqa_decode_speed:old_us": 118.2,
+  "add_rms_norm_speed:fused_us": 34.8,
+  "add_rms_norm_speed:two_kernel_us": 48.0,
+  "gqa_decode_m1_speed:m1_us": 82.8,
+  "gqa_decode_m1_speed:old_us": 149.4,
+  "embedding_gather_scale:us": 23.3,
+  "sampling_kernel:us": 335.6,
+  "int8_prefill_matmul:int8_us": 477.1,
+  "int8_prefill_matmul:dequant_fp16_us": 223.6
  },
  "metrics_source": "bench/results JSON produced by this run",
  "regressions": [],
  "failures": [],
  "ok": true,
- "timestamp": "2026-11-28T23:21:10"
+ "timestamp": "2026-11-29T23:07:47"
 }

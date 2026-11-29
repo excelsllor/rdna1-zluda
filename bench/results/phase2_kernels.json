@@ -13,10 +13,10 @@
    "name": "gqa_decode_speed",
    "status": "OK",
    "detail": {
-    "gqa_us": 94.8,
-    "old_us": 117.6,
-    "speedup_vs_head_per_program": 1.24,
-    "effective_GBs": 11.1
+    "gqa_us": 83.9,
+    "old_us": 118.2,
+    "speedup_vs_head_per_program": 1.41,
+    "effective_GBs": 12.5
    }
   },
   {
@@ -31,18 +31,18 @@
    "name": "add_rms_norm_speed",
    "status": "OK",
    "detail": {
-    "fused_us": 65.8,
-    "two_kernel_us": 97.5,
-    "speedup": 1.48
+    "fused_us": 34.8,
+    "two_kernel_us": 48.0,
+    "speedup": 1.38
    }
   },
   {
    "name": "gqa_decode_m1_speed",
    "status": "OK",
    "detail": {
-    "m1_us": 142.4,
-    "old_us": 162.5,
-    "speedup": 1.14,
+    "m1_us": 82.8,
+    "old_us": 149.4,
+    "speedup": 1.8,
     "err": 4.9e-05
    }
   },
@@ -51,7 +51,7 @@
    "status": "OK",
    "detail": {
     "err": 0.0,
-    "us": 46.4
+    "us": 23.3
    }
   },
   {
@@ -60,7 +60,7 @@
    "detail": {
     "greedy_ok": true,
     "top50_hits": "40/40",
-    "us": 429.7
+    "us": 335.6
    }
   },
   {
@@ -68,8 +68,8 @@
    "status": "OK",
    "detail": {
     "err": 0.004,
-    "int8_us": 462.5,
-    "dequant_fp16_us": 235.5
+    "int8_us": 477.1,
+    "dequant_fp16_us": 223.6
    }
   },
   {
