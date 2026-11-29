@@ -176,3 +176,34 @@ outside the graph.
 `lm_head` (151936x896 matvec) is the largest single decode op: rocBLAS 9.73 ms
 vs Triton GEMV 0.86 ms (11x), which is why the GEMV path is essential for
 decode on this card.
+
+
+## Проверка и замеры CUDA graphs (2026-11-29, clean run)
+
+**Вердикт: CUDA graphs работают полноценно для capture/replay на ZLUDA/RDNA1.**
+Проверено (`bench/cudagraph_quick.py`, `bench/cudagraph_verify.py`,
+артефакты `bench/results/cudagraph_quick.json`, `cudagraph_verify.json`):
+
+| проверка | результат |
+|---|---|
+| capture цепочки из 12 ядер (GEMM rocBLAS + relu/add/mul) | OK |
+| replay после смены входных данных | OK, совпадает с eager (err 0.0) |
+| capture полного decode-шага Qwen2.5-0.5B (включая Triton GEMV/attention) | OK |
+| детерминизм: greedy-токены graph vs eager | **8/8 совпали** (fused и plain) |
+| двойной replay / повторный запуск | OK |
+| микро-бенч 12 ядер: eager 107.7 мкс → graph 94.4 мкс | **1.14x** (снятие launch overhead) |
+
+Замеры скорости декода (Qwen2.5-0.5B fp16, контекст 1024, greedy):
+| режим | ms/токен | токенов/с |
+|---|---|---|
+| eager (обычный цикл, с выбором токена) | 22.63 | 44.2 |
+| CUDA-graph replay (без обратной связи) | 10.88 | 91.9 |
+| CUDA-graph replay + fused attention | 8.63 | **115.8** |
+| CUDA-graph generate end-to-end (с argmax/item) | 13.77 | 72.6 |
+| CUDA-graph generate + fused attention | 11.07 | **90.4** |
+
+Итог: графы реально снимают launch-оверхед CPU (на eager-цикле экономия 1.6-2.1x
+end-to-end, 2.1-2.6x в режиме replay-замера), токены идентичны eager.
+Ограничения: фиксированные формы/буферы (вход обновляется через статические
+тензоры), `cuGraphExecUpdate`/memory-nodes отдельно не проверялись; capture
+требует non-default stream (torch.cuda.graph на side-stream).

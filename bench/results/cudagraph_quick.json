@@ -1,0 +1,67 @@
+{
+ "A": {
+  "err_capture": 0.258301,
+  "err_replay_after_input_change": 0.0,
+  "eager_us": 107.7,
+  "graph_us": 94.4,
+  "launch_speedup": 1.14,
+  "capture_ok": true,
+  "replay_uses_new_inputs": true
+ },
+ "B": {
+  "eager": {
+   "ms_per_token": 22.195,
+   "tok_per_s": 45.1
+  },
+  "graph_fused=False": {
+   "ms_per_token": 10.876,
+   "tok_per_s": 91.9,
+   "tokens_equal_vs_eager": 8,
+   "n_compared": 8
+  },
+  "graph_fused=True": {
+   "ms_per_token": 8.634,
+   "tok_per_s": 115.8,
+   "tokens_equal_vs_eager": 8,
+   "n_compared": 8,
+   "fast_stats": {
+    "fast": 48,
+    "fallback": 24
+   }
+  }
+ },
+ "verdict": {
+  "cudagraphs_work": true,
+  "decode_eager_tok_s": 45.1,
+  "decode_graph_tok_s": 91.9,
+  "decode_graph_fused_tok_s": 115.8,
+  "graph_vs_eager": 2.04,
+  "fused_vs_eager": 2.57,
+  "tokens_equal_graph": 8,
+  "tokens_equal_fused": 8,
+  "micro_launch_speedup": 1.14,
+  "end_to_end_graph_tok_s": 72.6,
+  "end_to_end_fused_tok_s": 90.4,
+  "end_to_end_speedup_graph": 1.64,
+  "end_to_end_speedup_fused": 2.05
+ },
+ "start_loadavg": null,
+ "B_end_to_end_generate": {
+  "eager_generate": {
+   "ms_per_token": 22.63,
+   "tok_per_s": 44.2
+  },
+  "graph_generate_fused_false": {
+   "ms_per_token": 13.767,
+   "tok_per_s": 72.6,
+   "tokens_equal_vs_eager": 8,
+   "n_compared": 8
+  },
+  "graph_generate_fused_true": {
+   "ms_per_token": 11.065,
+   "tok_per_s": 90.4,
+   "tokens_equal_vs_eager": 8,
+   "n_compared": 8
+  }
+ }
+}
