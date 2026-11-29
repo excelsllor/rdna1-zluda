@@ -1,0 +1,111 @@
+Iterations:        100
+Instructions:      2000
+Total Cycles:      33703
+Total uOps:        2400
+
+Dispatch Width:    1
+uOps Per Cycle:    0.07
+IPC:               0.06
+Block RThroughput: 24.0
+
+
+Instruction Info:
+[1]: #uOps
+[2]: Latency
+[3]: RThroughput
+[4]: MayLoad
+[5]: MayStore
+[6]: HasSideEffects (U)
+
+[1]    [2]    [3]    [4]    [5]    [6]    Instructions:
+ 1      320   1.00    *             U     global_load_dwordx4 v[10:13], v[4:5], off
+ 1      320   1.00    *             U     global_load_dwordx4 v[14:17], v[2:3], off
+ 1      5     1.00                  U     v_add_nc_u32_e32 v9, 32, v9
+ 2      5     2.00                  U     v_add_co_u32 v4, s0, 0x200, v4
+ 2      5     2.00                  U     v_add_co_ci_u32_e64 v5, s0, 0, v5, s0
+ 2      5     2.00                  U     v_add_co_u32 v2, s0, 0x200, v2
+ 1      5     1.00                  U     v_cmp_le_i32_e64 s1, s5, v9
+ 2      5     2.00                  U     v_add_co_ci_u32_e64 v3, s0, 0, v3, s0
+ 1      2     1.00                  U     s_or_b32 s7, s1, s7
+ 1      2     1.00                  U     s_waitcnt vmcnt(0)
+ 1      5     1.00                  U     v_fma_mix_f32 v18, v10, v14, 0 op_sel_hi:[1,1,0]
+ 1      5     1.00                  U     v_fma_mix_f32 v10, v10, v14, v18 op_sel:[1,1,0] op_sel_hi:[1,1,0]
+ 1      5     1.00                  U     v_fma_mix_f32 v10, v11, v15, v10 op_sel_hi:[1,1,0]
+ 1      5     1.00                  U     v_fma_mix_f32 v10, v11, v15, v10 op_sel:[1,1,0] op_sel_hi:[1,1,0]
+ 1      5     1.00                  U     v_fma_mix_f32 v10, v12, v16, v10 op_sel_hi:[1,1,0]
+ 1      5     1.00                  U     v_fma_mix_f32 v10, v12, v16, v10 op_sel:[1,1,0] op_sel_hi:[1,1,0]
+ 1      5     1.00                  U     v_fma_mix_f32 v10, v13, v17, v10 op_sel_hi:[1,1,0]
+ 1      5     1.00                  U     v_fma_mix_f32 v10, v13, v17, v10 op_sel:[1,1,0] op_sel_hi:[1,1,0]
+ 1      5     1.00                  U     v_add_f32_e32 v8, v8, v10
+ 1      2     1.00                  U     s_andn2_b32 exec_lo, exec_lo, s7
+
+
+Dynamic Dispatch Stall Cycles:
+RAT     - Register unavailable:                      799  (2.4%)
+RCU     - Retire tokens unavailable:                 0
+SCHEDQ  - Scheduler full:                            0
+LQ      - Load queue full:                           0
+SQ      - Store queue full:                          0
+GROUP   - Static restrictions on the dispatch group: 300  (0.9%)
+USH     - Uncategorised Structural Hazard:           30600  (90.8%)
+
+
+Dispatch Logic - number of cycles where we saw N micro opcodes dispatched:
+[# dispatched], [# cycles]
+ 0,              31703  (94.1%)
+ 1,              1600  (4.7%)
+ 2,              400  (1.2%)
+
+
+Schedulers - number of cycles where we saw N micro opcodes issued:
+[# issued], [# cycles]
+ 0,          31703  (94.1%)
+ 1,          1600  (4.7%)
+ 2,          400  (1.2%)
+
+Scheduler's queue usage:
+No scheduler resources used.
+
+
+Register File statistics:
+Total number of mappings created:    2500
+Max number of mappings used:         8
+
+
+Resources:
+[0]   - HWBranch
+[1]   - HWExport
+[2]   - HWLGKM
+[3]   - HWRC
+[4]   - HWSALU
+[5]   - HWTransVALU
+[6]   - HWVALU
+[7]   - HWVMEM
+
+
+Resource pressure per iteration:
+[0]    [1]    [2]    [3]    [4]    [5]    [6]    [7]    
+ -      -      -     24.00  7.00    -     15.00  2.00   
+
+Resource pressure by instruction:
+[0]    [1]    [2]    [3]    [4]    [5]    [6]    [7]    Instructions:
+ -      -      -     1.00    -      -      -     1.00   global_load_dwordx4 v[10:13], v[4:5], off
+ -      -      -     1.00    -      -      -     1.00   global_load_dwordx4 v[14:17], v[2:3], off
+ -      -      -     1.00    -      -     1.00    -     v_add_nc_u32_e32 v9, 32, v9
+ -      -      -     2.00   1.00    -     1.00    -     v_add_co_u32 v4, s0, 0x200, v4
+ -      -      -     2.00   1.00    -     1.00    -     v_add_co_ci_u32_e64 v5, s0, 0, v5, s0
+ -      -      -     2.00   1.00    -     1.00    -     v_add_co_u32 v2, s0, 0x200, v2
+ -      -      -     1.00    -      -     1.00    -     v_cmp_le_i32_e64 s1, s5, v9
+ -      -      -     2.00   1.00    -     1.00    -     v_add_co_ci_u32_e64 v3, s0, 0, v3, s0
+ -      -      -     1.00   1.00    -      -      -     s_or_b32 s7, s1, s7
+ -      -      -     1.00   1.00    -      -      -     s_waitcnt vmcnt(0)
+ -      -      -     1.00    -      -     1.00    -     v_fma_mix_f32 v18, v10, v14, 0 op_sel_hi:[1,1,0]
+ -      -      -     1.00    -      -     1.00    -     v_fma_mix_f32 v10, v10, v14, v18 op_sel:[1,1,0] op_sel_hi:[1,1,0]
+ -      -      -     1.00    -      -     1.00    -     v_fma_mix_f32 v10, v11, v15, v10 op_sel_hi:[1,1,0]
+ -      -      -     1.00    -      -     1.00    -     v_fma_mix_f32 v10, v11, v15, v10 op_sel:[1,1,0] op_sel_hi:[1,1,0]
+ -      -      -     1.00    -      -     1.00    -     v_fma_mix_f32 v10, v12, v16, v10 op_sel_hi:[1,1,0]
+ -      -      -     1.00    -      -     1.00    -     v_fma_mix_f32 v10, v12, v16, v10 op_sel:[1,1,0] op_sel_hi:[1,1,0]
+ -      -      -     1.00    -      -     1.00    -     v_fma_mix_f32 v10, v13, v17, v10 op_sel_hi:[1,1,0]
+ -      -      -     1.00    -      -     1.00    -     v_fma_mix_f32 v10, v13, v17, v10 op_sel:[1,1,0] op_sel_hi:[1,1,0]
+ -      -      -     1.00    -      -     1.00    -     v_add_f32_e32 v8, v8, v10
+ -      -      -     1.00   1.00    -      -      -     s_andn2_b32 exec_lo, exec_lo, s7

@@ -38,3 +38,6 @@ bench/q4k_kernel/logs/*.log
 bench/q4k_kernel/logs/*.dll
 bench/q4k_kernel/logs/*.exe
 bench/q4k_kernel/*.exe
+bench/mca_study/bin/
+bench/mca_study/obj/
+bench/mca_study/src/llvm/
