@@ -3512,6 +3512,90 @@ index 0000000000000000000000000000000000000000..e7021b0e297f79945c7e5402fbbfa21a
 +
 +if __name__ == "__main__":
 +    sys.exit(main())
+diff --git a/bench/attn_fused_test.py b/bench/attn_fused_test.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..81c61e8b9e4e233dc2a7e21826fb2c67153f0ded
+--- /dev/null
++++ b/bench/attn_fused_test.py
+@@ -0,0 +1,78 @@
++import sys
++import time
++
++import torch
++
++sys.path.insert(0, r"G:\zluda")
++import zluda_ops.auto  # noqa: F401  (Triton GEMV/FA + SDPA guard)
++from transformers import AutoModelForCausalLM
++from transformers.cache_utils import StaticCache
++
++torch.cuda.set_per_process_memory_fraction(0.8)
++torch.manual_seed(0)
++MODEL = r"G:\zluda\models\Qwen2.5-0.5B-Instruct"
++model = AutoModelForCausalLM.from_pretrained(
++    MODEL, local_files_only=True, low_cpu_mem_usage=True,
++    dtype=torch.float16, attn_implementation="sdpa").eval().cuda()
++
++P = 256
++
++
++def make_cache(n=64):
++    from transformers.cache_utils import StaticCache
++
++    return StaticCache(config=model.config, max_batch_size=1,
++                       max_cache_len=P + n + 8, device="cuda",
++                       dtype=torch.float16)
++
++
++def decode_logits(patch):
++    from zluda_ops import attn_fused
++
++    if patch:
++        attn_fused.install_attention(model)
++    try:
++        cache = make_cache()
++        ids = torch.randint(0, model.config.vocab_size, (1, P), device="cuda")
++        pos = torch.arange(P, device="cuda", dtype=torch.long)
++        with torch.no_grad():
++            out = model(input_ids=ids, past_key_values=cache, cache_position=pos,
++                        use_cache=True, logits_to_keep=1)
++        tok = out.logits[:, -1:].argmax(-1)
++        logs = [out.logits.clone()]
++        spos = torch.tensor([P], device="cuda", dtype=torch.long)
++        for i in range(3):
++            with torch.no_grad():
++                o = model(input_ids=tok, past_key_values=cache,
++                          cache_position=spos + i, use_cache=True,
++                          logits_to_keep=1)
++            tok = o.logits[:, -1:].argmax(-1)
++            if i == 0:
++                logs.append(o.logits.clone())
++        return logs
++    finally:
++        if patch:
++            attn_fused.uninstall_attention(model)
++
++
++base = decode_logits(False)
++fast = decode_logits(True)
++errs = [float((a.float() - b.float()).abs().max()) for a, b in zip(base, fast)]
++print("logits max err (prefill, first decode):", [round(e, 4) for e in errs], flush=True)
++
++# graph decode speed: baseline vs fused attention
++from zluda_ops.graph_decode import GraphDecoder
++
++ids = torch.randint(0, model.config.vocab_size, (1, 1024), device="cuda")
++base_ms = GraphDecoder(model, ids, max_new_tokens=8).replay_benchmark(12)
++print(f"baseline graph: {base_ms:.3f} ms/tok ({1000/base_ms:.1f} tok/s)", flush=True)
++from zluda_ops import attn_fused
++
++attn_fused.install_attention(model)
++try:
++    patched_ms = GraphDecoder(model, ids, max_new_tokens=8).replay_benchmark(12)
++    print(f"fused-attn graph: {patched_ms:.3f} ms/tok ({1000/patched_ms:.1f} tok/s) "
++          f"speedup {base_ms/patched_ms:.3f}x", flush=True)
++finally:
++    attn_fused.uninstall_attention(model)
++print("done", flush=True)
 diff --git a/bench/autotune_gemv.py b/bench/autotune_gemv.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..7672c8e75f348e90986256663adcee90b11c537f
@@ -15586,10 +15670,10 @@ index 0000000000000000000000000000000000000000..6095e5692d477ae01e8c69cf7a3f0c0b
 +  SDPA-бэкенды при импорте.
 diff --git a/docs/AGENT_AUDIT_REPORT_V2.md b/docs/AGENT_AUDIT_REPORT_V2.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..8bb16346693cac5b40b67776b39440c6683acc75
+index 0000000000000000000000000000000000000000..a4ba92bf7479f11d7858f8617a214f934bbf9d24
 --- /dev/null
 +++ b/docs/AGENT_AUDIT_REPORT_V2.md
-@@ -0,0 +1,197 @@
+@@ -0,0 +1,212 @@
 +# Повторный агентный анализ ZLUDA/RDNA1 (round 2, 2026-11-28)
 +
 +Метод: 6 discovery-агентов + 7-й верификатор; проверка по HEAD `b341756`, диффу
@@ -15787,6 +15871,21 @@ index 0000000000000000000000000000000000000000..8bb16346693cac5b40b67776b39440c6
 +Осталось открытым: llama.cpp non-TC PTX/`FORCE_CUBLAS` (reboot-ready эксперименты),
 +torch.compile decode, проводка fused QKV+RoPE+KV-append в GraphDecoder,
 +ComfyUI e2e 704x704, MIOpen RNN, телеметрия median/MAD и профайлер.
++
++## Попытка проводки fused QKV+RoPE+KV-append (2026-11-29): экспериментально, не включено
++
++- Ядро расширено bias-поддержкой и граф-безопасной позицией-тензором
++  (`zluda_ops/qkv_fused.py`), добавлен opt-in патч слоя
++  (`zluda_ops/attn_fused.py`, `install_attention(model)`), тест
++  `bench/attn_fused_test.py`.
++- Результат: патч запускается (без падений), но логиты расходятся с эталоном
++  (max err 8.0/14.1) и скорость в GraphDecoder не улучшается (13.45 vs 12.99
++  ms/tok, 0.97x). Причина не локализована (вероятно RoPE-конвенция/маска/порядок
++  голов при GQA); патч **по умолчанию не устанавливается** и помечен как
++  экспериментальный. Рабочий путь остаётся: 3 GEMV + отдельный RoPE + штатный
++  flash-decoding, уже дающий 1.24-1.34x в auto-диспатче.
++- Следующий шаг: отладить слой на одном attention (сравнить q/k/v и RoPE с HF
++  поэлементно), затем перемерить.
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..8926bd0612cc8e52a69d3371687f9ce9ea5e35b3
@@ -22932,6 +23031,151 @@ index 0000000000000000000000000000000000000000..a6c16c402b227657444e5c1dfdab2d9f
 +
 +__all__ = ["bf16", "fp16acc", "mha", "FlashAttention", "TritonFlashAttention", "attention", "flash_attn_func", "flash_attn_varlen_func", "scaled_dot_product_attention", "flash_decode_attn"]
 +from . import graph_decode  # noqa: F401
+diff --git a/zluda_ops/attn_fused.py b/zluda_ops/attn_fused.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..91445e266bc52b35eb82f5a0b6f81279beb951d2
+--- /dev/null
++++ b/zluda_ops/attn_fused.py
+@@ -0,0 +1,139 @@
++"""Layer-level wiring of the fused QKV+RoPE+KV-append kernel (optional).
++
++`install_attention()` patches Qwen2Attention.forward with a decode fast path:
++when the query is a single token, the cache is a StaticCache, fp16 and no
++attention mask is needed, it computes q/k/v + RoPE + cache append in ONE Triton
++kernel (bias-aware) and then attention over the cache with capture-safe torch
++ops (the future KV slots are masked by the cache_position tensor, so this works
++inside a CUDA-graph capture). Any unexpected situation falls back to the stock
++forward unchanged.
++
++Usage:
++    import zluda_ops.auto
++    from zluda_ops import attn_fused
++    attn_fused.install_attention(model)   # before constructing GraphDecoder
++    ...
++    attn_fused.uninstall_attention(model)
++"""
++
++import torch
++import torch.nn.functional as F
++
++from .qkv_fused import qkv_rope_append
++
++_STATE = {}
++
++
++def _build_weights(model):
++    """Concatenate q/k/v projections (and biases) for every Qwen2 layer."""
++    built = 0
++    for layer in model.model.layers:
++        attn = layer.self_attn
++        if not all(hasattr(attn, n) for n in ("q_proj", "k_proj", "v_proj")):
++            continue
++        w = torch.cat([attn.q_proj.weight, attn.k_proj.weight,
++                       attn.v_proj.weight], dim=0).detach().contiguous()
++        bias = None
++        if attn.q_proj.bias is not None:
++            bias = torch.cat([attn.q_proj.bias, attn.k_proj.bias,
++                              attn.v_proj.bias], dim=0).detach().contiguous()
++        attn._zluda_qkv = (w, bias)
++        built += 1
++    return built
++
++
++def _split_bias(bias, hq, hkv, d):
++    if bias is None:
++        return None, None, None
++    q_end = hq * d
++    k_end = q_end + hkv * d
++    return bias[:q_end], bias[q_end:k_end], bias[k_end:]
++
++
++def _fused_forward(self, hidden_states, position_embeddings=None,
++                   attention_mask=None, past_key_values=None,
++                   cache_position=None, **kwargs):
++    orig = _STATE.get("orig")
++    fast = _STATE.get("fast_path", True)
++    weights = getattr(self, "_zluda_qkv", None)
++    if (fast and orig is not None and weights is not None
++            and attention_mask is None and hidden_states.dim() == 3
++            and hidden_states.shape[1] == 1
++            and hidden_states.dtype == torch.float16
++            and position_embeddings is not None and cache_position is not None
++            and past_key_values is not None):
++        try:
++            from transformers.cache_utils import StaticCache
++
++            if isinstance(past_key_values, StaticCache):
++                layer = past_key_values.layers[self.layer_idx]
++                keys, values = layer.keys, layer.values
++                if keys is not None:
++                    hq = self.num_heads
++                    hkv = self.num_key_value_heads
++                    d = self.head_dim
++                    w, bias = weights
++                    qb, kb, vb = _split_bias(bias, hq, hkv, d)
++                    cos, sin = position_embeddings
++                    half = d // 2
++                    pos = cache_position[-1].reshape(1)
++                    q_out = torch.empty((1, hq, 1, d), device=hidden_states.device,
++                                        dtype=torch.float16)
++                    ok = qkv_rope_append(
++                        hidden_states.reshape(-1), w,
++                        cos[0, -1, :half].contiguous(),
++                        sin[0, -1, :half].contiguous(), keys, values,
++                        q_out, pos, q_bias=qb, k_bias=kb, v_bias=vb)
++                    if ok:
++                        nc = keys.shape[-2]
++                        k_all = keys[:, :, :, :].permute(0, 1, 3, 2)
++                        v_all = values[:, :, :, :]
++                        if hq != hkv:
++                            rep = hq // hkv
++                            k_all = k_all.repeat_interleave(rep, dim=1)
++                            v_all = v_all.repeat_interleave(rep, dim=1)
++                        scores = torch.matmul(q_out, k_all) * (d ** -0.5)
++                        kv_idx = torch.arange(nc, device=hidden_states.device)
++                        valid = (kv_idx <= pos.reshape(-1)[0]).view(1, 1, 1, nc)
++                        scores = scores.masked_fill(~valid, float("-inf"))
++                        probs = torch.softmax(scores.float(), dim=-1).to(torch.float16)
++                        ctx = torch.matmul(probs, v_all)
++                        out = ctx.transpose(1, 2).reshape(
++                            hidden_states.shape[0], 1, hq * d)
++                        return self.o_proj(out), None
++        except Exception:  # noqa: BLE001 - fall back to the stock implementation
++            pass
++    return orig(self, hidden_states=hidden_states,
++                 position_embeddings=position_embeddings,
++                 attention_mask=attention_mask, past_key_values=past_key_values,
++                 cache_position=cache_position, **kwargs)
++
++
++def install_attention(model, fast=True):
++    """Patch Qwen2Attention.forward of an already-loaded model."""
++    from transformers.models.qwen2.modeling_qwen2 import Qwen2Attention
++
++    if "orig" in _STATE and _STATE.get("model") is model:
++        return _STATE.get("layers", 0)
++    _STATE["orig"] = Qwen2Attention.forward
++    Qwen2Attention.forward = _fused_forward
++    _STATE["fast_path"] = bool(fast)
++    _STATE["model"] = model
++    _STATE["layers"] = _build_weights(model)
++    return _STATE["layers"]
++
++
++def uninstall_attention(model=None):
++    from transformers.models.qwen2.modeling_qwen2 import Qwen2Attention
++
++    if "orig" in _STATE:
++        Qwen2Attention.forward = _STATE.pop("orig")
++        _STATE.pop("model", None)
++        _STATE.pop("layers", None)
++    for layer in getattr(getattr(model, "model", None), "layers", []):
++        if hasattr(layer.self_attn, "_zluda_qkv"):
++            del layer.self_attn._zluda_qkv
++    return True
++
++
++__all__ = ["install_attention", "uninstall_attention"]
 diff --git a/zluda_ops/auto.py b/zluda_ops/auto.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..672871e3c485df1ad225e377fef3d6d3a2d14624
@@ -25689,25 +25933,20 @@ index 0000000000000000000000000000000000000000..2725af6f74a44c2869d5a36973d1c8ae
 +__all__ = ["AdamW8bit"]
 diff --git a/zluda_ops/qkv_fused.py b/zluda_ops/qkv_fused.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..d27b7a9411b9d4b118f98b4f12d7861c971b833f
+index 0000000000000000000000000000000000000000..8620faf1734dce9d97df907501130dfddae5bdae
 --- /dev/null
 +++ b/zluda_ops/qkv_fused.py
-@@ -0,0 +1,108 @@
-+"""Fused QKV projection + RoPE + KV-cache append for decode (Phase 2).
+@@ -0,0 +1,129 @@
++"""Fused QKV projection + RoPE + KV-cache append for decode (layer wiring).
 +
-+Replaces, per transformer layer on the decode path:
-+  * 3 GEMV launches (q/k/v projections),
-+  * 2 elementwise RoPE kernels (q and k),
-+  * 2 KV-cache writes (k/v index_copy),
-+with a single Triton kernel: one program per head output. For each program the
-+64 output rows of that head are dot products of x with the corresponding rows of
-+the concatenated q/k/v weight matrix; q and k heads then get rotate-half RoPE,
-+and all heads write directly into q_out / the KV cache at `pos`.
++Kernel: one program per head output. For each head it computes D outputs of the
++concatenated q/k/v weight matrix, adds the head bias if present, applies
++rotate-half RoPE to q/k and writes the new token directly into the KV cache at
++`pos`. `pos` is passed as an int64 device tensor so the same call is safe inside
++a CUDA-graph capture (GraphDecoder updates the position buffer outside the graph).
 +
-+Kernel layout assumption: D = 64, weights are the concatenation
-+    w_qkv = cat([Wq (Hq*64, K), Wk (Hkv*64, K), Wv (Hkv*64, K)], dim=0)
-+Cache layout: k_cache/v_cache (B, Hkv, N, D) fp16, contiguous; q_out (B, Hq, 1, D),
-+the kernel writes the single new token at `pos`.
++Layout assumption: D = 64; w_qkv = cat([Wq (Hq*64, K), Wk (Hkv*64, K),
++Wv (Hkv*64, K)], dim=0); k/v caches (Hkv, N, 64) or (B=1, Hkv, N, 64) contiguous.
 +"""
 +
 +import torch
@@ -25716,11 +25955,12 @@ index 0000000000000000000000000000000000000000..d27b7a9411b9d4b118f98b4f12d7861c
 +
 +
 +@triton.jit
-+def _qkv_rope_append_kernel(X, W, COS, SIN, Q_OUT, K_CACHE, V_CACHE,
++def _qkv_rope_append_kernel(X, W, BQ, BK_, BV_, COS, SIN, Q_OUT, K_CACHE,
++                            V_CACHE, POS,
 +                            HQ: tl.constexpr, HKV: tl.constexpr,
 +                            NCACHE: tl.constexpr, D: tl.constexpr,
 +                            HALF: tl.constexpr, K: tl.constexpr,
-+                            BK: tl.constexpr, POS):
++                            BK: tl.constexpr, HAS_BIAS: tl.constexpr):
 +    pid = tl.program_id(0)
 +    if pid < HQ:
 +        kind = 0
@@ -25746,8 +25986,19 @@ index 0000000000000000000000000000000000000000..d27b7a9411b9d4b118f98b4f12d7861c
 +        xm = tl.where((k0 + offs) < K, x, 0.0)
 +        acc_a += tl.sum(wa * xm[None, :], axis=1)
 +        acc_b += tl.sum(wb * xm[None, :], axis=1)
++    if HAS_BIAS:
++        if kind == 0:
++            acc_a += tl.load(BQ + head * D + offs_h).to(tl.float32)
++            acc_b += tl.load(BQ + head * D + HALF + offs_h).to(tl.float32)
++        elif kind == 1:
++            acc_a += tl.load(BK_ + head * D + offs_h).to(tl.float32)
++            acc_b += tl.load(BK_ + head * D + HALF + offs_h).to(tl.float32)
++        else:
++            acc_a += tl.load(BV_ + head * D + offs_h).to(tl.float32)
++            acc_b += tl.load(BV_ + head * D + HALF + offs_h).to(tl.float32)
++    pos = tl.load(POS)
 +    if kind == 2:
-+        dst = head * NCACHE * D + POS * D
++        dst = head * NCACHE * D + pos * D
 +        tl.store(V_CACHE + dst + offs_h, acc_a.to(V_CACHE.dtype.element_ty))
 +        tl.store(V_CACHE + dst + HALF + offs_h, acc_b.to(V_CACHE.dtype.element_ty))
 +    else:
@@ -25760,18 +26011,19 @@ index 0000000000000000000000000000000000000000..d27b7a9411b9d4b118f98b4f12d7861c
 +            tl.store(Q_OUT + dst + offs_h, ro_a.to(Q_OUT.dtype.element_ty))
 +            tl.store(Q_OUT + dst + HALF + offs_h, ro_b.to(Q_OUT.dtype.element_ty))
 +        else:
-+            dst = head * NCACHE * D + POS * D
++            dst = head * NCACHE * D + pos * D
 +            tl.store(K_CACHE + dst + offs_h, ro_a.to(K_CACHE.dtype.element_ty))
 +            tl.store(K_CACHE + dst + HALF + offs_h, ro_b.to(K_CACHE.dtype.element_ty))
 +
 +
 +def qkv_rope_append(x, w_qkv, cos, sin, k_cache, v_cache, q_out, pos,
-+                    block_k=512):
++                    q_bias=None, k_bias=None, v_bias=None, block_k=512):
 +    """Fused decode QKV+RoPE+KV-append.
 +
 +    x: (K,) fp16; w_qkv: ((Hq+2*Hkv)*64, K) fp16; cos/sin: (32,) fp16;
-+    k_cache/v_cache: (Hkv, N, 64) or (B, Hkv, N, 64) with B==1; q_out:
-+    (Hq, 1, 64) or (1, Hq, 1, 64). Returns True on success.
++    k_cache/v_cache: (Hkv, N, 64) or (1, Hkv, N, 64) contiguous; q_out:
++    (1, Hq, 1, 64) or (Hq, 1, 64); pos: int64 scalar tensor (graph-safe) or int.
++    Returns True on success.
 +    """
 +    if (not x.is_cuda or x.dtype != torch.float16 or x.dim() != 1
 +            or w_qkv.dtype != torch.float16):
@@ -25787,15 +26039,28 @@ index 0000000000000000000000000000000000000000..d27b7a9411b9d4b118f98b4f12d7861c
 +        return False
 +    if cos.numel() != 32 or sin.numel() != 32:
 +        return False
++    if q_bias is not None:
++        if q_bias.numel() != hq * 64 or k_bias is None or v_bias is None:
++            return False
++        if k_bias.numel() != hkv * 64 or v_bias.numel() != hkv * 64:
++            return False
++        has_bias = True
++    else:
++        has_bias = False
++        bogus = q_out
++        q_bias = k_bias = v_bias = bogus
++    if isinstance(pos, int):
++        pos = torch.tensor([pos], device=x.device, dtype=torch.int64)
++    elif pos.dim() == 0:
++        pos = pos.reshape(1)
 +    x = x.contiguous()
 +    w_qkv = w_qkv.contiguous()
-+    q_flat = q_out.reshape(-1)
-+    c_flat = k_cache.reshape(-1)
-+    v_flat = v_cache.reshape(-1)
 +    _qkv_rope_append_kernel[(total_heads,)](
-+        x, w_qkv, cos.contiguous(), sin.contiguous(), q_flat, c_flat, v_flat,
++        x, w_qkv, q_bias, k_bias, v_bias,
++        cos.contiguous(), sin.contiguous(),
++        q_out.reshape(-1), k_cache.reshape(-1), v_cache.reshape(-1), pos,
 +        HQ=hq, HKV=hkv, NCACHE=ncache, D=64, HALF=32, K=k, BK=block_k,
-+        POS=int(pos), num_warps=2, num_stages=1,
++        HAS_BIAS=has_bias, num_warps=2, num_stages=1,
 +    )
 +    return True
 +
