@@ -25,17 +25,19 @@ def winners_of(path):
     return {k: (i, solname.get(i, '<UNK>')) for k, (i, s) in out.items()}
 
 def cfg_of(name):
-    """core transferable params from solution name."""
+    """Core transferable params (must match seeds_from_diff.cfg_of)."""
     out = {}
-    for pat, key in [(r'MT(\d+x\d+x\d+)', 'MT'), (r'TT(\d+_\d+)', 'TT'),
-                     (r'WG(\d+_\d+_\d+)', 'WG'), (r'DU(\d+)', 'DU'),
-                     (r'GLVW[AB]?(\d+)', 'GLVW'), (r'GRVW(\d+)', 'GRVW'),
-                     (r'GSU(\d+)', 'GSU'), (r'SK(\d+)', 'SK'), (r'PK(\d+)', 'PK'),
-                     (r'WGM(\d+)', 'WGM'), (r'SU(\d+)', 'SU'),
-                     (r'VW(\d+)', 'VW'), (r'RVW(\d+)', 'RVW')]:
-        m = re.search(pat, name)
-        if m:
-            out[key] = m.group(1)
+    m = re.search(r'MT(\d+)x(\d+)x(\d+)', name)
+    if m:
+        out['MT'] = f"{m.group(1)}x{m.group(2)}"
+        out['DU'] = m.group(3)
+    for pat, key in [(r'TT(\d+_\d+)', 'TT'), (r'WG(\d+_\d+_\d+)', 'WG'),
+                     (r'GLVW[AB]?(\d+)', 'GLVW'), (r'GSU(\d+)', 'GSU'),
+                     (r'SK(\d+)', 'SK'), (r'PK(\d+)', 'PK'),
+                     (r'WGM(\d+)', 'WGM'), (r'_SU(\d+)_', 'SU')]:
+        mm = re.search(pat, name)
+        if mm:
+            out[key] = mm.group(1)
     return out
 
 # our seeds
@@ -85,7 +87,7 @@ for dp in glob.glob('D:/Ai_Progs/TensileLab/donor/**/TensileLibrary_Type_*_gfx*.
             donor_only_keys += 1
             if donor_only_keys <= 200:
                 diff_rows.append([arch, dtype, trans, key[0], key[1], key[2],
-                                  '(none)', dict(dc), wname[:100], idx])
+                                  '(none)', dict(dc), wname, idx])
         else:
             oc = tuple(sorted(cfg_of(ours_name).items()))
             if oc == dc:
@@ -93,7 +95,7 @@ for dp in glob.glob('D:/Ai_Progs/TensileLab/donor/**/TensileLibrary_Type_*_gfx*.
             else:
                 diff_winner += 1
                 diff_rows.append([arch, dtype, trans, key[0], key[1], key[2],
-                                  dict(oc), dict(dc), wname[:100], idx])
+                                  dict(oc), dict(dc), wname, idx])
 
 print(f'same winner: {same_winner}, diff winner: {diff_winner}, donor-only keys (capped): {donor_only_keys}')
 with open('D:/Ai_Progs/Zluda/b1/transfer_diff.csv', 'w', newline='') as f:
