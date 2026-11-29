@@ -1,18 +1,13 @@
-"""Fused QKV projection + RoPE + KV-cache append for decode (Phase 2).
+"""Fused QKV projection + RoPE + KV-cache append for decode (layer wiring).
 
-Replaces, per transformer layer on the decode path:
-  * 3 GEMV launches (q/k/v projections),
-  * 2 elementwise RoPE kernels (q and k),
-  * 2 KV-cache writes (k/v index_copy),
-with a single Triton kernel: one program per head output. For each program the
-64 output rows of that head are dot products of x with the corresponding rows of
-the concatenated q/k/v weight matrix; q and k heads then get rotate-half RoPE,
-and all heads write directly into q_out / the KV cache at `pos`.
+Kernel: one program per head output. For each head it computes D outputs of the
+concatenated q/k/v weight matrix, adds the head bias if present, applies
+rotate-half RoPE to q/k and writes the new token directly into the KV cache at
+`pos`. `pos` is passed as an int64 device tensor so the same call is safe inside
+a CUDA-graph capture (GraphDecoder updates the position buffer outside the graph).
 
-Kernel layout assumption: D = 64, weights are the concatenation
-    w_qkv = cat([Wq (Hq*64, K), Wk (Hkv*64, K), Wv (Hkv*64, K)], dim=0)
-Cache layout: k_cache/v_cache (B, Hkv, N, D) fp16, contiguous; q_out (B, Hq, 1, D),
-the kernel writes the single new token at `pos`.
+Layout assumption: D = 64; w_qkv = cat([Wq (Hq*64, K), Wk (Hkv*64, K),
+Wv (Hkv*64, K)], dim=0); k/v caches (Hkv, N, 64) or (B=1, Hkv, N, 64) contiguous.
 """
 
 import torch
@@ -21,11 +16,12 @@ import triton.language as tl
 
 
 @triton.jit
-def _qkv_rope_append_kernel(X, W, COS, SIN, Q_OUT, K_CACHE, V_CACHE,
+def _qkv_rope_append_kernel(X, W, BQ, BK_, BV_, COS, SIN, Q_OUT, K_CACHE,
+                            V_CACHE, POS,
                             HQ: tl.constexpr, HKV: tl.constexpr,
                             NCACHE: tl.constexpr, D: tl.constexpr,
                             HALF: tl.constexpr, K: tl.constexpr,
-                            BK: tl.constexpr, POS):
+                            BK: tl.constexpr, HAS_BIAS: tl.constexpr):
     pid = tl.program_id(0)
     if pid < HQ:
         kind = 0
@@ -51,8 +47,19 @@ def _qkv_rope_append_kernel(X, W, COS, SIN, Q_OUT, K_CACHE, V_CACHE,
         xm = tl.where((k0 + offs) < K, x, 0.0)
         acc_a += tl.sum(wa * xm[None, :], axis=1)
         acc_b += tl.sum(wb * xm[None, :], axis=1)
+    if HAS_BIAS:
+        if kind == 0:
+            acc_a += tl.load(BQ + head * D + offs_h).to(tl.float32)
+            acc_b += tl.load(BQ + head * D + HALF + offs_h).to(tl.float32)
+        elif kind == 1:
+            acc_a += tl.load(BK_ + head * D + offs_h).to(tl.float32)
+            acc_b += tl.load(BK_ + head * D + HALF + offs_h).to(tl.float32)
+        else:
+            acc_a += tl.load(BV_ + head * D + offs_h).to(tl.float32)
+            acc_b += tl.load(BV_ + head * D + HALF + offs_h).to(tl.float32)
+    pos = tl.load(POS)
     if kind == 2:
-        dst = head * NCACHE * D + POS * D
+        dst = head * NCACHE * D + pos * D
         tl.store(V_CACHE + dst + offs_h, acc_a.to(V_CACHE.dtype.element_ty))
         tl.store(V_CACHE + dst + HALF + offs_h, acc_b.to(V_CACHE.dtype.element_ty))
     else:
@@ -65,18 +72,19 @@ def _qkv_rope_append_kernel(X, W, COS, SIN, Q_OUT, K_CACHE, V_CACHE,
             tl.store(Q_OUT + dst + offs_h, ro_a.to(Q_OUT.dtype.element_ty))
             tl.store(Q_OUT + dst + HALF + offs_h, ro_b.to(Q_OUT.dtype.element_ty))
         else:
-            dst = head * NCACHE * D + POS * D
+            dst = head * NCACHE * D + pos * D
             tl.store(K_CACHE + dst + offs_h, ro_a.to(K_CACHE.dtype.element_ty))
             tl.store(K_CACHE + dst + HALF + offs_h, ro_b.to(K_CACHE.dtype.element_ty))
 
 
 def qkv_rope_append(x, w_qkv, cos, sin, k_cache, v_cache, q_out, pos,
-                    block_k=512):
+                    q_bias=None, k_bias=None, v_bias=None, block_k=512):
     """Fused decode QKV+RoPE+KV-append.
 
     x: (K,) fp16; w_qkv: ((Hq+2*Hkv)*64, K) fp16; cos/sin: (32,) fp16;
-    k_cache/v_cache: (Hkv, N, 64) or (B, Hkv, N, 64) with B==1; q_out:
-    (Hq, 1, 64) or (1, Hq, 1, 64). Returns True on success.
+    k_cache/v_cache: (Hkv, N, 64) or (1, Hkv, N, 64) contiguous; q_out:
+    (1, Hq, 1, 64) or (Hq, 1, 64); pos: int64 scalar tensor (graph-safe) or int.
+    Returns True on success.
     """
     if (not x.is_cuda or x.dtype != torch.float16 or x.dim() != 1
             or w_qkv.dtype != torch.float16):
@@ -92,15 +100,28 @@ def qkv_rope_append(x, w_qkv, cos, sin, k_cache, v_cache, q_out, pos,
         return False
     if cos.numel() != 32 or sin.numel() != 32:
         return False
+    if q_bias is not None:
+        if q_bias.numel() != hq * 64 or k_bias is None or v_bias is None:
+            return False
+        if k_bias.numel() != hkv * 64 or v_bias.numel() != hkv * 64:
+            return False
+        has_bias = True
+    else:
+        has_bias = False
+        bogus = q_out
+        q_bias = k_bias = v_bias = bogus
+    if isinstance(pos, int):
+        pos = torch.tensor([pos], device=x.device, dtype=torch.int64)
+    elif pos.dim() == 0:
+        pos = pos.reshape(1)
     x = x.contiguous()
     w_qkv = w_qkv.contiguous()
-    q_flat = q_out.reshape(-1)
-    c_flat = k_cache.reshape(-1)
-    v_flat = v_cache.reshape(-1)
     _qkv_rope_append_kernel[(total_heads,)](
-        x, w_qkv, cos.contiguous(), sin.contiguous(), q_flat, c_flat, v_flat,
+        x, w_qkv, q_bias, k_bias, v_bias,
+        cos.contiguous(), sin.contiguous(),
+        q_out.reshape(-1), k_cache.reshape(-1), v_cache.reshape(-1), pos,
         HQ=hq, HKV=hkv, NCACHE=ncache, D=64, HALF=32, K=k, BK=block_k,
-        POS=int(pos), num_warps=2, num_stages=1,
+        HAS_BIAS=has_bias, num_warps=2, num_stages=1,
     )
     return True
 
