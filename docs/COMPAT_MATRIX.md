@@ -95,3 +95,13 @@ on CUDA-graph replay (`zluda_ops.graph_decode.GraphDecoder`).
 4. ComfyUI startup / Flux GGUF e2e under ZLUDA (not yet achieved).
 5. fp64 BLAS (cublasDgemm), cublasDgemv (fp64 only; fp32/fp16 GEMV work).
 6. CUPTI/torch profiler traces are empty; GPU clocks cannot be fixed (ADL).
+## 2026-11-29: torch.compile decode retry with workarounds (still blocked)
+
+Retried the StaticCache decode compile with a fresh `TORCHINDUCTOR_CACHE_DIR`,
+`TORCHINDUCTOR_CUDAGRAPHS=0` and `TORCHINDUCTOR_MAX_AUTOTUNE=0` (no zluda_ops
+auto): still fails while loading/launching Inductor-generated Triton kernels
+(`zluda: hipModuleLoadData failed for gfx1010:xnack- ... Err(hipErrorCode_t(719))`,
+`RuntimeError: CUDA error: unspecified launch failure`). Inductor kernel generation
+remains the blocker for decode compile; prefill compile (math SDPA) and raw
+CUDA-graph replay (`zluda_ops.graph_decode.GraphDecoder`) remain the working
+paths. GPU state after the failed launch: see sanity run in the same commit.
