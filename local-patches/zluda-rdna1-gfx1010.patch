@@ -26572,10 +26572,10 @@ index 0000000000000000000000000000000000000000..636a04d54cc6d6b12db348899fa35397
 +than dequant-once (measured earlier: 0.61-2.06 ms vs 2.67-3.79 ms at 4096).
 diff --git a/docs/THIRD_PARTY_AUDIT_VERIFICATION.md b/docs/THIRD_PARTY_AUDIT_VERIFICATION.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..7bef9d2672712aaafa859c9c99899aa8cd2417b4
+index 0000000000000000000000000000000000000000..86432252b5fd369bece7b76ab7c5a5029a9360ec
 --- /dev/null
 +++ b/docs/THIRD_PARTY_AUDIT_VERIFICATION.md
-@@ -0,0 +1,167 @@
+@@ -0,0 +1,178 @@
 +# Верификация стороннего анализа CUDA-стека ZLUDA/RDNA1 (2026-11-29)
 +
 +Метод: каждое утверждение проверено изолированным процессом через
@@ -26743,6 +26743,17 @@ index 0000000000000000000000000000000000000000..7bef9d2672712aaafa859c9c99899aa8
 +- корневое исправление остаётся за vendor-DLL (или за заменой cuFFT/cuSPARSE
 +  на крейты ZLUDA в окружении), поэтому для приложений рекомендуется явный
 +  `hard_exit()` в конце процесса.
++
++## 9. Канонический тест cuBLASLt (закрывает claim 17)
++
++`bench/cublaslt_canonical.py`: preference -> `cublasLtMatmulAlgoGetHeuristic` ->
++`cublasLtMatmul` с 32 MB workspace, на **обоих** DLL (ZLUDA-алиас и вендорный
++`torch/lib/cublasLt64_11.dll` 544 МБ). Результаты: **6/6 rc=0, relerr
++1.0e-4..2.3e-3** (fp16 compute16F/32F, fp32) против fp64-эталона.
++Вывод: заявленный класс "cuBLASLt f16 SUCCESS + мусор (relerr 45.8)" на этом
++билде **не воспроизводится**; ранние `INVALID_VALUE(7)` в нашем ad-hoc тесте
++были следствием неполного вызова (без argtypes/workspace). Артефакт:
++`bench/results/cublaslt_canonical.json`.
 diff --git a/docs/TRITON_HIP_AUDIT.md b/docs/TRITON_HIP_AUDIT.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..aaa31b05bf5d97e9bac1f9ee66dbfcd6d87e6db8

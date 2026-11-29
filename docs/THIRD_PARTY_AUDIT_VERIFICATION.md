@@ -165,3 +165,14 @@ NOT_SUPPORTED у cublasSetMathMode, падения torch.linalg/SDPA и teardown
 - корневое исправление остаётся за vendor-DLL (или за заменой cuFFT/cuSPARSE
   на крейты ZLUDA в окружении), поэтому для приложений рекомендуется явный
   `hard_exit()` в конце процесса.
+
+## 9. Канонический тест cuBLASLt (закрывает claim 17)
+
+`bench/cublaslt_canonical.py`: preference -> `cublasLtMatmulAlgoGetHeuristic` ->
+`cublasLtMatmul` с 32 MB workspace, на **обоих** DLL (ZLUDA-алиас и вендорный
+`torch/lib/cublasLt64_11.dll` 544 МБ). Результаты: **6/6 rc=0, relerr
+1.0e-4..2.3e-3** (fp16 compute16F/32F, fp32) против fp64-эталона.
+Вывод: заявленный класс "cuBLASLt f16 SUCCESS + мусор (relerr 45.8)" на этом
+билде **не воспроизводится**; ранние `INVALID_VALUE(7)` в нашем ad-hoc тесте
+были следствием неполного вызова (без argtypes/workspace). Артефакт:
+`bench/results/cublaslt_canonical.json`.
