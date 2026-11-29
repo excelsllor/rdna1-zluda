@@ -19,9 +19,16 @@ import triton.language as tl
 
 @triton.jit
 def mm(a_ptr, b_ptr, c_ptr, K, N, BLOCK: tl.constexpr):
-    pid = tl.program_id(0)
-    offs_m = pid * BLOCK + tl.arange(0, BLOCK)
-    offs_n = tl.arange(0, BLOCK)
+    # NOTE: the grid must be 2D. An earlier version of this test used
+    # `mm[(n // 32,)]` with `offs_n = arange(0, BLOCK)`, i.e. each program wrote
+    # only columns 0..31 and the remaining columns of `c` were never written.
+    # The resulting "max err ~68" was therefore a comparison against
+    # uninitialised memory, not a ZLUDA bug (the written strip matches ref to
+    # fp16 rounding, ~0.0156).
+    pm = tl.program_id(0)
+    pn = tl.program_id(1)
+    offs_m = pm * BLOCK + tl.arange(0, BLOCK)
+    offs_n = pn * BLOCK + tl.arange(0, BLOCK)
     offs_k = tl.arange(0, BLOCK)
     acc = tl.zeros((BLOCK, BLOCK), dtype=tl.float32)
     for k in range(0, K, BLOCK):
@@ -33,8 +40,8 @@ def mm(a_ptr, b_ptr, c_ptr, K, N, BLOCK: tl.constexpr):
 
 a = torch.randn(n, n, device="cuda", dtype=torch.float16)
 b = torch.randn(n, n, device="cuda", dtype=torch.float16)
-c = torch.empty(n, n, device="cuda", dtype=torch.float16)
-mm[(n // 32,)](a, b, c, n, n, BLOCK=32)
+c = torch.zeros(n, n, device="cuda", dtype=torch.float16)
+mm[(n // 32, n // 32)](a, b, c, n, n, BLOCK=32)
 torch.cuda.synchronize()
 ref = (a.cpu().double() @ b.cpu().double()).float()
 print("triton fp16 max err:", (c.cpu() - ref).abs().max().item())
