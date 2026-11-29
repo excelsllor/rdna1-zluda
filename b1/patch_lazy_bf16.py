@@ -10,12 +10,20 @@ TYPES = ['SS', 'HH', 'HH_HPA']
 if os.path.isdir(DST):
     shutil.rmtree(DST)
 shutil.copytree(SRC, DST)
-gen = 'D:/Ai_Progs/TensileLab/b2_bf16_showdown/1_BenchmarkProblems/Cijk_Ailk_Bljk_BBS_BH_00/00_Final/source/library'
-for ext in ('dat', 'co'):
-    s = os.path.join(gen, 'TensileLibrary.dat' if ext == 'dat' else 'TensileLibrary_gfx1010.co')
-    d = os.path.join(DST, f'TensileLibrary_Type_BB_HPA_Contraction_l_Ailk_Bljk_Cijk_Dijk_gfx1010.{ext}')
-    shutil.copy(s, d)
-print('staging rebuilt:', len(os.listdir(DST)), 'files')
+gen = 'D:/Ai_Progs/TensileLab/b2_bf16_full_showdown/1_BenchmarkProblems'
+OPDIR = {'Ailk_Bjlk': 'Cijk_Ailk_Bjlk_BBS_BH_00', 'Ailk_Bljk': 'Cijk_Ailk_Bljk_BBS_BH_00',
+         'Alik_Bjlk': 'Cijk_Alik_Bjlk_BBS_BH_00', 'Alik_Bljk': 'Cijk_Alik_Bljk_BBS_BH_00'}
+installed = 0
+for op, sub in OPDIR.items():
+    libdir = os.path.join(gen, sub, '00_Final', 'source', 'library')
+    dat = os.path.join(libdir, 'TensileLibrary.dat')
+    co = os.path.join(libdir, 'TensileLibrary_gfx1010.co')
+    if not (os.path.exists(dat) and os.path.exists(co)):
+        print(op, 'missing generated artifacts -> skip'); continue
+    shutil.copy(dat, os.path.join(DST, f'TensileLibrary_Type_BB_HPA_Contraction_l_{op}_Cijk_Dijk_gfx1010.dat'))
+    shutil.copy(co, os.path.join(DST, f'TensileLibrary_Type_BB_HPA_Contraction_l_{op}_Cijk_Dijk_gfx1010.co'))
+    installed += 1
+print('staging rebuilt:', len(os.listdir(DST)), 'files; BB libraries installed:', installed)
 
 # 2. patch the lazy map: add BF16 branch next to the existing three
 lib = msgpack.unpackb(open(os.path.join(DST, LAZY), 'rb').read(), raw=False)
