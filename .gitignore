@@ -41,3 +41,7 @@ bench/q4k_kernel/*.exe
 bench/mca_study/bin/
 bench/mca_study/obj/
 bench/mca_study/src/llvm/
+b1/donor_mac.csv
+b1/transfer_diff.csv
+b1/donor_scan.txt
+bench/graph_decode.py.mine
