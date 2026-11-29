@@ -176,3 +176,41 @@ NOT_SUPPORTED у cublasSetMathMode, падения torch.linalg/SDPA и teardown
 билде **не воспроизводится**; ранние `INVALID_VALUE(7)` в нашем ad-hoc тесте
 были следствием неполного вызова (без argtypes/workspace). Артефакт:
 `bench/results/cublaslt_canonical.json`.
+
+
+## 10. cuSOLVER / torch.linalg: путь закрыт, кроме eigvalsh (2026-11-29)
+
+Что оказалось настоящей причиной падений `torch.linalg` (а не сам cuSOLVER):
+torch_cuda импортирует **`cublasStrsm_v2`/`cublasDtrsm_v2`** и
+`cublasSgetrfBatched`/`cublasSgetrsBatched`, которые в ZLUDA-алиасе cublas были
+unimplemented-стабами (возвращали NOT_SUPPORTED) либо отсутствовали. Из-за этого
+vendor cuSOLVER видел ошибки внутри своего LU-пути и отдавал
+`CUSOLVER_STATUS_INTERNAL_ERROR`/`CUBLAS_STATUS_NOT_SUPPORTED`.
+
+Исправлено в `zluda_blas`:
+- `cublasStrsm_v2`/`cublasDtrsm_v2`: реальные `#[no_mangle]`-обёртки над
+  `rocblas_strsm/dtrsm` (раньше символ был стабом, теперь экспортируется);
+- `cublasSgetrfBatched`/`cublasDgetrfBatched`: реализованы через
+  `hipsolverDnS/Dgetrf` по батчам (workspace, ipiv, device-info);
+- `cublasSgetrsBatched`/`cublasDgetrsBatched`: реализованы через
+  `hipsolverDnS/Dgetrs`; важный фикс — torch передаёт **host**-указатель в
+  `info`, поэтому batched getrs использует временный device-буфер info и
+  копирует его обратно, если исходный указатель действительно device.
+
+Итоговая матрица `torch.linalg` (vendor cuSOLVER + наш cublas-алиас):
+`matmul, solve(8/64/256), inv(8/64/256), lu, svd, det, batched_solve` — **OK**
+(артефакт: `bench/results/linalg_summary.json`). Остаётся **eigvalsh**: vendor
+`cusolverDnSsyevj` отдаёт INTERNAL_ERROR под ZLUDA.
+
+Экспериментальный крейт **`zluda_solver`** (cuSOLVER→hipsolver mapping:
+create/destroy/stream, S/D getrf/getrs/getri/potrf, syevj→syevd, gesvdj,
+info-объекты) добавлен в репозиторий и собирается, но **не включён** в
+окружение: hipsolver-статусы/API для syevj/gesvdj в ROCm 10 не совпали с
+ожидаемым ABI (bufferSize отдаёт неизвестный статус), поэтому рабочий вариант —
+vendor cuSOLVER для вычислений + наши cublas-фиксы. Крейт можно включить позже,
+установив `target/release/cusolver64_11.dll` в `torch/lib` (бэкап vendor
+сохраняется как `cusolver64_11.dll.vendor-backup`).
+
+**ROCm:** используется только `G:\zluda\hip` (ROCm 10 user space, PATH:
+`target/release;hip/bin`). Установка `C:\Program Files\AMD\ROCm\6.4` на диске
+присутствует, но репозиторием и лаунчерами не используется.

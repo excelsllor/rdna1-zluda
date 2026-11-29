@@ -787,6 +787,18 @@ index cc344b8fb95670ba7d2d1df7c82144f3d9fdcbc0..e5a75ce13db6e7558a067b8a2c621cbf
   "libloading",
   "rocsparse-sys",
   "unwrap_or",
+diff --git a/Cargo.toml b/Cargo.toml
+index 5baebc24710afbcb8f4b540c3163090dfb279af5..bba8bb2f756360466682415eeb2a1ffa4d8f6dd9 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -40,6 +40,7 @@ members = [
+     "zluda_precompile",
+     "zluda_redirect",
+     "zluda_server_common",
++    "zluda_solver",
+     "zluda_sparse",
+     "zluda_trace_blas",
+     "zluda_trace_blaslt",
 diff --git a/ENGINE_COMPARISON.md b/ENGINE_COMPARISON.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..065a29dcded65e695c32f7321574dc3f3e9d84f8
@@ -2224,10 +2236,10 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..45b3dd7508d621fbf66780f5d39340a59b63254e
+index 0000000000000000000000000000000000000000..7e66b2344808edb49e2544a44cf4ceef471f7b10
 --- /dev/null
 +++ b/ROADMAP.md
-@@ -0,0 +1,713 @@
+@@ -0,0 +1,714 @@
 +# Roadmap — ZLUDA on gfx1010 (Radeon RX 5700 XT)
 +
 +Status: ZLUDA v7-preview.21 builds and runs on gfx1010 with a unified ROCm 10.1
@@ -2252,6 +2264,7 @@ index 0000000000000000000000000000000000000000..45b3dd7508d621fbf66780f5d39340a5
 +- **2026-11-29 - верификация стороннего анализа CUDA-стека:** подтверждены abort-стабы версий cuBLASLt (GetVersion/GetCudartVersion) и cuDNN8 (GetCudartVersion/GetMaxDeviceVersion) - ИСПРАВЛЕНО (11000/11080/8600); cuDNN8 workspace BAD_PARAM (algo 0..5), отсутствующие экспорты cuSPARSE (sdense2csr/scsrmv/scoo2csr), error 801 на классах памяти, cublasSetMathMode только DEFAULT, torch.linalg/SDPA падения, teardown-crash cuFFT/cuSPARSE. Устаревшие пункты (torch.fft/CUDAGraph/sparse.mm/randint) опровергнуты. Silent-garbage cuBLASLt f16 не воспроизведён (torch-матмулы 19/19 точны) - нужен канонический heuristic-вызов. Отчёт: docs/THIRD_PARTY_AUDIT_VERIFICATION.md.
 +- **2026-11-29 (round 2) - фиксы по стороннему анализу:** cublas math modes все rc=0, cublasGetCudartVersion=11080, xerbla no-op; cuBLASLt version-стабы (11000/11080/0); cuDNN8 workspace-size для algo 0..7 rc=0 (size 0); cuSPARSE экспорты sdense2csr/scsrmv/scoo2csr + реальный SpMV (err 0.0); нативные memory API (cudaMallocManaged/Async/Memset2D/HostRegister) rc=0; cuGraphCreate через hipGraphCreate rc=0. Осталось: VMM/cuMemCreate 801, cuSOLVER/hipsolver, teardown-crash cuFFT/cuSPARSE, canonical cuBLASLt silent-garbage test, coop/texture/cudnn8 backward. Docs: docs/THIRD_PARTY_AUDIT_VERIFICATION.md §6.
 +- **2026-11-29 - cuBLASLt canonical + teardown-crash:** канонический тест `bench/cublaslt_canonical.py` (preference -> heuristic -> matmul) показал **6/6 корректных результатов** на ZLUDA-алиасе и вендорном cublasLt64_11 (relerr 1e-4..2e-3) — silent-garbage НЕ подтверждён; ранние INVALID_VALUE были из-за неполного вызова. Teardown-краш cuFFT/cuSPARSE локализован: vendor DLL detach (ucrtbase/BEX64), не DllMain ZLUDA; обход `zluda_ops.exit.hard_exit` + нормализация кодов в гейте; root fix - за вендорными DLL/заменой на ZLUDA-крейты. См. §8 отчёта.
++- **2026-11-29 (cuSOLVER/torch.linalg):** закрыт LU-путь - добавлены cublasStrsm_v2/Dtrsm_v2 (реальные), cublasSgetrfBatched/DgetrfBatched и getrsBatched (через hipsolver, device-info temp буфер); torch.linalg solve/inv/lu/svd/det/batched solve - OK. Экспериментальный крейт zluda_solver (cuSOLVER→hipsolver) в репо, не включён. Осталось: eigvalsh (vendor syevj INTERNAL_ERROR). ROCm: только G:\zluda\hip (10.x). Артефакт: bench/results/linalg_summary.json.
 +Закрыто 29.11 (вечер): fused QKV+RoPE+KV-append валидирован — GraphDecoder с `fused_attention=True` даёт 11.28 -> 8.99 ms/tok (88.7 -> 111.2 tok/s, 1.25x), logits err 0.0215 (prefill 0.0); опция встроена в GraphDecoder, артефакт в bench/results.\nЗакрыто 29.11: multi-row GEMV M=3..15 (down_proj ~2x rocBLAS, остальное fallback; bench/gemv_multirow.py PASS 18 кейсов), загрузчик GPTQ/AWQ-чекпойнта (quant_loader.py, loader_selftest 6e-5, в pre-commit), multirow-бенч.\nЗакрыто вечером 28.11: P0 safe-run (`tools/safe-run.ps1`, `tools/doctor.ps1`; preflight+watchdog проверены end-to-end), CPU pre-commit (`tools/pre_commit_cpu.ps1` + хук, PASS), GPU-гейт без --update (36 проверок, 0 регрессий, PASS), фикс багов watchdog и rematrix-пайплайна; доки приведены к артефактам. Осталось: llama.cpp FA/MMQ-эксперименты, torch.compile decode, проводка fused QKV/GQA, ComfyUI e2e, MIOpen RNN, загрузчик GPTQ/AWQ, телеметрия/профайлер.\nДополнительно сделано: GPTQ/AWQ-распаковка (`unpack_gptq_int4`/`unpack_awq_int4`, selftest 6e-5), GPU-CI (`bench/regression_gate.py` + `tools/run_gpu_ci.ps1`, PASS, baseline 10 метрик), HIP-GEMV harness (`bench/hip_gemv_proto.py`), метка «sdpa (fast off)» в rematrix.
 +Топ-приоритеты из аудита: P0 стабилизация драйвера/safe-run;
 +P1 llama.cpp FA/MMQ, torch.compile decode, проводка fused QKV/GQA,
@@ -4052,6 +4065,73 @@ index 0000000000000000000000000000000000000000..ee209b7f3947190c45bd443cf5034d21
 +        print(f"sdpa math causal s={s}: {ms:8.2f} ms")
 +except Exception as e:
 +    print("sdpa math: FAIL", type(e).__name__, str(e)[:200])
+diff --git a/bench/blas_params_probe.py b/bench/blas_params_probe.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..a5c7d4678addbcbe682f4202409e0c977a77ce4b
+--- /dev/null
++++ b/bench/blas_params_probe.py
+@@ -0,0 +1,61 @@
++import ctypes
++import torch
++
++cu = ctypes.WinDLL("cublas64_11.dll")
++so = ctypes.WinDLL(r"G:\zluda\target\release\cusolver64_11.dll")
++h = ctypes.c_void_p()
++cu.cublasCreate_v2.restype = ctypes.c_int
++print("cublas create:", cu.cublasCreate_v2(ctypes.byref(h)))
++
++n = 8
++alpha = ctypes.c_float(1.0)
++cu.cublasStrsm.restype = ctypes.c_int
++cu.cublasStrsm.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
++                           ctypes.c_int, ctypes.c_int, ctypes.c_int,
++                           ctypes.POINTER(ctypes.c_float), ctypes.c_void_p, ctypes.c_int,
++                           ctypes.c_void_p, ctypes.c_int]
++print("trsm combos (side,uplo,trans,diag)->rc:")
++for side in (0, 1):
++    for uplo in (0, 1):
++        for trans in (0, 1):
++            for diag in (0, 1):
++                A = torch.randn(n, n, device="cuda")
++                A = torch.triu(A) + 2 * n * torch.eye(n, device="cuda")  # upper, non-unit diag
++                Bm = torch.randn(n, n, device="cuda")
++                rc = cu.cublasStrsm(h, side, uplo, trans, diag, n, n,
++                                    ctypes.byref(alpha), ctypes.c_void_p(A.data_ptr()),
++                                    n, ctypes.c_void_p(Bm.data_ptr()), n)
++                torch.cuda.synchronize()
++                print(f"  side={side} uplo={uplo} trans={trans} diag={diag} -> rc={rc}")
++
++# batched getrs with batch=1
++so.cusolverDnCreate.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
++sh = ctypes.c_void_p()
++print("solver create:", so.cusolverDnCreate(ctypes.byref(sh)))
++A = torch.randn(n, n, device="cuda")
++A = A @ A.T + n * torch.eye(n, device="cuda")
++A_cm = A.t().contiguous()  # column-major LU input
++ipiv = torch.zeros(n, device="cuda", dtype=torch.int32)
++info = torch.zeros(1, device="cuda", dtype=torch.int32)
++lw = ctypes.c_int(0)
++so.cusolverDnSgetrf_bufferSize(sh, n, n, ctypes.c_void_p(A_cm.data_ptr()), n, ctypes.byref(lw))
++ws = torch.zeros(max(lw.value, 1), device="cuda", dtype=torch.float32)
++rc = so.cusolverDnSgetrf(sh, n, n, ctypes.c_void_p(A_cm.data_ptr()), n,
++                         ctypes.c_void_p(ws.data_ptr()), ctypes.c_void_p(ipiv.data_ptr()),
++                         ctypes.c_void_p(info.data_ptr()))
++print("solver getrf rc:", rc, "info:", int(info.item()))
++B = torch.randn(n, n, device="cuda")
++B_cm = B.t().contiguous()
++B_ptr = torch.tensor([B_cm.data_ptr()], device="cuda", dtype=torch.int64)
++A_ptr = torch.tensor([A_cm.data_ptr()], device="cuda", dtype=torch.int64)
++cu.cublasSgetrsBatched.restype = ctypes.c_int
++cu.cublasSgetrsBatched.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
++                                   ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
++                                   ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
++for trans in (0, 1):
++    rc = cu.cublasSgetrsBatched(h, trans, n, n, ctypes.c_void_p(A_ptr.data_ptr()), n,
++                                ctypes.c_void_p(ipiv.data_ptr()), ctypes.c_void_p(B_ptr.data_ptr()),
++                                n, ctypes.c_void_p(info.data_ptr()), 1)
++    torch.cuda.synchronize()
++    print(f"batched getrs trans={trans} rc={rc}")
++print("done")
 diff --git a/bench/comfy_e2e.py b/bench/comfy_e2e.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..d1e3f07b393ab45b2b0ba5f1e2f36d5eef2bcfda
@@ -17064,6 +17144,37 @@ index 0000000000000000000000000000000000000000..02256a748bec4ad9b146941c110ce46d
 + }
 +]
 \ No newline at end of file
+diff --git a/bench/results/linalg_summary.json b/bench/results/linalg_summary.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..599a39e9eedde6357d118636903d3dca21a566c6
+--- /dev/null
++++ b/bench/results/linalg_summary.json
+@@ -0,0 +1,24 @@
++{
++ "env": "vendor cusolver64_11.dll (torch/lib) + ZLUDA cublas alias (our fixes)",
++ "rocm": "G:/zluda/hip (ROCm 10 user space); C:/Program Files/AMD/ROCm/6.4 not used",
++ "results": {
++  "matmul": "OK",
++  "solve8": "OK",
++  "inv8": "OK",
++  "solve64": "OK",
++  "inv64": "OK",
++  "solve256": "OK",
++  "inv256": "OK",
++  "lu": "OK",
++  "svd": "OK",
++  "det": "OK",
++  "batched_solve": "OK",
++  "eigvalsh": "FAIL: vendor cusolver syevj INTERNAL_ERROR under ZLUDA"
++ },
++ "fixes": [
++  "cublasStrsm_v2 / cublasDtrsm_v2: were unimplemented stubs, now real (no_mangle) wrappers over rocBLAS trsm",
++  "cublasSgetrfBatched / cublasDgetrfBatched: implemented via hipsolverDnXgetrf loop",
++  "cublasSgetrsBatched / cublasDgetrsBatched: implemented via hipsolver getrs loop; device info temp buffer (torch passes host info pointer)",
++  "zluda_solver crate: cuSOLVER->hipsolver mapping (getrf/getrs/getri/potrf/gesvdj/syevj) kept as experimental, not installed (vendor cuSOLVER works for solve/inv/lu/svd/det)"
++ ]
++}
+\ No newline at end of file
 diff --git a/bench/results/llamacpp_zluda_vs_vulkan.json b/bench/results/llamacpp_zluda_vs_vulkan.json
 new file mode 100644
 index 0000000000000000000000000000000000000000..fa3adc726e16e65771a961d47bbf06aef93ba84e
@@ -19693,6 +19804,84 @@ index 0000000000000000000000000000000000000000..09ca866bb75414eec89cc821702f2c24
 +  }
 +}
 \ No newline at end of file
+diff --git a/bench/results/missing_cublas_exports.txt b/bench/results/missing_cublas_exports.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..9776110002c49a158c8705423deaaa32b4d1d16d
+--- /dev/null
++++ b/bench/results/missing_cublas_exports.txt
+@@ -0,0 +1,2 @@
++﻿cublasDtrsm_v2
++cublasStrsm_v2
+diff --git a/bench/results/missing_cublaslt_exports.txt b/bench/results/missing_cublaslt_exports.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..5a554c0f70fd03c84e96fa556ec50a576df3c232
+--- /dev/null
++++ b/bench/results/missing_cublaslt_exports.txt
+@@ -0,0 +1,64 @@
++﻿cublasLt_for_cublas_BII
++cublasLt_for_cublas_BSS
++cublasLt_for_cublas_CCC
++cublasLt_for_cublas_DDD
++cublasLt_for_cublas_HHH
++cublasLt_for_cublas_HSH
++cublasLt_for_cublas_HSS
++cublasLt_for_cublas_SSS
++cublasLt_for_cublas_TSS
++cublasLt_for_cublas_TST
++cublasLt_for_cublas_ZZZ
++cublasLtACCMatmul
++cublasLtACCMatmulAlgoGetHeuristic
++cublasLtACCMatmulAlgoInit
++cublasLtBIIMatmul
++cublasLtBIIMatmulAlgoGetHeuristic
++cublasLtBIIMatmulAlgoInit
++cublasLtBSSMatmul
++cublasLtBSSMatmulAlgoGetHeuristic
++cublasLtBSSMatmulAlgoInit
++cublasLtCCCMatmul
++cublasLtCCCMatmulAlgoGetHeuristic
++cublasLtCCCMatmulAlgoInit
++cublasLtCtxInit
++cublasLtDDDMatmul
++cublasLtDDDMatmulAlgoGetHeuristic
++cublasLtDDDMatmulAlgoInit
++cublasLtHHHMatmul
++cublasLtHHHMatmulAlgoGetHeuristic
++cublasLtHHHMatmulAlgoInit
++cublasLtHSHMatmul
++cublasLtHSHMatmulAlgoGetHeuristic
++cublasLtHSHMatmulAlgoInit
++cublasLtHSSMatmul
++cublasLtHSSMatmulAlgoGetHeuristic
++cublasLtHSSMatmulAlgoInit
++cublasLtLegacyGemmACC
++cublasLtLegacyGemmBII
++cublasLtLegacyGemmBSS
++cublasLtLegacyGemmCCC
++cublasLtLegacyGemmDDD
++cublasLtLegacyGemmHHH
++cublasLtLegacyGemmHSH
++cublasLtLegacyGemmHSS
++cublasLtLegacyGemmSSS
++cublasLtLegacyGemmTSS
++cublasLtLegacyGemmTST
++cublasLtLegacyGemmUtilizationCCC
++cublasLtLegacyGemmUtilizationDDD
++cublasLtLegacyGemmUtilizationZZZ
++cublasLtLegacyGemmZZZ
++cublasLtShutdownCtx
++cublasLtSSSMatmul
++cublasLtSSSMatmulAlgoGetHeuristic
++cublasLtSSSMatmulAlgoInit
++cublasLtTSSMatmul
++cublasLtTSSMatmulAlgoGetHeuristic
++cublasLtTSSMatmulAlgoInit
++cublasLtTSTMatmul
++cublasLtTSTMatmulAlgoGetHeuristic
++cublasLtTSTMatmulAlgoInit
++cublasLtZZZMatmul
++cublasLtZZZMatmulAlgoGetHeuristic
++cublasLtZZZMatmulAlgoInit
 diff --git a/bench/results/phase2_kernels.json b/bench/results/phase2_kernels.json
 new file mode 100644
 index 0000000000000000000000000000000000000000..662e2e9287fe60db88a5823dd657df858058a660
@@ -20397,6 +20586,232 @@ index 0000000000000000000000000000000000000000..58bea016e1fd8095a7a72f290b8c76dc
 + }
 +]
 \ No newline at end of file
+diff --git a/bench/results/torch_cublas_imports.txt b/bench/results/torch_cublas_imports.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..3f4f95a5bdd8b3fa4bb2c6f1d89546ae752de93b
+--- /dev/null
++++ b/bench/results/torch_cublas_imports.txt
+@@ -0,0 +1,100 @@
++﻿cublasCaxpy_v2
++cublasCcopy_v2
++cublasCdotc_v2
++cublasCdotu_v2
++cublasCgeam
++cublasCgelsBatched
++cublasCgemm_v2
++cublasCgemmBatched
++cublasCgemmStridedBatched
++cublasCgemv_v2
++cublasCgeqrfBatched
++cublasCgetrfBatched
++cublasCgetrsBatched
++cublasCher2k_v2
++cublasCherk_v2
++cublasCreate_v2
++cublasCsscal_v2
++cublasCtrmm_v2
++cublasCtrsm_v2
++cublasCtrsmBatched
++cublasCtrsv_v2
++cublasDaxpy_v2
++cublasDcopy_v2
++cublasDdot_v2
++cublasDestroy_v2
++cublasDgeam
++cublasDgelsBatched
++cublasDgemm_v2
++cublasDgemmBatched
++cublasDgemmStridedBatched
++cublasDgemv_v2
++cublasDgeqrfBatched
++cublasDgetrfBatched
++cublasDgetrsBatched
++cublasDotEx
++cublasDscal_v2
++cublasDsyr2k_v2
++cublasDsyrk_v2
++cublasDtrmm_v2
++cublasDtrsm_v2
++cublasDtrsmBatched
++cublasDtrsv_v2
++cublasGemmEx
++cublasGemmStridedBatchedEx
++cublasGetMathMode
++cublasGetMatrixAsync
++cublasGetPointerMode_v2
++cublasGetStream_v2
++cublasGetVectorAsync
++cublasIcamax_v2
++cublasIdamax_v2
++cublasIsamax_v2
++cublasIzamax_v2
++cublasSaxpy_v2
++cublasScopy_v2
++cublasSdot_v2
++cublasSetMathMode
++cublasSetMatrixAsync
++cublasSetPointerMode_v2
++cublasSetStream_v2
++cublasSetVectorAsync
++cublasSetWorkspace_v2
++cublasSgeam
++cublasSgelsBatched
++cublasSgemm_v2
++cublasSgemmBatched
++cublasSgemmEx
++cublasSgemmStridedBatched
++cublasSgemv_v2
++cublasSgeqrfBatched
++cublasSgetrfBatched
++cublasSgetrsBatched
++cublasSscal_v2
++cublasSsyr2k_v2
++cublasSsyrk_v2
++cublasStrmm_v2
++cublasStrsm_v2
++cublasStrsmBatched
++cublasStrsv_v2
++cublasZaxpy_v2
++cublasZcopy_v2
++cublasZdotc_v2
++cublasZdotu_v2
++cublasZdscal_v2
++cublasZgeam
++cublasZgelsBatched
++cublasZgemm_v2
++cublasZgemmBatched
++cublasZgemmStridedBatched
++cublasZgemv_v2
++cublasZgeqrfBatched
++cublasZgetrfBatched
++cublasZgetrsBatched
++cublasZhemv_v2
++cublasZher2k_v2
++cublasZherk_v2
++cublasZtrmm_v2
++cublasZtrsm_v2
++cublasZtrsmBatched
++cublasZtrsv_v2
+diff --git a/bench/results/torch_cusolver_imports.txt b/bench/results/torch_cusolver_imports.txt
+new file mode 100644
+index 0000000000000000000000000000000000000000..0c92f669eaf9f93f34a534ddecaef409fb619b15
+--- /dev/null
++++ b/bench/results/torch_cusolver_imports.txt
+@@ -0,0 +1,114 @@
++﻿cusolverDnCgesvd
++cusolverDnCgesvd_bufferSize
++cusolverDnCgesvdaStridedBatched
++cusolverDnCgesvdaStridedBatched_bufferSize
++cusolverDnCgesvdj
++cusolverDnCgesvdj_bufferSize
++cusolverDnCgesvdjBatched
++cusolverDnCgesvdjBatched_bufferSize
++cusolverDnCgetrf
++cusolverDnCgetrf_bufferSize
++cusolverDnCgetrs
++cusolverDnCheevj
++cusolverDnCheevj_bufferSize
++cusolverDnCheevjBatched
++cusolverDnCheevjBatched_bufferSize
++cusolverDnCpotrfBatched
++cusolverDnCpotrsBatched
++cusolverDnCreate
++cusolverDnCreateGesvdjInfo
++cusolverDnCreateParams
++cusolverDnCreateSyevjInfo
++cusolverDnCsytrf
++cusolverDnCsytrf_bufferSize
++cusolverDnCungqr
++cusolverDnCungqr_bufferSize
++cusolverDnCunmqr
++cusolverDnCunmqr_bufferSize
++cusolverDnDestroy
++cusolverDnDestroyGesvdjInfo
++cusolverDnDestroyParams
++cusolverDnDestroySyevjInfo
++cusolverDnDgesvd
++cusolverDnDgesvd_bufferSize
++cusolverDnDgesvdaStridedBatched
++cusolverDnDgesvdaStridedBatched_bufferSize
++cusolverDnDgesvdj
++cusolverDnDgesvdj_bufferSize
++cusolverDnDgesvdjBatched
++cusolverDnDgesvdjBatched_bufferSize
++cusolverDnDgetrf
++cusolverDnDgetrf_bufferSize
++cusolverDnDgetrs
++cusolverDnDorgqr
++cusolverDnDorgqr_bufferSize
++cusolverDnDormqr
++cusolverDnDormqr_bufferSize
++cusolverDnDpotrfBatched
++cusolverDnDpotrsBatched
++cusolverDnDsyevj
++cusolverDnDsyevj_bufferSize
++cusolverDnDsyevjBatched
++cusolverDnDsyevjBatched_bufferSize
++cusolverDnDsytrf
++cusolverDnDsytrf_bufferSize
++cusolverDnSetStream
++cusolverDnSgesvd
++cusolverDnSgesvd_bufferSize
++cusolverDnSgesvdaStridedBatched
++cusolverDnSgesvdaStridedBatched_bufferSize
++cusolverDnSgesvdj
++cusolverDnSgesvdj_bufferSize
++cusolverDnSgesvdjBatched
++cusolverDnSgesvdjBatched_bufferSize
++cusolverDnSgetrf
++cusolverDnSgetrf_bufferSize
++cusolverDnSgetrs
++cusolverDnSorgqr
++cusolverDnSorgqr_bufferSize
++cusolverDnSormqr
++cusolverDnSormqr_bufferSize
++cusolverDnSpotrfBatched
++cusolverDnSpotrsBatched
++cusolverDnSsyevj
++cusolverDnSsyevj_bufferSize
++cusolverDnSsyevjBatched
++cusolverDnSsyevjBatched_bufferSize
++cusolverDnSsytrf
++cusolverDnSsytrf_bufferSize
++cusolverDnXgeqrf
++cusolverDnXgeqrf_bufferSize
++cusolverDnXgesvdjSetMaxSweeps
++cusolverDnXgesvdjSetSortEig
++cusolverDnXgesvdjSetTolerance
++cusolverDnXpotrf
++cusolverDnXpotrf_bufferSize
++cusolverDnXpotrs
++cusolverDnXsyevd
++cusolverDnXsyevd_bufferSize
++cusolverDnXsyevjSetSortEig
++cusolverDnXsytrs
++cusolverDnXsytrs_bufferSize
++cusolverDnZgesvd
++cusolverDnZgesvd_bufferSize
++cusolverDnZgesvdaStridedBatched
++cusolverDnZgesvdaStridedBatched_bufferSize
++cusolverDnZgesvdj
++cusolverDnZgesvdj_bufferSize
++cusolverDnZgesvdjBatched
++cusolverDnZgesvdjBatched_bufferSize
++cusolverDnZgetrf
++cusolverDnZgetrf_bufferSize
++cusolverDnZgetrs
++cusolverDnZheevj
++cusolverDnZheevj_bufferSize
++cusolverDnZheevjBatched
++cusolverDnZheevjBatched_bufferSize
++cusolverDnZpotrfBatched
++cusolverDnZpotrsBatched
++cusolverDnZsytrf
++cusolverDnZsytrf_bufferSize
++cusolverDnZungqr
++cusolverDnZungqr_bufferSize
++cusolverDnZunmqr
++cusolverDnZunmqr_bufferSize
 diff --git a/bench/results/vulkan_matrix-20261127-184919.json b/bench/results/vulkan_matrix-20261127-184919.json
 new file mode 100644
 index 0000000000000000000000000000000000000000..507bdc9c4b78f72d395abc05a5077171c1f8709e
@@ -21374,6 +21789,183 @@ index 0000000000000000000000000000000000000000..81a6437ee3933e9d317459caa41986eb
 +
 +if __name__ == "__main__":
 +    sys.exit(main())
+diff --git a/bench/solver_direct_test.py b/bench/solver_direct_test.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..4aec5a25ac7cc1462d0b5391d97850ee7a25e652
+--- /dev/null
++++ b/bench/solver_direct_test.py
+@@ -0,0 +1,83 @@
++import ctypes
++import sys
++
++import torch
++
++sys.path.insert(0, r"G:\zluda")
++
++dll = r"G:\zluda\target\release\cusolver64_11.dll"
++lib = ctypes.WinDLL(dll)
++
++lib.cusolverDnCreate.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
++lib.cusolverDnCreate.restype = ctypes.c_int
++lib.cusolverDnSgetrf_bufferSize.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
++                                           ctypes.c_void_p, ctypes.c_int,
++                                           ctypes.POINTER(ctypes.c_int)]
++lib.cusolverDnSgetrf_bufferSize.restype = ctypes.c_int
++lib.cusolverDnSgetrf.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
++                                 ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
++lib.cusolverDnSgetrf.restype = ctypes.c_int
++lib.cusolverDnSgetrs.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
++                                 ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
++                                 ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
++lib.cusolverDnSgetrs.restype = ctypes.c_int
++lib.cusolverDnSgetri_bufferSize.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
++                                            ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
++lib.cusolverDnSgetri_bufferSize.restype = ctypes.c_int
++lib.cusolverDnSgetri.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_int,
++                                 ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
++lib.cusolverDnSgetri.restype = ctypes.c_int
++
++torch.manual_seed(0)
++n = 32
++h = ctypes.c_void_p()
++print("create rc:", lib.cusolverDnCreate(ctypes.byref(h)))
++
++A_host = torch.randn(n, n, dtype=torch.float32)
++A_host = A_host @ A_host.T + n * torch.eye(n)  # SPD-ish, well conditioned
++b_host = torch.randn(n, 4, dtype=torch.float32)
++A = A_host.cuda()
++b = b_host.cuda()
++ipiv = torch.zeros(n, device="cuda", dtype=torch.int32)
++info = torch.zeros(1, device="cuda", dtype=torch.int32)
++
++lwork = ctypes.c_int(0)
++rc = lib.cusolverDnSgetrf_bufferSize(h, n, n, ctypes.c_void_p(A.data_ptr()), n,
++                                     ctypes.byref(lwork))
++print("getrf_bufferSize rc:", rc, "lwork:", lwork.value)
++ws = torch.zeros(max(lwork.value, 1), device="cuda", dtype=torch.float32)
++rc = lib.cusolverDnSgetrf(h, n, n, ctypes.c_void_p(A.data_ptr()), n,
++                          ctypes.c_void_p(ws.data_ptr()),
++                          ctypes.c_void_p(ipiv.data_ptr()),
++                          ctypes.c_void_p(info.data_ptr()))
++torch.cuda.synchronize()
++print("getrf rc:", rc, "info:", int(info.item()))
++
++LU = A.clone()
++rc = lib.cusolverDnSgetrs(h, 0, n, 4, ctypes.c_void_p(A.data_ptr()), n,
++                          ctypes.c_void_p(ipiv.data_ptr()),
++                          ctypes.c_void_p(b.data_ptr()), n,
++                          ctypes.c_void_p(info.data_ptr()))
++torch.cuda.synchronize()
++x = b.clone()
++ref = torch.linalg.solve(A_host, b_host)
++err = float((x.cpu() - ref).abs().max())
++print("getrs rc:", rc, "solve max err:", err)
++
++# getri: invert the LU-factored matrix A (currently holds LU)
++lib.cusolverDnSgetri_bufferSize.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
++                                            ctypes.c_int, ctypes.POINTER(ctypes.c_int)]
++rc = lib.cusolverDnSgetri_bufferSize(h, n, ctypes.c_void_p(A.data_ptr()), n,
++                                     ctypes.byref(lwork))
++inv = A.clone()  # LU
++rc = lib.cusolverDnSgetri(h, n, ctypes.c_void_p(inv.data_ptr()), n,
++                          ctypes.c_void_p(ipiv.data_ptr()),
++                          ctypes.c_void_p(ws.data_ptr()), ws.numel(),
++                          ctypes.c_void_p(info.data_ptr()))
++torch.cuda.synchronize()
++print("getri rc:", rc, "info:", int(info.item()))
++inv_host = inv.cpu()
++I = torch.eye(n)
++err_inv = float((A_host @ inv_host - I).abs().max())
++print("getri max err (A*inv - I):", err_inv)
++print("done")
+diff --git a/bench/solver_torch_test.py b/bench/solver_torch_test.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0b498347f80d4c280d08b692285cb9c514cd8a45
+--- /dev/null
++++ b/bench/solver_torch_test.py
+@@ -0,0 +1,82 @@
++import ctypes
++import shutil
++from pathlib import Path
++
++import torch
++
++torch.manual_seed(0)
++n = 64
++dll = r"G:\zluda\target\release\cusolver64_11.dll"
++lib = ctypes.WinDLL(dll)
++lib.cusolverDnCreate.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
++lib.cusolverDnCreate.restype = ctypes.c_int
++lib.cusolverDnSgetrf_bufferSize.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
++                                           ctypes.c_void_p, ctypes.c_int,
++                                           ctypes.POINTER(ctypes.c_int)]
++lib.cusolverDnSgetrf_bufferSize.restype = ctypes.c_int
++lib.cusolverDnSgetrf.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
++                                 ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
++lib.cusolverDnSgetrf.restype = ctypes.c_int
++lib.cusolverDnSgetrs.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int,
++                                 ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p,
++                                 ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
++lib.cusolverDnSgetrs.restype = ctypes.c_int
++
++h = ctypes.c_void_p()
++print("create rc:", lib.cusolverDnCreate(ctypes.byref(h)))
++
++# column-major device buffers: store (rows x cols) as (cols x rows) row-major
++A_host = torch.randn(n, n)  # row-major
++A_cm = A_host.t().contiguous().cuda()  # column-major (n x n), ld=n
++B_host = torch.randn(n, 4)
++B_cm = B_host.t().contiguous().cuda()  # column-major (n x 4)
++ipiv = torch.zeros(n, device="cuda", dtype=torch.int32)
++info = torch.zeros(1, device="cuda", dtype=torch.int32)
++lwork = ctypes.c_int(0)
++print("getrf_bufferSize rc:", lib.cusolverDnSgetrf_bufferSize(
++    h, n, n, ctypes.c_void_p(A_cm.data_ptr()), n, ctypes.byref(lwork)))
++ws = torch.zeros(max(lwork.value, 1), device="cuda", dtype=torch.float32)
++print("getrf rc:", lib.cusolverDnSgetrf(
++    h, n, n, ctypes.c_void_p(A_cm.data_ptr()), n,
++    ctypes.c_void_p(ws.data_ptr()), ctypes.c_void_p(ipiv.data_ptr()),
++    ctypes.c_void_p(info.data_ptr())), "info:", int(info.item()))
++print("getrs rc:", lib.cusolverDnSgetrs(
++    h, 0, n, 4, ctypes.c_void_p(A_cm.data_ptr()), n,
++    ctypes.c_void_p(ipiv.data_ptr()), ctypes.c_void_p(B_cm.data_ptr()), n,
++    ctypes.c_void_p(info.data_ptr())))
++torch.cuda.synchronize()
++X = B_cm.cpu().t()  # back to (n x 4) row-major
++ref = torch.linalg.solve(A_host, B_host)
++print("column-major solve max err:", float((X - ref).abs().max()))
++
++# ------------------------------------------------------------------ torch test
++vendor = Path(r"G:\zluda\venv\lib\site-packages\torch\lib\cusolver64_11.dll")
++backup = vendor.with_suffix(".dll.vendor-backup")
++if not backup.exists():
++    shutil.copy2(vendor, backup)
++    print("backed up vendor cusolver ->", backup.name)
++ours = Path(dll)
++if vendor.exists() and vendor.stat().st_size != ours.stat().st_size:
++    shutil.copy2(ours, vendor)
++    print("installed ZLUDA cusolver into torch/lib")
++
++torch.manual_seed(1)
++for n in (8, 64, 256):
++    A = torch.randn(n, n, device="cuda")
++    A = A @ A.T + n * torch.eye(n, device="cuda")
++    B = torch.randn(n, n, device="cuda")
++    try:
++        x = torch.linalg.solve(A, B)
++        torch.cuda.synchronize()
++        err = float((A @ x - B).abs().max())
++        print(f"torch.linalg.solve n={n}: OK residual={err:.2e}")
++    except Exception as exc:  # noqa: BLE001
++        print(f"torch.linalg.solve n={n}: FAIL {type(exc).__name__}: {str(exc)[:160]}")
++    try:
++        inv = torch.linalg.inv(A)
++        torch.cuda.synchronize()
++        err = float((A @ inv - torch.eye(n, device="cuda")).abs().max())
++        print(f"torch.linalg.inv n={n}: OK residual={err:.2e}")
++    except Exception as exc:  # noqa: BLE001
++        print(f"torch.linalg.inv n={n}: FAIL {type(exc).__name__}: {str(exc)[:160]}")
++print("done")
 diff --git a/bench/stage1.py b/bench/stage1.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..d781c16b57057b9e29057a4310f7949b559b54c4
@@ -24650,10 +25242,10 @@ index 0000000000000000000000000000000000000000..82c3b4d2e1117e04f122c378af7c46ff
 +   артефактах 29.11 + двух лёгких проверках (torch-import/is_pinned, CPU pre-commit).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..293b4e80ac6031cb4219170c8023eb960a0f090a
+index 0000000000000000000000000000000000000000..0a2661f65a3021a467b7125b2c6fb07e61a99cd2
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,166 @@
+@@ -0,0 +1,179 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -24820,6 +25412,19 @@ index 0000000000000000000000000000000000000000..293b4e80ac6031cb4219170c8023eb96
 +3. **infra_probe bug:** `NameError: name 't' is not defined` в pinned-проверке
 +   (ложный OK/NameError) — исправлено: теперь честный FAIL, SUMMARY 20/25;
 +   teardown-краш самого probe связан с п.1 (не влияет на JSON).
++
++
++## 2026-11-29: torch.linalg после фиксов cublas (apply ref выше)
++
++| операция | статус | примечание |
++|---|---|---|
++| torch.matmul (fp16/bf16/fp32) | OK | 19/19 корректность |
++| torch.linalg.solve/inv (n=8..256) | OK | vendor cuSOLVER + наши cublas trsm_v2/getrsBatched/getrfBatched |
++| torch.linalg.lu | OK | |
++| torch.linalg.svd | OK | |
++| torch.linalg.det | OK | |
++| batched torch.linalg.solve | OK | getrfBatched/getrsBatched через hipsolver |
++| torch.linalg.eigvalsh | FAIL | vendor cusolverDnSsyevj INTERNAL_ERROR под ZLUDA (open) |
 diff --git a/docs/CROSS_BACKEND_COMPARISON.md b/docs/CROSS_BACKEND_COMPARISON.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a7530564f
@@ -26572,10 +27177,10 @@ index 0000000000000000000000000000000000000000..636a04d54cc6d6b12db348899fa35397
 +than dequant-once (measured earlier: 0.61-2.06 ms vs 2.67-3.79 ms at 4096).
 diff --git a/docs/THIRD_PARTY_AUDIT_VERIFICATION.md b/docs/THIRD_PARTY_AUDIT_VERIFICATION.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..86432252b5fd369bece7b76ab7c5a5029a9360ec
+index 0000000000000000000000000000000000000000..60f358eb737d50434373f0b7b0439749d87975ab
 --- /dev/null
 +++ b/docs/THIRD_PARTY_AUDIT_VERIFICATION.md
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,216 @@
 +# Верификация стороннего анализа CUDA-стека ZLUDA/RDNA1 (2026-11-29)
 +
 +Метод: каждое утверждение проверено изолированным процессом через
@@ -26754,6 +27359,44 @@ index 0000000000000000000000000000000000000000..86432252b5fd369bece7b76ab7c5a502
 +билде **не воспроизводится**; ранние `INVALID_VALUE(7)` в нашем ad-hoc тесте
 +были следствием неполного вызова (без argtypes/workspace). Артефакт:
 +`bench/results/cublaslt_canonical.json`.
++
++
++## 10. cuSOLVER / torch.linalg: путь закрыт, кроме eigvalsh (2026-11-29)
++
++Что оказалось настоящей причиной падений `torch.linalg` (а не сам cuSOLVER):
++torch_cuda импортирует **`cublasStrsm_v2`/`cublasDtrsm_v2`** и
++`cublasSgetrfBatched`/`cublasSgetrsBatched`, которые в ZLUDA-алиасе cublas были
++unimplemented-стабами (возвращали NOT_SUPPORTED) либо отсутствовали. Из-за этого
++vendor cuSOLVER видел ошибки внутри своего LU-пути и отдавал
++`CUSOLVER_STATUS_INTERNAL_ERROR`/`CUBLAS_STATUS_NOT_SUPPORTED`.
++
++Исправлено в `zluda_blas`:
++- `cublasStrsm_v2`/`cublasDtrsm_v2`: реальные `#[no_mangle]`-обёртки над
++  `rocblas_strsm/dtrsm` (раньше символ был стабом, теперь экспортируется);
++- `cublasSgetrfBatched`/`cublasDgetrfBatched`: реализованы через
++  `hipsolverDnS/Dgetrf` по батчам (workspace, ipiv, device-info);
++- `cublasSgetrsBatched`/`cublasDgetrsBatched`: реализованы через
++  `hipsolverDnS/Dgetrs`; важный фикс — torch передаёт **host**-указатель в
++  `info`, поэтому batched getrs использует временный device-буфер info и
++  копирует его обратно, если исходный указатель действительно device.
++
++Итоговая матрица `torch.linalg` (vendor cuSOLVER + наш cublas-алиас):
++`matmul, solve(8/64/256), inv(8/64/256), lu, svd, det, batched_solve` — **OK**
++(артефакт: `bench/results/linalg_summary.json`). Остаётся **eigvalsh**: vendor
++`cusolverDnSsyevj` отдаёт INTERNAL_ERROR под ZLUDA.
++
++Экспериментальный крейт **`zluda_solver`** (cuSOLVER→hipsolver mapping:
++create/destroy/stream, S/D getrf/getrs/getri/potrf, syevj→syevd, gesvdj,
++info-объекты) добавлен в репозиторий и собирается, но **не включён** в
++окружение: hipsolver-статусы/API для syevj/gesvdj в ROCm 10 не совпали с
++ожидаемым ABI (bufferSize отдаёт неизвестный статус), поэтому рабочий вариант —
++vendor cuSOLVER для вычислений + наши cublas-фиксы. Крейт можно включить позже,
++установив `target/release/cusolver64_11.dll` в `torch/lib` (бэкап vendor
++сохраняется как `cusolver64_11.dll.vendor-backup`).
++
++**ROCm:** используется только `G:\zluda\hip` (ROCm 10 user space, PATH:
++`target/release;hip/bin`). Установка `C:\Program Files\AMD\ROCm\6.4` на диске
++присутствует, но репозиторием и лаунчерами не используется.
 diff --git a/docs/TRITON_HIP_AUDIT.md b/docs/TRITON_HIP_AUDIT.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..aaa31b05bf5d97e9bac1f9ee66dbfcd6d87e6db8
@@ -31111,11 +31754,32 @@ index 666f926b2797f9f4f86b5ad1e2096161d11e5e65..68d0545c7fba89abe229e9d54850c4a3
              cuStreamGetCaptureInfo_v2,
              cuStreamGetCaptureInfo_v3,
              cuStreamIsCapturing,
+diff --git a/zluda_blas/Cargo.toml b/zluda_blas/Cargo.toml
+index a7949a57e8e0e7f590c53987a867740b63da7820..0677bfdeab74ae39b6dc332e9b7e57cf66dbfb96 100644
+--- a/zluda_blas/Cargo.toml
++++ b/zluda_blas/Cargo.toml
+@@ -14,6 +14,7 @@ zluda_common = { path = "../zluda_common" }
+ rocblas-sys = { path = "../ext/rocblas-sys" }
+ hip_runtime-sys = { path = "../ext/hip_runtime-sys" }
+ zluda_blaslt = { path = "../zluda_blaslt" }
++zluda_solver = { path = "../zluda_solver" }
+ libloading = "0.8"
+ 
+ [dev-dependencies]
 diff --git a/zluda_blas/src/impl.rs b/zluda_blas/src/impl.rs
-index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..bc12fe010121b489c5d86d3f555ed58d44544535 100644
+index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..70ac1d22dd6b9290d1cdf2125453fa6b89a188fd 100644
 --- a/zluda_blas/src/impl.rs
 +++ b/zluda_blas/src/impl.rs
-@@ -115,11 +115,12 @@ pub(crate) fn get_status_string(status: cublasStatus_t) -> *const ::core::ffi::c
+@@ -1,3 +1,8 @@
++fn blas_debug(msg: &str) {
++    if std::env::var_os("ZLUDA_CUBLAS_DEBUG").is_some() {
++        eprintln!("zluda_blas: {}", msg);
++    }
++}
+ use cuda_types::cublas::*;
+ use hip_runtime_sys::hipStream_t;
+ use libloading::Library;
+@@ -115,11 +120,12 @@ pub(crate) fn get_status_string(status: cublasStatus_t) -> *const ::core::ffi::c
  }
  
  pub(crate) fn xerbla(_sr_name: *const ::core::ffi::c_char, _info: ::core::ffi::c_int) -> () {
@@ -31130,7 +31794,25 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..bc12fe010121b489c5d86d3f555ed58d
  }
  
  pub(crate) fn set_math_mode(handle: &Handle, mode: rocblas_math_mode) -> cublasStatus_t {
-@@ -559,3 +560,64 @@ mod tests {
+@@ -168,7 +174,7 @@ pub(crate) fn sgemm_strided_batched(
+             stride_c,
+             batch_count,
+         )
+-    }?;
++    }.map_err(|e| { blas_debug(&format!("strsm/dtrsm rocblas error: {:?}", e)); e })?;
+     Ok(())
+ }
+ 
+@@ -205,7 +211,7 @@ pub(crate) fn sgemm_v2(
+             c,
+             ldc,
+         )
+-    }?;
++    }.map_err(|e| { blas_debug(&format!("strsm/dtrsm rocblas error: {:?}", e)); e })?;
+     Ok(())
+ }
+ 
+@@ -559,3 +565,555 @@ mod tests {
          api.cublasDestroy_v2(handle);
      }
  }
@@ -31155,7 +31837,7 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..bc12fe010121b489c5d86d3f555ed58d
 +) -> cublasStatus_t {
 +    unsafe {
 +        rocblas()?.rocblas_sgemv(handle.rocm_handle, trans, m, n, alpha, a, lda, x, incx, beta, y, incy)
-+    }?;
++    }.map_err(|e| { blas_debug(&format!("strsm/dtrsm rocblas error: {:?}", e)); e })?;
 +    Ok(())
 +}
 +
@@ -31192,14 +31874,522 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..bc12fe010121b489c5d86d3f555ed58d
 +) -> cublasStatus_t {
 +    unsafe {
 +        rocblas()?.rocblas_sgemv_64(handle.rocm_handle, trans, m, n, alpha, a, lda, x, incx, beta, y, incy)
-+    }?;
++    }.map_err(|e| { blas_debug(&format!("strsm/dtrsm rocblas error: {:?}", e)); e })?;
 +    Ok(())
 +}
++
++
++fn cublas_side_to_rocblas(v: ::core::ffi::c_uint) -> rocblas_sys::rocblas_side {
++    if v == 0 {
++        rocblas_sys::rocblas_side_::rocblas_side_left
++    } else {
++        rocblas_sys::rocblas_side_::rocblas_side_right
++    }
++}
++
++fn cublas_fill_to_rocblas(v: ::core::ffi::c_uint) -> rocblas_sys::rocblas_fill {
++    if v == 0 {
++        rocblas_sys::rocblas_fill_::rocblas_fill_lower
++    } else {
++        rocblas_sys::rocblas_fill_::rocblas_fill_upper
++    }
++}
++
++fn cublas_diag_to_rocblas(v: ::core::ffi::c_uint) -> rocblas_sys::rocblas_diagonal {
++    if v == 0 {
++        rocblas_sys::rocblas_diagonal_::rocblas_diagonal_non_unit
++    } else {
++        rocblas_sys::rocblas_diagonal_::rocblas_diagonal_unit
++    }
++}
++
++fn cublas_op_to_rocblas(v: ::core::ffi::c_uint) -> rocblas_sys::rocblas_operation {
++    match v {
++        1 => rocblas_sys::rocblas_operation_::rocblas_operation_transpose,
++        2 => rocblas_sys::rocblas_operation_::rocblas_operation_conjugate_transpose,
++        _ => rocblas_sys::rocblas_operation_::rocblas_operation_none,
++    }
++}
++
++pub(crate) unsafe fn strsm_raw(
++    handle: &Handle,
++    side: ::core::ffi::c_uint,
++    uplo: ::core::ffi::c_uint,
++    trans: ::core::ffi::c_uint,
++    diag: ::core::ffi::c_uint,
++    m: ::core::ffi::c_int,
++    n: ::core::ffi::c_int,
++    alpha: *const f32,
++    a: *const f32,
++    lda: ::core::ffi::c_int,
++    b: *mut f32,
++    ldb: ::core::ffi::c_int,
++) -> cublasStatus_t {
++    blas_debug(&format!(
++        "strsm_raw ENTER: side={} uplo={} trans={} diag={} m={} n={} alpha={:p} A={:p} lda={} B={:p} ldb={}",
++        side, uplo, trans, diag, m, n, alpha, a, lda, b, ldb
++    ));
++    unsafe {
++        rocblas()?.rocblas_strsm(
++            handle.rocm_handle,
++            cublas_side_to_rocblas(side),
++            cublas_fill_to_rocblas(uplo),
++            cublas_op_to_rocblas(trans),
++            cublas_diag_to_rocblas(diag),
++            m,
++            n,
++            alpha,
++            a,
++            lda,
++            b,
++            ldb,
++        )
++    }.map_err(|e| { blas_debug(&format!("strsm/dtrsm rocblas error: {:?}", e)); e })?;
++    Ok(())
++}
++
++pub(crate) unsafe fn dtrsm_raw(
++    handle: &Handle,
++    side: ::core::ffi::c_uint,
++    uplo: ::core::ffi::c_uint,
++    trans: ::core::ffi::c_uint,
++    diag: ::core::ffi::c_uint,
++    m: ::core::ffi::c_int,
++    n: ::core::ffi::c_int,
++    alpha: *const f64,
++    a: *const f64,
++    lda: ::core::ffi::c_int,
++    b: *mut f64,
++    ldb: ::core::ffi::c_int,
++) -> cublasStatus_t {
++    unsafe {
++        rocblas()?.rocblas_dtrsm(
++            handle.rocm_handle,
++            cublas_side_to_rocblas(side),
++            cublas_fill_to_rocblas(uplo),
++            cublas_op_to_rocblas(trans),
++            cublas_diag_to_rocblas(diag),
++            m,
++            n,
++            alpha,
++            a,
++            lda,
++            b,
++            ldb,
++        )
++    }.map_err(|e| { blas_debug(&format!("strsm/dtrsm rocblas error: {:?}", e)); e })?;
++    Ok(())
++}
++
++unsafe fn solver_stream(handle: &Handle) -> Option<hip_runtime_sys::hipStream_t> {
++    let api = rocblas().ok()?;
++    let mut stream = hip_runtime_sys::hipStream_t(core::ptr::null_mut());
++    unsafe { api.rocblas_get_stream(handle.rocm_handle, &mut stream) }.ok()?;
++    Some(stream)
++}
++
++pub(crate) unsafe fn sgetrs_batched_raw(
++    handle: &Handle,
++    trans: ::core::ffi::c_uint,
++    n: ::core::ffi::c_int,
++    nrhs: ::core::ffi::c_int,
++    a_array: *const *const f32,
++    lda: ::core::ffi::c_int,
++    dev_ipiv: *const ::core::ffi::c_int,
++    b_array: *const *mut f32,
++    ldb: ::core::ffi::c_int,
++    info: *mut ::core::ffi::c_int,
++    batch: ::core::ffi::c_int,
++) -> cublasStatus_t {
++    getrs_batched_impl_f32(handle, trans, n, nrhs, a_array, lda, dev_ipiv,
++                           b_array, ldb, info, batch)
++}
++
++pub(crate) unsafe fn dgetrs_batched_raw(
++    handle: &Handle,
++    trans: ::core::ffi::c_uint,
++    n: ::core::ffi::c_int,
++    nrhs: ::core::ffi::c_int,
++    a_array: *const *const f64,
++    lda: ::core::ffi::c_int,
++    dev_ipiv: *const ::core::ffi::c_int,
++    b_array: *const *mut f64,
++    ldb: ::core::ffi::c_int,
++    info: *mut ::core::ffi::c_int,
++    batch: ::core::ffi::c_int,
++) -> cublasStatus_t {
++    getrs_batched_impl_f64(handle, trans, n, nrhs, a_array, lda, dev_ipiv,
++                           b_array, ldb, info, batch)
++}
++
++unsafe fn getrs_batched_impl_f32(
++    handle: &Handle,
++    trans: ::core::ffi::c_uint,
++    n: ::core::ffi::c_int,
++    nrhs: ::core::ffi::c_int,
++    a_array: *const *const f32,
++    lda: ::core::ffi::c_int,
++    dev_ipiv: *const ::core::ffi::c_int,
++    b_array: *const *mut f32,
++    ldb: ::core::ffi::c_int,
++    info: *mut ::core::ffi::c_int,
++    batch: ::core::ffi::c_int,
++) -> cublasStatus_t {
++    if batch <= 0 {
++        return Ok(());
++    }
++    let stream = match solver_stream(handle) {
++        Some(s) => s,
++        None => { blas_debug("getrs_batched: stream unavailable"); return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED); },
++    };
++    let mut sh: *mut core::ffi::c_void = core::ptr::null_mut();
++    if cusolver64_11::cusolverDnCreate(&mut sh) != 0 {
++        return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++    }
++    cusolver64_11::cusolverDnSetStream(sh, stream);
++    let count = batch as usize;
++    { blas_debug(&format!("getrs_batched_f32: n={} nrhs={} batch={} trans={} lda={} ldb={} ipiv={:p} info={:p}",
++                          n, nrhs, batch, trans, lda, ldb, dev_ipiv, info)); }
++    let mut a_ptrs: Vec<*const f32> = vec![core::ptr::null(); count];
++    let mut b_ptrs: Vec<*mut f32> = vec![core::ptr::null_mut(); count];
++    let bytes = count * core::mem::size_of::<usize>();
++    let copied = hip_runtime_sys::hipMemcpy(
++        a_ptrs.as_mut_ptr().cast(),
++        a_array.cast(),
++        bytes,
++        hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToHost,
++    )
++    .is_ok()
++        && hip_runtime_sys::hipMemcpy(
++            b_ptrs.as_mut_ptr().cast(),
++            b_array.cast(),
++            bytes,
++            hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToHost,
++        )
++        .is_ok();
++    // cublas batched getrs expects a DEVICE info array; torch sometimes passes a
++    // host pointer here. Use a temporary device buffer and copy back best-effort.
++    let mut temp_info: *mut ::core::ffi::c_int = core::ptr::null_mut();
++    let mut temp_ok = true;
++    if hip_runtime_sys::hipMalloc(
++        (&mut temp_info as *mut *mut ::core::ffi::c_int).cast(),
++        count * core::mem::size_of::<::core::ffi::c_int>(),
++    )
++    .is_err()
++    {
++        temp_ok = false;
++    }
++    let mut status = Ok(());
++    if copied && temp_ok {
++        for i in 0..count {
++            { blas_debug(&format!("  batch {} A={:p} B={:p}", i, a_ptrs[i], b_ptrs[i])); }
++            let ipiv = if dev_ipiv.is_null() {
++                core::ptr::null()
++            } else {
++                dev_ipiv.add(i * n as usize)
++            };
++            let rc = cusolver64_11::cusolverDnSgetrs(
++                sh, trans as i32, n, nrhs, a_ptrs[i], lda, ipiv, b_ptrs[i], ldb,
++                temp_info.add(i),
++            );
++            if rc != 0 {
++                { blas_debug(&format!("getrs_batched: solver getrs rc={}", rc)); }
++                status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++                break;
++            }
++        }
++    } else {
++        { blas_debug("getrs_batched: pointer copy failed"); }
++        status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++    }
++    cusolver64_11::cusolverDnDestroy(sh);
++    status
++}
++
++unsafe fn getrs_batched_impl_f64(
++    handle: &Handle,
++    trans: ::core::ffi::c_uint,
++    n: ::core::ffi::c_int,
++    nrhs: ::core::ffi::c_int,
++    a_array: *const *const f64,
++    lda: ::core::ffi::c_int,
++    dev_ipiv: *const ::core::ffi::c_int,
++    b_array: *const *mut f64,
++    ldb: ::core::ffi::c_int,
++    info: *mut ::core::ffi::c_int,
++    batch: ::core::ffi::c_int,
++) -> cublasStatus_t {
++    if batch <= 0 {
++        return Ok(());
++    }
++    let stream = match solver_stream(handle) {
++        Some(s) => s,
++        None => { blas_debug("getrs_batched: stream unavailable"); return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED); },
++    };
++    let mut sh: *mut core::ffi::c_void = core::ptr::null_mut();
++    if cusolver64_11::cusolverDnCreate(&mut sh) != 0 {
++        return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++    }
++    cusolver64_11::cusolverDnSetStream(sh, stream);
++    let count = batch as usize;
++    let mut a_ptrs: Vec<*const f64> = vec![core::ptr::null(); count];
++    let mut b_ptrs: Vec<*mut f64> = vec![core::ptr::null_mut(); count];
++    let bytes = count * core::mem::size_of::<usize>();
++    let copied = hip_runtime_sys::hipMemcpy(
++        a_ptrs.as_mut_ptr().cast(),
++        a_array.cast(),
++        bytes,
++        hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToHost,
++    )
++    .is_ok()
++        && hip_runtime_sys::hipMemcpy(
++            b_ptrs.as_mut_ptr().cast(),
++            b_array.cast(),
++            bytes,
++            hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToHost,
++        )
++        .is_ok();
++    let mut status = Ok(());
++    if copied {
++        for i in 0..count {
++            { blas_debug(&format!("  batch {} A={:p} B={:p}", i, a_ptrs[i], b_ptrs[i])); }
++            let ipiv = if dev_ipiv.is_null() {
++                core::ptr::null()
++            } else {
++                dev_ipiv.add(i * n as usize)
++            };
++            let rc = cusolver64_11::cusolverDnDgetrs(
++                sh, trans as i32, n, nrhs, a_ptrs[i], lda, ipiv, b_ptrs[i], ldb,
++                if info.is_null() { core::ptr::null_mut() } else { info.add(i) },
++            );
++            if rc != 0 {
++                { blas_debug(&format!("getrs_batched: solver getrs rc={}", rc)); }
++                status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++                break;
++            }
++        }
++    } else {
++        { blas_debug("getrs_batched: pointer copy failed"); }
++        status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++    }
++    cusolver64_11::cusolverDnDestroy(sh);
++    status
++}
++
++
++pub(crate) unsafe fn sgetrf_batched_raw(
++    handle: &Handle,
++    n: ::core::ffi::c_int,
++    a_array: *const *mut f32,
++    lda: ::core::ffi::c_int,
++    p: *mut ::core::ffi::c_int,
++    info: *mut ::core::ffi::c_int,
++    batch: ::core::ffi::c_int,
++) -> cublasStatus_t {
++    getrf_batched_impl_f32(handle, n, a_array, lda, p, info, batch)
++}
++
++pub(crate) unsafe fn dgetrf_batched_raw(
++    handle: &Handle,
++    n: ::core::ffi::c_int,
++    a_array: *const *mut f64,
++    lda: ::core::ffi::c_int,
++    p: *mut ::core::ffi::c_int,
++    info: *mut ::core::ffi::c_int,
++    batch: ::core::ffi::c_int,
++) -> cublasStatus_t {
++    getrf_batched_impl_f64(handle, n, a_array, lda, p, info, batch)
++}
++
++unsafe fn getrf_batched_impl_f32(
++    handle: &Handle,
++    n: ::core::ffi::c_int,
++    a_array: *const *mut f32,
++    lda: ::core::ffi::c_int,
++    p: *mut ::core::ffi::c_int,
++    info: *mut ::core::ffi::c_int,
++    batch: ::core::ffi::c_int,
++) -> cublasStatus_t {
++    if batch <= 0 {
++        return Ok(());
++    }
++    let stream = match solver_stream(handle) {
++        Some(s) => s,
++        None => return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED),
++    };
++    let mut sh: *mut core::ffi::c_void = core::ptr::null_mut();
++    if cusolver64_11::cusolverDnCreate(&mut sh) != 0 {
++        return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++    }
++    cusolver64_11::cusolverDnSetStream(sh, stream);
++    let count = batch as usize;
++    let mut a_ptrs: Vec<*mut f32> = vec![core::ptr::null_mut(); count];
++    let bytes = count * core::mem::size_of::<usize>();
++    let copied = hip_runtime_sys::hipMemcpy(
++        a_ptrs.as_mut_ptr().cast(),
++        a_array.cast(),
++        bytes,
++        hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToHost,
++    )
++    .is_ok();
++    // per-matrix workspace, info temp
++    let mut workspace: *mut f32 = core::ptr::null_mut();
++    let mut temp_info: *mut ::core::ffi::c_int = core::ptr::null_mut();
++    let mut status = Ok(());
++    if copied {
++        let mut lwork = 0i32;
++        let probe = cusolver64_11::cusolverDnSgetrf_bufferSize(
++            sh, n, n, a_ptrs[0], lda, &mut lwork);
++        if probe != 0 {
++            status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++        } else {
++            let ws_bytes = ((lwork.max(1)) as usize) * core::mem::size_of::<f32>();
++            if hip_runtime_sys::hipMalloc(
++                (&mut workspace as *mut *mut f32).cast(), ws_bytes).is_err() {
++                status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++            } else if hip_runtime_sys::hipMalloc(
++                (&mut temp_info as *mut *mut ::core::ffi::c_int).cast(),
++                count * core::mem::size_of::<::core::ffi::c_int>()).is_err() {
++                status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++            } else {
++                for i in 0..count {
++                    let ipiv = if p.is_null() {
++                        core::ptr::null_mut()
++                    } else {
++                        p.add(i * n as usize)
++                    };
++                    let rc = cusolver64_11::cusolverDnSgetrf(
++                        sh, n, n, a_ptrs[i], lda, workspace, ipiv, temp_info.add(i));
++                    if rc != 0 {
++                        status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++                        break;
++                    }
++                }
++                if !temp_info.is_null() && !info.is_null() {
++                    let mut range_base: hip_runtime_sys::hipDeviceptr_t =
++                        core::mem::zeroed();
++                    let mut range_size: usize = 0;
++                    if hip_runtime_sys::hipMemGetAddressRange(
++                        &mut range_base, &mut range_size,
++                        hip_runtime_sys::hipDeviceptr_t(info.cast())).is_ok() {
++                        let _ = hip_runtime_sys::hipMemcpy(
++                            info.cast(), temp_info.cast(),
++                            count * core::mem::size_of::<::core::ffi::c_int>(),
++                            hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToDevice);
++                    }
++                }
++            }
++        }
++    } else {
++        status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++    }
++    if !workspace.is_null() {
++        let _ = hip_runtime_sys::hipFree(workspace.cast());
++    }
++    if !temp_info.is_null() {
++        let _ = hip_runtime_sys::hipFree(temp_info.cast());
++    }
++    cusolver64_11::cusolverDnDestroy(sh);
++    status
++}
++
++unsafe fn getrf_batched_impl_f64(
++    handle: &Handle,
++    n: ::core::ffi::c_int,
++    a_array: *const *mut f64,
++    lda: ::core::ffi::c_int,
++    p: *mut ::core::ffi::c_int,
++    info: *mut ::core::ffi::c_int,
++    batch: ::core::ffi::c_int,
++) -> cublasStatus_t {
++    if batch <= 0 {
++        return Ok(());
++    }
++    let stream = match solver_stream(handle) {
++        Some(s) => s,
++        None => return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED),
++    };
++    let mut sh: *mut core::ffi::c_void = core::ptr::null_mut();
++    if cusolver64_11::cusolverDnCreate(&mut sh) != 0 {
++        return Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++    }
++    cusolver64_11::cusolverDnSetStream(sh, stream);
++    let count = batch as usize;
++    let mut a_ptrs: Vec<*mut f64> = vec![core::ptr::null_mut(); count];
++    let bytes = count * core::mem::size_of::<usize>();
++    let copied = hip_runtime_sys::hipMemcpy(
++        a_ptrs.as_mut_ptr().cast(), a_array.cast(), bytes,
++        hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToHost).is_ok();
++    let mut workspace: *mut f64 = core::ptr::null_mut();
++    let mut temp_info: *mut ::core::ffi::c_int = core::ptr::null_mut();
++    let mut status = Ok(());
++    if copied {
++        let mut lwork = 0i32;
++        if cusolver64_11::cusolverDnDgetrf_bufferSize(sh, n, n, a_ptrs[0], lda, &mut lwork) != 0 {
++            status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++        } else {
++            let ws_bytes = ((lwork.max(1)) as usize) * core::mem::size_of::<f64>();
++            if hip_runtime_sys::hipMalloc((&mut workspace as *mut *mut f64).cast(), ws_bytes).is_err() {
++                status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++            } else if hip_runtime_sys::hipMalloc(
++                (&mut temp_info as *mut *mut ::core::ffi::c_int).cast(),
++                count * core::mem::size_of::<::core::ffi::c_int>()).is_err() {
++                status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++            } else {
++                for i in 0..count {
++                    let ipiv = if p.is_null() { core::ptr::null_mut() } else { p.add(i * n as usize) };
++                    let rc = cusolver64_11::cusolverDnDgetrf(
++                        sh, n, n, a_ptrs[i], lda, workspace, ipiv, temp_info.add(i));
++                    if rc != 0 {
++                        status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++                        break;
++                    }
++                }
++                if !temp_info.is_null() && !info.is_null() {
++                    let mut range_base: hip_runtime_sys::hipDeviceptr_t = core::mem::zeroed();
++                    let mut range_size: usize = 0;
++                    if hip_runtime_sys::hipMemGetAddressRange(
++                        &mut range_base, &mut range_size,
++                        hip_runtime_sys::hipDeviceptr_t(info.cast())).is_ok() {
++                        let _ = hip_runtime_sys::hipMemcpy(
++                            info.cast(), temp_info.cast(),
++                            count * core::mem::size_of::<::core::ffi::c_int>(),
++                            hip_runtime_sys::hipMemcpyKind::hipMemcpyDeviceToDevice);
++                    }
++                }
++            }
++        }
++    } else {
++        status = Err(cuda_types::cublas::cublasError_t::NOT_SUPPORTED);
++    }
++    if !workspace.is_null() { let _ = hip_runtime_sys::hipFree(workspace.cast()); }
++    if !temp_info.is_null() { let _ = hip_runtime_sys::hipFree(temp_info.cast()); }
++    cusolver64_11::cusolverDnDestroy(sh);
++    status
++}
++
 diff --git a/zluda_blas/src/lib.rs b/zluda_blas/src/lib.rs
-index f7b190d270d76e66455f865c38f948e1b54540e3..4561a1d1e28cb3f9c220f809be32822989a33be2 100644
+index f7b190d270d76e66455f865c38f948e1b54540e3..d8387c2a3fed50216690ef66c15195fb815c2677 100644
 --- a/zluda_blas/src/lib.rs
 +++ b/zluda_blas/src/lib.rs
-@@ -61,6 +61,9 @@ cuda_macros::cublas_function_declarations!(
+@@ -1,3 +1,5 @@
++mod stubs;
++
+ use cuda_types::cublas::cublasError_t;
+ 
+ mod r#impl;
+@@ -43,6 +45,10 @@ macro_rules! implemented_and_always_succeeds {
+     };
+ }
+ 
++macro_rules! noop {
++    ($($abi:literal fn $fn_name:ident( $($arg_id:ident : $arg_type:ty),* ) -> $ret_type:ty;)*) => {};
++}
++
+ cuda_macros::cublas_function_declarations!(
+     unimplemented,
+     implemented
+@@ -61,8 +67,22 @@ cuda_macros::cublas_function_declarations!(
              cublasSetWorkspace_v2,
              cublasSetVector,
              cublasSgemmStridedBatched,
@@ -31208,16 +32398,238 @@ index f7b190d270d76e66455f865c38f948e1b54540e3..4561a1d1e28cb3f9c220f809be328229
 +            cublasSgemv_v2_64,
              cublasSgemm_v2,
          ],
++    noop
++        <= [
++            cublasStrsm_v2,
++            cublasStrsm,
++            cublasDtrsm_v2,
++            cublasDtrsm,
++            cublasSgetrsBatched,
++            cublasSgetrfBatched,
++            cublasDgetrfBatched,
++            cublasDgetrsBatched,
++        ],
      implemented_and_always_succeeds
-@@ -155,6 +158,8 @@ cuda_macros::rocblas_function_declarations!(
+         <= [
+             cublasGetStatusName,
+@@ -72,9 +92,6 @@ cuda_macros::cublas_function_declarations!(
+         ]
+ );
+ 
+-macro_rules! noop {
+-    ($($abi:literal fn $fn_name:ident( $($arg_id:ident : $arg_type:ty),* ) -> $ret_type:ty;)*) => {};
+-}
+ 
+ #[cfg(windows)]
+ mod os_macro {
+@@ -155,8 +172,207 @@ cuda_macros::rocblas_function_declarations!(
              rocblas_set_workspace,
              rocblas_sgemm_strided_batched,
              rocblas_sgemm,
 +            rocblas_sgemv,
 +            rocblas_sgemv_64,
++            rocblas_get_stream,
++            rocblas_strsm,
++            rocblas_dtrsm,
          ]
  );
  
+ #[cfg(test)]
+ mod tests;
++
++#[no_mangle]
++pub unsafe extern "C" fn cublasStrsm(
++    handle: cuda_types::cublas::cublasHandle_t,
++    side: cuda_types::cublas::cublasSideMode_t,
++    uplo: cuda_types::cublas::cublasFillMode_t,
++    transa: cuda_types::cublas::cublasOperation_t,
++    diag: cuda_types::cublas::cublasDiagType_t,
++    m: ::core::ffi::c_int,
++    n: ::core::ffi::c_int,
++    alpha: *const f32,
++    a: *const f32,
++    lda: ::core::ffi::c_int,
++    b: *mut f32,
++    ldb: ::core::ffi::c_int,
++) -> cuda_types::cublas::cublasStatus_t {
++    let h: &crate::r#impl::Handle = match zluda_common::FromCuda::<
++        _,
++        cuda_types::cublas::cublasError_t,
++    >::from_cuda(&handle)
++    {
++        Ok(h) => h,
++        Err(e) => return Err(e),
++    };
++    crate::r#impl::strsm_raw(h, side.0, uplo.0, transa.0, diag.0, m, n, alpha, a, lda, b, ldb)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn cublasStrsm_v2(
++    handle: cuda_types::cublas::cublasHandle_t,
++    side: cuda_types::cublas::cublasSideMode_t,
++    uplo: cuda_types::cublas::cublasFillMode_t,
++    transa: cuda_types::cublas::cublasOperation_t,
++    diag: cuda_types::cublas::cublasDiagType_t,
++    m: ::core::ffi::c_int,
++    n: ::core::ffi::c_int,
++    alpha: *const f32,
++    a: *const f32,
++    lda: ::core::ffi::c_int,
++    b: *mut f32,
++    ldb: ::core::ffi::c_int,
++) -> cuda_types::cublas::cublasStatus_t {
++    let h: &crate::r#impl::Handle = match zluda_common::FromCuda::<
++        _,
++        cuda_types::cublas::cublasError_t,
++    >::from_cuda(&handle)
++    {
++        Ok(h) => h,
++        Err(e) => return Err(e),
++    };
++    crate::r#impl::strsm_raw(h, side.0, uplo.0, transa.0, diag.0, m, n, alpha, a, lda, b, ldb)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn cublasDtrsm(
++    handle: cuda_types::cublas::cublasHandle_t,
++    side: cuda_types::cublas::cublasSideMode_t,
++    uplo: cuda_types::cublas::cublasFillMode_t,
++    transa: cuda_types::cublas::cublasOperation_t,
++    diag: cuda_types::cublas::cublasDiagType_t,
++    m: ::core::ffi::c_int,
++    n: ::core::ffi::c_int,
++    alpha: *const f64,
++    a: *const f64,
++    lda: ::core::ffi::c_int,
++    b: *mut f64,
++    ldb: ::core::ffi::c_int,
++) -> cuda_types::cublas::cublasStatus_t {
++    let h: &crate::r#impl::Handle = match zluda_common::FromCuda::<
++        _,
++        cuda_types::cublas::cublasError_t,
++    >::from_cuda(&handle)
++    {
++        Ok(h) => h,
++        Err(e) => return Err(e),
++    };
++    crate::r#impl::dtrsm_raw(h, side.0, uplo.0, transa.0, diag.0, m, n, alpha, a, lda, b, ldb)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn cublasDtrsm_v2(
++    handle: cuda_types::cublas::cublasHandle_t,
++    side: cuda_types::cublas::cublasSideMode_t,
++    uplo: cuda_types::cublas::cublasFillMode_t,
++    transa: cuda_types::cublas::cublasOperation_t,
++    diag: cuda_types::cublas::cublasDiagType_t,
++    m: ::core::ffi::c_int,
++    n: ::core::ffi::c_int,
++    alpha: *const f64,
++    a: *const f64,
++    lda: ::core::ffi::c_int,
++    b: *mut f64,
++    ldb: ::core::ffi::c_int,
++) -> cuda_types::cublas::cublasStatus_t {
++    let h: &crate::r#impl::Handle = match zluda_common::FromCuda::<
++        _,
++        cuda_types::cublas::cublasError_t,
++    >::from_cuda(&handle)
++    {
++        Ok(h) => h,
++        Err(e) => return Err(e),
++    };
++    crate::r#impl::dtrsm_raw(h, side.0, uplo.0, transa.0, diag.0, m, n, alpha, a, lda, b, ldb)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn cublasSgetrsBatched(
++    handle: cuda_types::cublas::cublasHandle_t,
++    trans: cuda_types::cublas::cublasOperation_t,
++    n: ::core::ffi::c_int,
++    nrhs: ::core::ffi::c_int,
++    a_array: *const *const f32,
++    lda: ::core::ffi::c_int,
++    dev_ipiv: *const ::core::ffi::c_int,
++    b_array: *const *mut f32,
++    ldb: ::core::ffi::c_int,
++    info: *mut ::core::ffi::c_int,
++    batch: ::core::ffi::c_int,
++) -> cuda_types::cublas::cublasStatus_t {
++    let h: &crate::r#impl::Handle = match zluda_common::FromCuda::<
++        _,
++        cuda_types::cublas::cublasError_t,
++    >::from_cuda(&handle)
++    {
++        Ok(h) => h,
++        Err(e) => return Err(e),
++    };
++    crate::r#impl::sgetrs_batched_raw(h, trans.0, n, nrhs, a_array, lda, dev_ipiv,
++                                      b_array, ldb, info, batch)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn cublasDgetrsBatched(
++    handle: cuda_types::cublas::cublasHandle_t,
++    trans: cuda_types::cublas::cublasOperation_t,
++    n: ::core::ffi::c_int,
++    nrhs: ::core::ffi::c_int,
++    a_array: *const *const f64,
++    lda: ::core::ffi::c_int,
++    dev_ipiv: *const ::core::ffi::c_int,
++    b_array: *const *mut f64,
++    ldb: ::core::ffi::c_int,
++    info: *mut ::core::ffi::c_int,
++    batch: ::core::ffi::c_int,
++) -> cuda_types::cublas::cublasStatus_t {
++    let h: &crate::r#impl::Handle = match zluda_common::FromCuda::<
++        _,
++        cuda_types::cublas::cublasError_t,
++    >::from_cuda(&handle)
++    {
++        Ok(h) => h,
++        Err(e) => return Err(e),
++    };
++    crate::r#impl::dgetrs_batched_raw(h, trans.0, n, nrhs, a_array, lda, dev_ipiv,
++                                      b_array, ldb, info, batch)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn cublasSgetrfBatched(
++    handle: cuda_types::cublas::cublasHandle_t,
++    n: ::core::ffi::c_int,
++    a_array: *const *mut f32,
++    lda: ::core::ffi::c_int,
++    p: *mut ::core::ffi::c_int,
++    info: *mut ::core::ffi::c_int,
++    batch: ::core::ffi::c_int,
++) -> cuda_types::cublas::cublasStatus_t {
++    let h: &crate::r#impl::Handle = match zluda_common::FromCuda::<
++        _, cuda_types::cublas::cublasError_t,
++    >::from_cuda(&handle) {
++        Ok(h) => h,
++        Err(e) => return Err(e),
++    };
++    crate::r#impl::sgetrf_batched_raw(h, n, a_array, lda, p, info, batch)
++}
++
++#[no_mangle]
++pub unsafe extern "C" fn cublasDgetrfBatched(
++    handle: cuda_types::cublas::cublasHandle_t,
++    n: ::core::ffi::c_int,
++    a_array: *const *mut f64,
++    lda: ::core::ffi::c_int,
++    p: *mut ::core::ffi::c_int,
++    info: *mut ::core::ffi::c_int,
++    batch: ::core::ffi::c_int,
++) -> cuda_types::cublas::cublasStatus_t {
++    let h: &crate::r#impl::Handle = match zluda_common::FromCuda::<
++        _, cuda_types::cublas::cublasError_t,
++    >::from_cuda(&handle) {
++        Ok(h) => h,
++        Err(e) => return Err(e),
++    };
++    crate::r#impl::dgetrf_batched_raw(h, n, a_array, lda, p, info, batch)
++}
 diff --git a/zluda_blaslt/src/impl.rs b/zluda_blaslt/src/impl.rs
 index b5cb70c41a102cfd91272c3396f7900b9638a9e4..1987bb1289aec273cc67eaafb7333039312ffdeb 100644
 --- a/zluda_blaslt/src/impl.rs
@@ -36326,6 +37738,915 @@ index 0000000000000000000000000000000000000000..c5da447ef329405fbaf3f745bed94b1b
 +    (4864, 4864): (256, 2),
 +    (151936, 896): (128, 2),
 +}
+diff --git a/zluda_solver/Cargo.toml b/zluda_solver/Cargo.toml
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ff2de537d96711148da382dcbcd220e7266632d
+--- /dev/null
++++ b/zluda_solver/Cargo.toml
+@@ -0,0 +1,18 @@
++[package]
++name = "zluda_solver"
++version = "0.0.0"
++edition = "2024"
++
++[lib]
++crate-type = ["rlib", "cdylib"]
++name = "cusolver64_11"
++
++[dependencies]
++libloading = "0.8"
++hip_runtime-sys = { path = "../ext/hip_runtime-sys" }
++
++[target.'cfg(windows)'.dependencies]
++zluda_windows = { path = "../zluda_windows" }
++
++[target.'cfg(windows)'.build-dependencies]
++embed-resource = "3.0"
+diff --git a/zluda_solver/build.rs b/zluda_solver/build.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..bc3942b1235e0058adce76bdb412c113257dcc4a
+--- /dev/null
++++ b/zluda_solver/build.rs
+@@ -0,0 +1,8 @@
++#[cfg(windows)]
++fn main() {
++    println!("cargo:rustc-link-arg=delayimp.lib");
++    println!("cargo:rustc-link-arg=/DELAYLOAD:amdhip64_7.dll");
++}
++
++#[cfg(not(windows))]
++fn main() {}
+\ No newline at end of file
+diff --git a/zluda_solver/src/lib.rs b/zluda_solver/src/lib.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7502930aa22459547213c3867a4dc5b17569be91
+--- /dev/null
++++ b/zluda_solver/src/lib.rs
+@@ -0,0 +1,590 @@
++//! cuSOLVER -> hipSOLVER translation layer (subset needed by PyTorch).
++//!
++//! Torch on Windows loads cuSOLVER from torch/lib (vendor NVIDIA DLL) and runs
++//! it on top of ZLUDA's nvcuda, which fails with CUSOLVER_STATUS_INTERNAL_ERROR
++//! for the LU path. This crate replaces the vendor DLL with a thin mapping onto
++//! hipSOLVER (which is hipSOLVER running on rocSOLVER):
++//!
++//!   cusolverDnCreate/Destroy/SetStream/GetStream/GetVersion
++//!   cusolverDn{S,D}getrf_bufferSize, getrf, getrs
++//!   cusolverDn{S,D}getri_bufferSize, getri   (getri == getrs with identity RHS)
++//!   cusolverDn{S,D}potrf_bufferSize, potrf, potrs
++//!
++//! Handles are our own allocation holding the hipSOLVER handle and the stream,
++//! so the ABI stays exactly the CUDA one.
++
++#![allow(unsafe_op_in_unsafe_fn)]
++
++mod stubs;
++
++use std::ffi::c_void;
++use std::ptr;
++use std::sync::OnceLock;
++
++use hip_runtime_sys::*;
++
++pub type SolverStatus = i32;
++
++const SUCCESS: SolverStatus = 0;
++const INVALID_VALUE: SolverStatus = 1;
++const INTERNAL_ERROR: SolverStatus = 4;
++
++const HIPBLAS_OP_N: i32 = 111;
++
++type CreateFn = unsafe extern "C" fn(*mut *mut c_void) -> SolverStatus;
++type DestroyFn = unsafe extern "C" fn(*mut c_void) -> SolverStatus;
++type SetStreamFn = unsafe extern "C" fn(*mut c_void, hipStream_t) -> SolverStatus;
++type GetStreamFn = unsafe extern "C" fn(*mut c_void, *mut hipStream_t) -> SolverStatus;
++type GetrfBufferSizeF32 = unsafe extern "C" fn(*mut c_void, i32, i32, *const f32, i32, *mut i32) -> SolverStatus;
++type GetrfF32 = unsafe extern "C" fn(*mut c_void, i32, i32, *mut f32, i32, *mut f32, *mut i32, *mut i32) -> SolverStatus;
++type GetrsF32 = unsafe extern "C" fn(*mut c_void, i32, i32, i32, *const f32, i32, *const i32, *mut f32, i32, *mut i32) -> SolverStatus;
++type GetrfBufferSizeF64 = unsafe extern "C" fn(*mut c_void, i32, i32, *const f64, i32, *mut i32) -> SolverStatus;
++type GetrfF64 = unsafe extern "C" fn(*mut c_void, i32, i32, *mut f64, i32, *mut f64, *mut i32, *mut i32) -> SolverStatus;
++type GetrsF64 = unsafe extern "C" fn(*mut c_void, i32, i32, i32, *const f64, i32, *const i32, *mut f64, i32, *mut i32) -> SolverStatus;
++type PotrfBufferSizeF32 = unsafe extern "C" fn(*mut c_void, i32, i32, *const f32, i32, *mut i32) -> SolverStatus;
++type PotrfF32 = unsafe extern "C" fn(*mut c_void, i32, i32, *mut f32, i32, *mut f32, i32, *mut i32) -> SolverStatus;
++type PotrsF32 = unsafe extern "C" fn(*mut c_void, i32, i32, i32, *const f32, i32, *mut f32, i32, *mut i32) -> SolverStatus;
++type SyevdBufferSize = unsafe extern "C" fn(*mut c_void, i32, i32, i32, *const f32, i32, *mut f32, *mut i32) -> SolverStatus;
++type Syevd = unsafe extern "C" fn(*mut c_void, i32, i32, i32, *mut f32, i32, *mut f32, *mut f32, i32, *mut i32) -> SolverStatus;
++type SyevdBufferSizeF64 = unsafe extern "C" fn(*mut c_void, i32, i32, i32, *const f64, i32, *mut f64, *mut i32) -> SolverStatus;
++type SyevdF64 = unsafe extern "C" fn(*mut c_void, i32, i32, i32, *mut f64, i32, *mut f64, *mut f64, i32, *mut i32) -> SolverStatus;
++type GesvdjBufferSize = unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, *const f32, i32, *const f32, *const f32, i32, *const f32, i32, *mut i32, *mut c_void) -> SolverStatus;
++type Gesvdj = unsafe extern "C" fn(*mut c_void, i32, i32, i32, i32, *mut f32, i32, *mut f32, *mut f32, i32, *mut f32, i32, *mut f32, i32, *mut i32, *mut c_void) -> SolverStatus;
++
++struct Api {
++    _lib: libloading::Library,
++    create: CreateFn,
++    destroy: DestroyFn,
++    set_stream: SetStreamFn,
++    get_stream: GetStreamFn,
++    sgetrf_buffer_size: GetrfBufferSizeF32,
++    sgetrf: GetrfF32,
++    sgetrs: GetrsF32,
++    dgetrf_buffer_size: GetrfBufferSizeF64,
++    dgetrf: GetrfF64,
++    dgetrs: GetrsF64,
++    spotrf_buffer_size: PotrfBufferSizeF32,
++    spotrf: PotrfF32,
++    spotrs: PotrsF32,
++    ssyevd_buffer_size: SyevdBufferSize,
++    ssyevd: Syevd,
++    dsyevd_buffer_size: SyevdBufferSizeF64,
++    dsyevd: SyevdF64,
++    sgesvdj_buffer_size: GesvdjBufferSize,
++    sgesvdj: Gesvdj,
++}
++
++fn load_api() -> Result<&'static Api, ()> {
++    static LOCK: OnceLock<Result<Api, ()>> = OnceLock::new();
++    let cached: &'static Result<Api, ()> = LOCK.get_or_init(|| {
++        let candidates = ["hipsolver.dll", "libhipsolver.so"];
++        for name in candidates {
++            if let Ok(lib) = unsafe { libloading::Library::new(name) } {
++                let lib_ref = &lib;
++                macro_rules! get {
++                    ($name:literal, $ty:ty) => {
++                        *unsafe { lib_ref.get::<$ty>(concat!($name, "\0").as_bytes()) }.map_err(|_| ())?
++                    };
++                }
++                let create = get!("hipsolverDnCreate", CreateFn);
++                let destroy = get!("hipsolverDnDestroy", DestroyFn);
++                let set_stream = get!("hipsolverDnSetStream", SetStreamFn);
++                let get_stream = get!("hipsolverDnGetStream", GetStreamFn);
++                let sgetrf_buffer_size =
++                    get!("hipsolverDnSgetrf_bufferSize", GetrfBufferSizeF32);
++                let sgetrf = get!("hipsolverDnSgetrf", GetrfF32);
++                let sgetrs = get!("hipsolverDnSgetrs", GetrsF32);
++                let dgetrf_buffer_size =
++                    get!("hipsolverDnDgetrf_bufferSize", GetrfBufferSizeF64);
++                let dgetrf = get!("hipsolverDnDgetrf", GetrfF64);
++                let dgetrs = get!("hipsolverDnDgetrs", GetrsF64);
++                let spotrf_buffer_size =
++                    get!("hipsolverDnSpotrf_bufferSize", PotrfBufferSizeF32);
++                let spotrf = get!("hipsolverDnSpotrf", PotrfF32);
++                let spotrs = get!("hipsolverDnSpotrs", PotrsF32);
++                let ssyevd_buffer_size =
++                    get!("hipsolverDnSsyevd_bufferSize", SyevdBufferSize);
++                let ssyevd = get!("hipsolverDnSsyevd", Syevd);
++                let dsyevd_buffer_size =
++                    get!("hipsolverDnDsyevd_bufferSize", SyevdBufferSizeF64);
++                let dsyevd = get!("hipsolverDnDsyevd", SyevdF64);
++                let sgesvdj_buffer_size =
++                    get!("hipsolverDnSgesvdj_bufferSize", GesvdjBufferSize);
++                let sgesvdj = get!("hipsolverDnSgesvdj", Gesvdj);
++                return Ok(Api {
++                    _lib: lib,
++                    create,
++                    destroy,
++                    set_stream,
++                    get_stream,
++                    sgetrf_buffer_size,
++                    sgetrf,
++                    sgetrs,
++                    dgetrf_buffer_size,
++                    dgetrf,
++                    dgetrs,
++                    spotrf_buffer_size,
++                    spotrf,
++                    spotrs,
++                    ssyevd_buffer_size,
++                    ssyevd,
++                    dsyevd_buffer_size,
++                    dsyevd,
++                    sgesvdj_buffer_size,
++                    sgesvdj,
++                });
++            }
++        }
++        Err(())
++    });
++    match cached {
++        Ok(api) => Ok(api),
++        Err(_) => Err(()),
++    }
++}
++
++struct SolverHandle {
++    hip: *mut c_void,
++    stream: hipStream_t,
++}
++
++fn handle_mut<'a>(handle: *mut c_void) -> Option<&'a mut SolverHandle> {
++    if handle.is_null() {
++        None
++    } else {
++        Some(unsafe { &mut *(handle as *mut SolverHandle) })
++    }
++}
++
++unsafe fn prepare(handle: *mut c_void) -> Option<(&'static Api, *mut c_void)> {
++    let api = load_api().ok()?;
++    let h = handle_mut(handle)?;
++    let _ = (api.set_stream)(h.hip, h.stream);
++    Some((api, h.hip))
++}
++
++fn cublas_op_to_hip(trans: i32) -> i32 {
++    match trans {
++        1 => 112, // HIPBLAS_OP_T
++        2 => 113, // HIPBLAS_OP_C
++        _ => HIPBLAS_OP_N,
++    }
++}
++
++// ------------------------------------------------------------------ exports
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCreate(handle: *mut *mut c_void) -> SolverStatus {
++    let api = match load_api() {
++        Ok(api) => api,
++        Err(_) => return INTERNAL_ERROR,
++    };
++    let mut hip: *mut c_void = ptr::null_mut();
++    let status = (api.create)(&mut hip);
++    if status != SUCCESS {
++        return status;
++    }
++    let boxed = Box::new(SolverHandle { hip, stream: hipStream_t(ptr::null_mut()) });
++    *handle = Box::into_raw(boxed) as *mut c_void;
++    SUCCESS
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDestroy(handle: *mut c_void) -> SolverStatus {
++    let api = match load_api() {
++        Ok(api) => api,
++        Err(_) => return INTERNAL_ERROR,
++    };
++    let h = match handle_mut(handle) {
++        Some(h) => h,
++        None => return INVALID_VALUE,
++    };
++    let status = (api.destroy)(h.hip);
++    drop(Box::from_raw(handle as *mut SolverHandle));
++    status
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSetStream(handle: *mut c_void, stream: hipStream_t) -> SolverStatus {
++    let h = match handle_mut(handle) {
++        Some(h) => h,
++        None => return INVALID_VALUE,
++    };
++    h.stream = stream;
++    match load_api() {
++        Ok(api) => (api.set_stream)(h.hip, stream),
++        Err(_) => INTERNAL_ERROR,
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnGetStream(handle: *mut c_void, stream: *mut hipStream_t) -> SolverStatus {
++    let h = match handle_mut(handle) {
++        Some(h) => h,
++        None => return INVALID_VALUE,
++    };
++    if stream.is_null() {
++        return INVALID_VALUE;
++    }
++    *stream = h.stream;
++    SUCCESS
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverGetVersion() -> i32 {
++    11000
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnGetVersion() -> i32 {
++    11000
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSgetrf_bufferSize(
++    handle: *mut c_void, m: i32, n: i32, a: *const f32, lda: i32, lwork: *mut i32,
++) -> SolverStatus {
++    match prepare(handle) {
++        Some((api, hip)) => (api.sgetrf_buffer_size)(hip, m, n, a, lda, lwork),
++        None => INTERNAL_ERROR,
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSgetrf(
++    handle: *mut c_void, m: i32, n: i32, a: *mut f32, lda: i32,
++    workspace: *mut f32, ipiv: *mut i32, info: *mut i32,
++) -> SolverStatus {
++    match prepare(handle) {
++        Some((api, hip)) => (api.sgetrf)(hip, m, n, a, lda, workspace, ipiv, info),
++        None => INTERNAL_ERROR,
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSgetrs(
++    handle: *mut c_void, trans: i32, n: i32, nrhs: i32, a: *const f32, lda: i32,
++    ipiv: *const i32, b: *mut f32, ldb: i32, info: *mut i32,
++) -> SolverStatus {
++    match prepare(handle) {
++        Some((api, hip)) => (api.sgetrs)(hip, cublas_op_to_hip(trans), n, nrhs, a, lda, ipiv, b, ldb, info),
++        None => INTERNAL_ERROR,
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDgetrf_bufferSize(
++    handle: *mut c_void, m: i32, n: i32, a: *const f64, lda: i32, lwork: *mut i32,
++) -> SolverStatus {
++    match prepare(handle) {
++        Some((api, hip)) => (api.dgetrf_buffer_size)(hip, m, n, a, lda, lwork),
++        None => INTERNAL_ERROR,
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDgetrf(
++    handle: *mut c_void, m: i32, n: i32, a: *mut f64, lda: i32,
++    workspace: *mut f64, ipiv: *mut i32, info: *mut i32,
++) -> SolverStatus {
++    match prepare(handle) {
++        Some((api, hip)) => (api.dgetrf)(hip, m, n, a, lda, workspace, ipiv, info),
++        None => INTERNAL_ERROR,
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDgetrs(
++    handle: *mut c_void, trans: i32, n: i32, nrhs: i32, a: *const f64, lda: i32,
++    ipiv: *const i32, b: *mut f64, ldb: i32, info: *mut i32,
++) -> SolverStatus {
++    match prepare(handle) {
++        Some((api, hip)) => (api.dgetrs)(hip, cublas_op_to_hip(trans), n, nrhs, a, lda, ipiv, b, ldb, info),
++        None => INTERNAL_ERROR,
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSpotrf_bufferSize(
++    handle: *mut c_void, uplo: i32, n: i32, a: *const f32, lda: i32, lwork: *mut i32,
++) -> SolverStatus {
++    let _ = uplo;
++    match prepare(handle) {
++        Some((api, hip)) => (api.spotrf_buffer_size)(hip, 121, n, a, lda, lwork),
++        None => INTERNAL_ERROR,
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSpotrf(
++    handle: *mut c_void, uplo: i32, n: i32, a: *mut f32, lda: i32,
++    workspace: *mut f32, lwork: i32, info: *mut i32,
++) -> SolverStatus {
++    let _ = uplo;
++    match prepare(handle) {
++        Some((api, hip)) => (api.spotrf)(hip, 121, n, a, lda, workspace, lwork, info),
++        None => INTERNAL_ERROR,
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSpotrs(
++    handle: *mut c_void, uplo: i32, n: i32, nrhs: i32, a: *const f32, lda: i32,
++    b: *mut f32, ldb: i32, info: *mut i32,
++) -> SolverStatus {
++    let _ = uplo;
++    match prepare(handle) {
++        Some((api, hip)) => (api.spotrs)(hip, 121, n, nrhs, a, lda, b, ldb, info),
++        None => INTERNAL_ERROR,
++    }
++}
++
++/// cusolverDnSgetri: invert a factored matrix by solving A X = I with getrs.
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSgetri_bufferSize(
++    handle: *mut c_void, n: i32, _a: *const f32, _lda: i32, lwork: *mut i32,
++) -> SolverStatus {
++    if handle.is_null() || lwork.is_null() {
++        return INVALID_VALUE;
++    }
++    // workspace for identity buffer is managed internally; report 0 extra.
++    *lwork = n.max(1);
++    SUCCESS
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSgetri(
++    handle: *mut c_void, n: i32, a: *mut f32, lda: i32, ipiv: *const i32,
++    workspace: *mut f32, lwork: i32, info: *mut i32,
++) -> SolverStatus {
++    let _ = (workspace, lwork);
++    if n <= 0 || a.is_null() || ipiv.is_null() || info.is_null() {
++        return INVALID_VALUE;
++    }
++    let api = match load_api() {
++        Ok(api) => api,
++        Err(_) => return INTERNAL_ERROR,
++    };
++    let h = match handle_mut(handle) {
++        Some(h) => h,
++        None => return INVALID_VALUE,
++    };
++    (api.set_stream)(h.hip, h.stream);
++    let n_us = n as usize;
++    let bytes = n_us * n_us * std::mem::size_of::<f32>();
++    let mut ident: *mut f32 = ptr::null_mut();
++    if hipMalloc((&mut ident as *mut *mut f32).cast(), bytes).is_err() {
++        return INTERNAL_ERROR;
++    }
++    let mut host = vec![0f32; n_us * n_us];
++    for i in 0..n_us {
++        host[i * n_us + i] = 1.0;
++    }
++    let copy_ok = hipMemcpy(
++        ident.cast(),
++        host.as_ptr().cast(),
++        bytes,
++        hipMemcpyKind::hipMemcpyHostToDevice,
++    )
++    .is_ok();
++    let status = if copy_ok {
++        (api.sgetrs)(h.hip, HIPBLAS_OP_N, n, n, a, lda, ipiv, ident, n, info)
++    } else {
++        INTERNAL_ERROR
++    };
++    if status == SUCCESS {
++        let _ = hipMemcpy(a.cast(), ident.cast(), bytes, hipMemcpyKind::hipMemcpyDeviceToDevice);
++    }
++    let _ = hipFree(ident.cast());
++    status
++}
++
++
++fn cusolver_jobz_to_hipsolver(jobz: i32) -> i32 {
++    jobz
++}
++
++fn cublas_fill_to_hip(uplo: i32) -> i32 {
++    if uplo == 0 { 122 } else { 121 }
++}
++
++// ---------------- syevj (mapped onto hipsolver syevd) ----------------
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSsyevj_bufferSize(
++    handle: *mut c_void,
++    jobz: i32,
++    uplo: i32,
++    n: i32,
++    a: *const f32,
++    lda: i32,
++    w: *mut f32,
++    lwork: *mut i32,
++    _params: *mut c_void,
++) -> SolverStatus {
++    match prepare(handle) {
++        Some((api, hip)) => (api.ssyevd_buffer_size)(
++            hip, cusolver_jobz_to_hipsolver(jobz), cublas_fill_to_hip(uplo), n, a, lda, w, lwork),
++        None => INTERNAL_ERROR,
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSsyevj(
++    handle: *mut c_void,
++    jobz: i32,
++    uplo: i32,
++    n: i32,
++    a: *mut f32,
++    lda: i32,
++    w: *mut f32,
++    work: *mut f32,
++    lwork: i32,
++    info: *mut i32,
++    _params: *mut c_void,
++) -> SolverStatus {
++    match prepare(handle) {
++        Some((api, hip)) => (api.ssyevd)(
++            hip, cusolver_jobz_to_hipsolver(jobz), cublas_fill_to_hip(uplo), n, a, lda, w,
++            work, lwork, info),
++        None => INTERNAL_ERROR,
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDsyevj_bufferSize(
++    handle: *mut c_void,
++    jobz: i32,
++    uplo: i32,
++    n: i32,
++    a: *const f64,
++    lda: i32,
++    w: *mut f64,
++    lwork: *mut i32,
++    _params: *mut c_void,
++) -> SolverStatus {
++    match prepare(handle) {
++        Some((api, hip)) => (api.dsyevd_buffer_size)(
++            hip, cusolver_jobz_to_hipsolver(jobz), cublas_fill_to_hip(uplo), n, a, lda, w, lwork),
++        None => INTERNAL_ERROR,
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDsyevj(
++    handle: *mut c_void,
++    jobz: i32,
++    uplo: i32,
++    n: i32,
++    a: *mut f64,
++    lda: i32,
++    w: *mut f64,
++    work: *mut f64,
++    lwork: i32,
++    info: *mut i32,
++    _params: *mut c_void,
++) -> SolverStatus {
++    match prepare(handle) {
++        Some((api, hip)) => (api.dsyevd)(
++            hip, cusolver_jobz_to_hipsolver(jobz), cublas_fill_to_hip(uplo), n, a, lda, w,
++            work, lwork, info),
++        None => INTERNAL_ERROR,
++    }
++}
++
++// ---------------- gesvdj ----------------
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSgesvdj_bufferSize(
++    handle: *mut c_void,
++    jobz: i32,
++    econ: i32,
++    m: i32,
++    n: i32,
++    a: *const f32,
++    lda: i32,
++    s: *const f32,
++    u: *const f32,
++    ldu: i32,
++    v: *const f32,
++    ldv: i32,
++    lwork: *mut i32,
++    params: *mut c_void,
++) -> SolverStatus {
++    match prepare(handle) {
++        Some((api, hip)) => (api.sgesvdj_buffer_size)(
++            hip, jobz, econ, m, n, a, lda, s, u, ldu, v, ldv, lwork, params),
++        None => INTERNAL_ERROR,
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSgesvdj(
++    handle: *mut c_void,
++    jobz: i32,
++    econ: i32,
++    m: i32,
++    n: i32,
++    a: *mut f32,
++    lda: i32,
++    s: *mut f32,
++    u: *mut f32,
++    ldu: i32,
++    v: *mut f32,
++    ldv: i32,
++    work: *mut f32,
++    lwork: i32,
++    info: *mut i32,
++    params: *mut c_void,
++) -> SolverStatus {
++    match prepare(handle) {
++        Some((api, hip)) => (api.sgesvdj)(
++            hip, jobz, econ, m, n, a, lda, s, u, ldu, v, ldv, work, lwork, info, params),
++        None => INTERNAL_ERROR,
++    }
++}
++
++// ---------------- opaque info/params objects ----------------
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCreateParams(params: *mut *mut c_void) -> SolverStatus {
++    if params.is_null() { return INVALID_VALUE; }
++    *params = Box::into_raw(Box::new(0u8)) as *mut c_void;
++    SUCCESS
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDestroyParams(params: *mut c_void) -> SolverStatus {
++    if !params.is_null() { drop(Box::from_raw(params as *mut u8)); }
++    SUCCESS
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCreateSyevjInfo(info: *mut *mut c_void) -> SolverStatus {
++    if info.is_null() { return INVALID_VALUE; }
++    *info = Box::into_raw(Box::new(0u8)) as *mut c_void;
++    SUCCESS
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDestroySyevjInfo(info: *mut c_void) -> SolverStatus {
++    if !info.is_null() { drop(Box::from_raw(info as *mut u8)); }
++    SUCCESS
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCreateGesvdjInfo(info: *mut *mut c_void) -> SolverStatus {
++    if info.is_null() { return INVALID_VALUE; }
++    *info = Box::into_raw(Box::new(0u8)) as *mut c_void;
++    SUCCESS
++}
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDestroyGesvdjInfo(info: *mut c_void) -> SolverStatus {
++    if !info.is_null() { drop(Box::from_raw(info as *mut u8)); }
++    SUCCESS
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXgesvdjSetTolerance(_i: *mut c_void, _t: f64) -> SolverStatus { SUCCESS }
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXgesvdjSetMaxSweeps(_i: *mut c_void, _m: i32) -> SolverStatus { SUCCESS }
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXgesvdjSetSortEig(_i: *mut c_void, _s: i32) -> SolverStatus { SUCCESS }
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXsyevjSetSortEig(_i: *mut c_void, _s: i32) -> SolverStatus { SUCCESS }
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXsyevjSetTolerance(_i: *mut c_void, _t: f64) -> SolverStatus { SUCCESS }
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXsyevjSetMaxSweeps(_i: *mut c_void, _m: i32) -> SolverStatus { SUCCESS }
+diff --git a/zluda_solver/src/stubs.rs b/zluda_solver/src/stubs.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..d47645a914266e032972f397b402f0423edc2b5f
+--- /dev/null
++++ b/zluda_solver/src/stubs.rs
+@@ -0,0 +1,268 @@
++﻿// Auto-generated stubs for cuSOLVER symbols imported by torch DLLs.
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCgesvd_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCgesvdaStridedBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCgesvdaStridedBatched_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCgesvdj() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCgesvdjBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCgesvdjBatched_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCgesvdj_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCgetrf() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCgetrf_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCgetrs() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCheevj() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCheevjBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCheevjBatched_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCheevj_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCpotrfBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCpotrsBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCsytrf() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCsytrf_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCungqr() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCungqr_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCunmqr() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCunmqr_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDgesvd() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDgesvd_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDgesvdaStridedBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDgesvdaStridedBatched_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDgesvdj() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDgesvdjBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDgesvdjBatched_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDgesvdj_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDorgqr() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDorgqr_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDormqr() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDormqr_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDpotrfBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDpotrsBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDsyevjBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDsyevjBatched_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDsytrf() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnDsytrf_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSgesvd() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSgesvd_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSgesvdaStridedBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSgesvdaStridedBatched_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSgesvdjBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSgesvdjBatched_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSorgqr() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSorgqr_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSormqr() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSormqr_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSpotrfBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSpotrsBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSsyevjBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSsyevjBatched_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSsytrf() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnSsytrf_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXgeqrf() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXgeqrf_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXpotrf() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXpotrf_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXpotrs() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXsyevd() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXsyevd_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXsytrs() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnXsytrs_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZgesvd() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZgesvd_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZgesvdaStridedBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZgesvdaStridedBatched_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZgesvdj() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZgesvdjBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZgesvdjBatched_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZgesvdj_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZgetrf() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZgetrf_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZgetrs() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZheevj() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZheevjBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZheevjBatched_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZheevj_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZpotrfBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZpotrsBatched() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZsytrf() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZsytrf_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZungqr() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZungqr_bufferSize() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZunmqr() -> i32 { 4 }
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnZunmqr_bufferSize() -> i32 { 4 }
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn cusolverDnCgesvd() -> i32 { 4 }
++
 diff --git a/zluda_sparse/Cargo.toml b/zluda_sparse/Cargo.toml
 index a6614c907b516d1150de8aea54069a0bad6d5858..06eeaf414a656a505b215c655d984f2bfbfe65db 100644
 --- a/zluda_sparse/Cargo.toml

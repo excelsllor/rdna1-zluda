@@ -1,0 +1,2 @@
+﻿cublasDtrsm_v2
+cublasStrsm_v2
