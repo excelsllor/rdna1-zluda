@@ -126,3 +126,13 @@ NOT_SUPPORTED у cublasSetMathMode, падения torch.linalg/SDPA и teardown
    `zluda_ops.auto`, для внешних фреймворков документировать env.
 6. **cooperative launch / texture / surface / cuDNN8 backward** — не проверены/
    не маппятся (P2).
+
+## 7. Пост-фикс регрессия (2026-11-29)
+
+После пересборки `nvcuda.dll` ZLUDA инвалидирует JIT-кэш ядер: первый прогон
+`phase2_kernels.py` после фиксов занял >600 с (холодная компиляция), но завершился
+**PASS (9/9)**; повторные прогоны — нормальные. `gpu_sanity` после прогрева:
+2048 fp16 matmul median 3.6 мс, 8192x4096 mul x10 **206 мс** (в норме).
+`bench/matmul_correctness.py` после фиксов: **19/19 PASS** (fp16/bf16/fp32/addmm/bmm).
+Вывод: при обновлении ZLUDA-библиотек ожидайте разовый долгий первый запуск,
+не трактуйте его как деградацию.
