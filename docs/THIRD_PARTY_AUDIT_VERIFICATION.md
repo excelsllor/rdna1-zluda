@@ -136,3 +136,32 @@ NOT_SUPPORTED у cublasSetMathMode, падения torch.linalg/SDPA и teardown
 `bench/matmul_correctness.py` после фиксов: **19/19 PASS** (fp16/bf16/fp32/addmm/bmm).
 Вывод: при обновлении ZLUDA-библиотек ожидайте разовый долгий первый запуск,
 не трактуйте его как деградацию.
+
+
+## 8. Teardown-crash cuFFT/cuSPARSE: диагноз и обход (2026-11-29)
+
+Воспроизведение: процесс, использующий CUDA-FFT или cuSPARSE, завершается с
+`-1073740791` (0xC0000409), WER: faulting module `ucrtbase.dll`, тип `BEX64`.
+Дополнительные факты:
+
+- `os._exit(0)` и `sys.exit` не помогают: краш происходит на DLL_PROCESS_DETACH;
+- CPU-варианты `torch.fft`/`torch.sparse.mm` завершаются чисто (exit 0);
+- бисекция: base CUDA-процесс exit 0, fft и sparse — 0xC0000409;
+- отключение ZLUDA `DllMain`-detach (`deinitialize()`) **не устранило** краш →
+  источник не в нашем DllMain, а в detach-пути вендорных `cufft64_10.dll`/
+  `cusparse64_11.dll`, которые torch грузит из `torch/lib` и исполняет поверх
+  ZLUDA-nvcuda;
+- `ZLUDA_DEBUG_UNIMPLEMENTED=1` не показал вызовов в момент detach (stderr
+  теряется при abort);
+- **обход подтверждён:** после результата вызвать flush + `TerminateProcess`
+  (`kernel32!TerminateProcess(GetCurrentProcess(), 0)`) — процесс завершается
+  с кодом 0, detach пропускается.
+
+Реализовано:
+- `zluda_ops/exit.py`: `hard_exit(code=0)`, `install_atexit()`,
+  `auto_install_from_env()` (`ZLUDA_HARD_EXIT=1`);
+- `bench/regression_gate.py` нормализует известные teardown-коды
+  (`-1073740791`, `-2147483645`) в PASS, если прогон сообщил валидный SUMMARY;
+- корневое исправление остаётся за vendor-DLL (или за заменой cuFFT/cuSPARSE
+  на крейты ZLUDA в окружении), поэтому для приложений рекомендуется явный
+  `hard_exit()` в конце процесса.

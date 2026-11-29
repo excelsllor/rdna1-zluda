@@ -1,0 +1,139 @@
+{
+ "rows": [
+  {
+   "dll": "zluda-alias",
+   "dtype": "fp16",
+   "compute": 64,
+   "path": "cublasLt64_11.dll",
+   "rc_create": 0,
+   "rc_desc": 0,
+   "rc_layouts": [
+    0,
+    0,
+    0
+   ],
+   "rc_pref": 0,
+   "rc_pref_set": 0,
+   "rc_heur": 0,
+   "returned": 1,
+   "rc_matmul": 0,
+   "relerr": 0.002,
+   "max_abs": 0.00067,
+   "finite": true,
+   "variant": "f16c16"
+  },
+  {
+   "dll": "zluda-alias",
+   "dtype": "fp16",
+   "compute": 68,
+   "path": "cublasLt64_11.dll",
+   "rc_create": 0,
+   "rc_desc": 0,
+   "rc_layouts": [
+    0,
+    0,
+    0
+   ],
+   "rc_pref": 0,
+   "rc_pref_set": 0,
+   "rc_heur": 0,
+   "returned": 1,
+   "rc_matmul": 0,
+   "relerr": 0.00034,
+   "max_abs": 0.0001,
+   "finite": true,
+   "variant": "f16c32"
+  },
+  {
+   "dll": "zluda-alias",
+   "dtype": "fp32",
+   "compute": 68,
+   "path": "cublasLt64_11.dll",
+   "rc_create": 0,
+   "rc_desc": 0,
+   "rc_layouts": [
+    0,
+    0,
+    0
+   ],
+   "rc_pref": 0,
+   "rc_pref_set": 0,
+   "rc_heur": 0,
+   "returned": 1,
+   "rc_matmul": 0,
+   "relerr": 0.0,
+   "max_abs": 0.0,
+   "finite": true,
+   "variant": "f32c32"
+  },
+  {
+   "dll": "nvidia-vendor-544mb",
+   "dtype": "fp16",
+   "compute": 64,
+   "path": "G:\\zluda\\venv\\lib\\site-packages\\torch\\lib\\cublasLt64_11.dll",
+   "rc_create": 0,
+   "rc_desc": 0,
+   "rc_layouts": [
+    0,
+    0,
+    0
+   ],
+   "rc_pref": 0,
+   "rc_pref_set": 0,
+   "rc_heur": 0,
+   "returned": 1,
+   "rc_matmul": 0,
+   "relerr": 0.00235,
+   "max_abs": 0.00077,
+   "finite": true,
+   "variant": "f16c16"
+  },
+  {
+   "dll": "nvidia-vendor-544mb",
+   "dtype": "fp16",
+   "compute": 68,
+   "path": "G:\\zluda\\venv\\lib\\site-packages\\torch\\lib\\cublasLt64_11.dll",
+   "rc_create": 0,
+   "rc_desc": 0,
+   "rc_layouts": [
+    0,
+    0,
+    0
+   ],
+   "rc_pref": 0,
+   "rc_pref_set": 0,
+   "rc_heur": 0,
+   "returned": 1,
+   "rc_matmul": 0,
+   "relerr": 0.00038,
+   "max_abs": 0.00011,
+   "finite": true,
+   "variant": "f16c32"
+  },
+  {
+   "dll": "nvidia-vendor-544mb",
+   "dtype": "fp32",
+   "compute": 68,
+   "path": "G:\\zluda\\venv\\lib\\site-packages\\torch\\lib\\cublasLt64_11.dll",
+   "rc_create": 0,
+   "rc_desc": 0,
+   "rc_layouts": [
+    0,
+    0,
+    0
+   ],
+   "rc_pref": 0,
+   "rc_pref_set": 0,
+   "rc_heur": 0,
+   "returned": 1,
+   "rc_matmul": 0,
+   "relerr": 0.0,
+   "max_abs": 0.0,
+   "finite": true,
+   "variant": "f32c32"
+  }
+ ],
+ "verdict": "OK",
+ "silent_bad": 0,
+ "ok": 6
+}
