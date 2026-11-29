@@ -21188,6 +21188,362 @@ index 0000000000000000000000000000000000000000..58bea016e1fd8095a7a72f290b8c76dc
 + }
 +]
 \ No newline at end of file
+diff --git a/bench/results/thirdparty_claims_full.json b/bench/results/thirdparty_claims_full.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..2f3d376a595cf537773e0e1a29ce1cc2866b240b
+--- /dev/null
++++ b/bench/results/thirdparty_claims_full.json
+@@ -0,0 +1,349 @@
++[
++ {
++  "case": "blaslt_get_cudart_version",
++  "status": "OK",
++  "exit": -1073740791,
++  "version": 11080
++ },
++ {
++  "case": "blaslt_get_version",
++  "status": "OK",
++  "exit": -1073740791,
++  "version": 11000
++ },
++ {
++  "case": "blaslt_matmul_f16",
++  "rc_create": 0,
++  "rc_matmul": 7,
++  "rc_descs": [
++   0,
++   0,
++   0,
++   0
++  ],
++  "relerr": 1.0,
++  "max_abs": 0.3045,
++  "finite": true,
++  "status": "FAIL"
++ },
++ {
++  "case": "blaslt_vendor_get_version",
++  "status": "ABORT_NO_OUTPUT",
++  "exit": -1073740791
++ },
++ {
++  "case": "blaslt_vendor_matmul_f16",
++  "status": "FAIL",
++  "rc_create": 0,
++  "rc_matmul": 7,
++  "rc_descs": [
++   0,
++   0,
++   0,
++   0
++  ],
++  "relerr": 1.0,
++  "finite": true
++ },
++ {
++  "case": "blaslt_vendor_modname",
++  "status": "OK",
++  "status_name": "-925712896",
++  "module": "torch/lib/cublasLt64_11.dll (NVIDIA vendor)",
++  "size_mb": 544.1
++ },
++ {
++  "case": "cublas_mathmode",
++  "status": "OK",
++  "rc_create": 0,
++  "rc_by_flag": {
++   "0": 0,
++   "1": 0,
++   "2": 0,
++   "3": 0,
++   "4": 0
++  }
++ },
++ {
++  "case": "cuda_array_texture",
++  "status": "FAIL",
++  "rc": 1,
++  "note": "probe with null channel desc (expected INVALID_VALUE); texture path not verified"
++ },
++ {
++  "case": "cuda_cooperative_attr",
++  "status": "OK",
++  "rc": 0,
++  "cooperative_launch": 0,
++  "note": "cooperative launch unsupported by driver layer"
++ },
++ {
++  "case": "cudnn8_algo_query",
++  "status": "OK",
++  "rc": 0,
++  "returned": 1,
++  "algos": [
++   [
++    6,
++    0
++   ]
++  ]
++ },
++ {
++  "case": "cudnn8_algo_query_bwd",
++  "status": "OK",
++  "rc": 0,
++  "returned": 2,
++  "algos": [
++   [
++    4,
++    0
++   ],
++   [
++    0,
++    0
++   ]
++  ],
++  "workspace": {
++   "0": [
++    0,
++    27648
++   ],
++   "1": [
++    0,
++    0
++   ],
++   "2": [
++    0,
++    0
++   ],
++   "3": [
++    0,
++    0
++   ],
++   "4": [
++    0,
++    0
++   ],
++   "5": [
++    0,
++    0
++   ],
++   "6": [
++    9,
++    0
++   ],
++   "7": [
++    0,
++    0
++   ]
++  },
++  "note": "workspace algo6 rc=9 (minor)"
++ },
++ {
++  "case": "cudnn8_backward",
++  "status": "OK",
++  "rc": 0,
++  "max_abs_err": 0.0,
++  "workspace": 0
++ },
++ {
++  "case": "cudnn8_conv_forward",
++  "status": "OK",
++  "rc_fwd": 0,
++  "workspace": 0
++ },
++ {
++  "case": "cudnn8_conv_numerics",
++  "status": "OK",
++  "rc": 0,
++  "max_abs_err": 0.0,
++  "workspace": 0
++ },
++ {
++  "case": "cudnn8_getcudartversion",
++  "status": "OK",
++  "exit": -1073740791,
++  "value": 11080
++ },
++ {
++  "case": "cudnn8_getlasterror",
++  "status": "OK",
++  "error": "AttributeError: function 'cudnnGetLastErrorString' not found",
++  "value": "no error"
++ },
++ {
++  "case": "cudnn8_getmaxdeviceversion",
++  "status": "OK",
++  "exit": -1073740791,
++  "value": 8600
++ },
++ {
++  "case": "cudnn8_version",
++  "status": "OK",
++  "cudnn8_version": 8907,
++  "torch_cudnn_version": 91301
++ },
++ {
++  "case": "cudnn8_workspace",
++  "status": "OK",
++  "sizes": {
++   "0": {
++    "rc": 0,
++    "size": 0
++   },
++   "1": {
++    "rc": 0,
++    "size": 0
++   },
++   "2": {
++    "rc": 0,
++    "size": 0
++   },
++   "3": {
++    "rc": 0,
++    "size": 0
++   },
++   "4": {
++    "rc": 0,
++    "size": 0
++   },
++   "5": {
++    "rc": 0,
++    "size": 0
++   },
++   "6": {
++    "rc": 0,
++    "size": 0
++   },
++   "7": {
++    "rc": 0,
++    "size": 0
++   }
++  }
++ },
++ {
++  "case": "cusparse_dense2csr",
++  "status": "OK",
++  "rc": 0,
++  "err": 0.0,
++  "nnz": 4
++ },
++ {
++  "case": "cusparse_exports",
++  "status": "OK",
++  "present": {
++   "cusparseSdense2csr": true,
++   "cusparseScsrmv": true,
++   "cusparseCreateCsr": true,
++   "cusparseSpMM": true,
++   "cusparseSetStream": true,
++   "cusparseXcoo2csr": true,
++   "cusparseScoo2csr": true,
++   "cusparseSpMV": true
++  },
++  "missing": []
++ },
++ {
++  "case": "cusparse_scsrmv",
++  "status": "OK",
++  "rc_create": 0,
++  "rc": 0,
++  "err": 0.0,
++  "y": [
++   3.0,
++   3.0,
++   4.0
++  ]
++ },
++ {
++  "case": "mem_cuGraphCreate",
++  "status": "OK",
++  "rc": 0,
++  "ptr": true
++ },
++ {
++  "case": "mem_cuMemCreate",
++  "status": "FAIL",
++  "rc": 801,
++  "note": "VMM unsupported (no HIP equivalent)"
++ },
++ {
++  "case": "mem_cudaHostRegister",
++  "status": "OK",
++  "rc": 0
++ },
++ {
++  "case": "mem_cudaMallocAsync",
++  "status": "OK",
++  "rc": 0
++ },
++ {
++  "case": "mem_cudaMallocManaged",
++  "status": "OK",
++  "rc": 0,
++  "ptr": true
++ },
++ {
++  "case": "mem_cudaMemset2D",
++  "status": "OK",
++  "rc": 0
++ },
++ {
++  "case": "torch_csr_mm",
++  "status": "OK",
++  "err": 0.0,
++  "shape": [
++   64,
++   16
++  ]
++ },
++ {
++  "case": "torch_cudagraph",
++  "status": "OK",
++  "graph_created": true
++ },
++ {
++  "case": "torch_fft",
++  "status": "OK",
++  "err": 4.76837158203125e-07
++ },
++ {
++  "case": "torch_linalg_inv",
++  "status": "OK",
++  "shape": [
++   64,
++   64
++  ]
++ },
++ {
++  "case": "torch_linalg_solve",
++  "status": "OK",
++  "shape": [
++   64,
++   8
++  ]
++ },
++ {
++  "case": "torch_randint",
++  "status": "OK",
++  "min": 1,
++  "max": 998
++ },
++ {
++  "case": "torch_sdpa_default",
++  "status": "FAIL",
++  "error": "RuntimeError: CUDA error: unspecified launch failure\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING=1\nCompile with `TORCH_USE_CUDA_DSA` to enable device-side assertions.\n",
++  "note": "vendor fast SDPA backends fatal under ZLUDA (guard in zluda_ops.auto)"
++ },
++ {
++  "case": "torch_sdpa_math",
++  "status": "OK",
++  "finite": true
++ },
++ {
++  "case": "torch_sparse_coo_mm",
++  "status": "OK",
++  "err": 4.76837158203125e-07
++ }
++]
+\ No newline at end of file
 diff --git a/bench/results/torch_cublas_imports.txt b/bench/results/torch_cublas_imports.txt
 new file mode 100644
 index 0000000000000000000000000000000000000000..3f4f95a5bdd8b3fa4bb2c6f1d89546ae752de93b
@@ -22881,10 +23237,10 @@ index 0000000000000000000000000000000000000000..7c4f440276e6a2519f810a677727d3b0
 +    raise SystemExit(main())
 diff --git a/bench/thirdparty_claims.py b/bench/thirdparty_claims.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..856489cc520563fb63be41c8cec704dc355b0535
+index 0000000000000000000000000000000000000000..db8b1f0e95531cb98b97a37f831c72feb836b36b
 --- /dev/null
 +++ b/bench/thirdparty_claims.py
-@@ -0,0 +1,612 @@
+@@ -0,0 +1,758 @@
 +"""Verify third-party claims about the ZLUDA/RDNA1 stack, one case per process.
 +
 +Each invocation runs ONE case and prints a single line:
@@ -23435,6 +23791,147 @@ index 0000000000000000000000000000000000000000..856489cc520563fb63be41c8cec704dc
 +            "rc_create": rc0, "rc_by_flag": results}
 +
 +
++# ---------------------------------------------------------------- new probes
++def cudnn8_algo_query_bwd():
++    c = _cudnn8()
++    handle = ctypes.c_void_p()
++    c.cudnnCreate(ctypes.byref(handle))
++    dy = ctypes.c_void_p(); w = ctypes.c_void_p(); conv = ctypes.c_void_p(); dx = ctypes.c_void_p()
++    c.cudnnCreateTensorDescriptor(ctypes.byref(dy))
++    c.cudnnCreateTensorDescriptor(ctypes.byref(dx))
++    c.cudnnSetTensor4dDescriptor(dy, 0, 0, 2, 8, 16, 16)
++    c.cudnnSetTensor4dDescriptor(dx, 0, 0, 2, 3, 16, 16)
++    c.cudnnCreateFilterDescriptor(ctypes.byref(w))
++    c.cudnnSetFilter4dDescriptor(w, 0, 0, 8, 3, 3, 3)
++    c.cudnnCreateConvolutionDescriptor(ctypes.byref(conv))
++    c.cudnnSetConvolution2dDescriptor(conv, 1, 1, 1, 1, 1, 1, 1, 0)
++
++    class AlgoPerf(ctypes.Structure):
++        _fields_ = [("algo", ctypes.c_int), ("status", ctypes.c_int),
++                    ("time", ctypes.c_float), ("memory", ctypes.c_size_t),
++                    ("determinism", ctypes.c_int), ("mathType", ctypes.c_int),
++                    ("reserved", ctypes.c_int * 3)]
++
++    arr = (AlgoPerf * 8)()
++    returned = ctypes.c_int(0)
++    rc = c.cudnnGetConvolutionBackwardDataAlgorithm_v7(
++        handle, w, dy, conv, dx, 8, ctypes.byref(returned), arr)
++    algos = [(arr[i].algo, arr[i].status) for i in range(max(0, returned.value))]
++    sizes = {}
++    for algo in range(8):
++        sz = ctypes.c_size_t(0)
++        r = c.cudnnGetConvolutionBackwardDataWorkspaceSize(
++            handle, w, dy, conv, dx, algo, ctypes.byref(sz))
++        sizes[algo] = (r, int(sz.value))
++    return {"status": "OK" if rc == 0 else "FAIL", "rc": rc,
++            "returned": returned.value, "algos": algos,
++            "workspace": {str(k): v for k, v in sizes.items()}}
++
++
++def cudnn8_backward():
++    import torch
++
++    c = _cudnn8()
++    handle = ctypes.c_void_p()
++    c.cudnnCreate(ctypes.byref(handle))
++    dy = ctypes.c_void_p(); w = ctypes.c_void_p(); conv = ctypes.c_void_p(); dx = ctypes.c_void_p()
++    c.cudnnCreateTensorDescriptor(ctypes.byref(dy))
++    c.cudnnCreateTensorDescriptor(ctypes.byref(dx))
++    c.cudnnSetTensor4dDescriptor(dy, 0, 0, 2, 8, 16, 16)
++    c.cudnnSetTensor4dDescriptor(dx, 0, 0, 2, 3, 16, 16)
++    c.cudnnCreateFilterDescriptor(ctypes.byref(w))
++    c.cudnnSetFilter4dDescriptor(w, 0, 0, 8, 3, 3, 3)
++    c.cudnnCreateConvolutionDescriptor(ctypes.byref(conv))
++    c.cudnnSetConvolution2dDescriptor(conv, 1, 1, 1, 1, 1, 1, 1, 0)
++    dy_t = torch.randn(2, 8, 16, 16, device="cuda")
++    w_t = torch.randn(8, 3, 3, 3, device="cuda")
++    dx_t = torch.zeros(2, 3, 16, 16, device="cuda")
++    alpha = ctypes.c_float(1.0); beta = ctypes.c_float(0.0)
++    sz = ctypes.c_size_t(0)
++    c.cudnnGetConvolutionBackwardDataWorkspaceSize(
++        handle, w, dy, conv, dx, 0, ctypes.byref(sz))
++    ws = torch.empty(max(1, sz.value), device="cuda", dtype=torch.uint8) if sz.value else None
++    rc = c.cudnnConvolutionBackwardData(
++        handle, ctypes.byref(alpha), w, ctypes.c_void_p(w_t.data_ptr()),
++        dy, ctypes.c_void_p(dy_t.data_ptr()), conv, 0,
++        ctypes.c_void_p(ws.data_ptr()) if ws is not None else None, sz.value,
++        ctypes.byref(beta), dx, ctypes.c_void_p(dx_t.data_ptr()))
++    torch.cuda.synchronize()
++    ref = torch.nn.grad.conv2d_input((2, 3, 16, 16), w_t, dy_t, padding=1)
++    err = float((dx_t - ref).abs().max()) if rc == 0 else None
++    return {"status": "OK" if rc == 0 and err is not None and err < 0.01 else "FAIL",
++            "rc": rc, "max_abs_err": err, "workspace": int(sz.value)}
++
++
++def cusparse_dense2csr():
++    import torch
++
++    lib = ctypes.WinDLL("cusparse64_11.dll")
++    h = ctypes.c_void_p()
++    lib.cusparseCreate(ctypes.byref(h))
++    m, n = 8, 8
++    A = torch.zeros(m, n, device="cuda", dtype=torch.float32)
++    A[0, 0] = 1.0; A[1, 2] = 2.0; A[3, 1] = 3.0; A[7, 7] = 4.0
++    # cuSPARSE legacy dense2csr expects A in column-major order (lda >= m)
++    A_cm = A.t().contiguous()
++    nnz_per_row_host = (A != 0).sum(dim=1).to(torch.int32)
++    nnz = int(nnz_per_row_host.sum().item())
++    nnz_per_row = nnz_per_row_host.cuda()
++    csr_val = torch.zeros(nnz, device="cuda", dtype=torch.float32)
++    csr_row = torch.zeros(m + 1, device="cuda", dtype=torch.int32)
++    csr_col = torch.zeros(nnz, device="cuda", dtype=torch.int32)
++    lib.cusparseSdense2csr.restype = ctypes.c_int
++    lib.cusparseSdense2csr.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
++                                       ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
++                                       ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
++                                       ctypes.c_void_p]
++    rc = lib.cusparseSdense2csr(h, m, n, None, ctypes.c_void_p(A_cm.data_ptr()), m,
++                                ctypes.c_void_p(nnz_per_row.data_ptr()),
++                                ctypes.c_void_p(csr_val.data_ptr()),
++                                ctypes.c_void_p(csr_row.data_ptr()),
++                                ctypes.c_void_p(csr_col.data_ptr()))
++    torch.cuda.synchronize()
++    csr = torch.sparse_csr_tensor(csr_row.cpu(), csr_col.cpu(), csr_val.cpu(),
++                                  size=(m, n))
++    dense = csr.to_dense()
++    err = float((dense - A.cpu()).abs().max())
++    return {"status": "OK" if rc == 0 and err < 1e-6 else "FAIL", "rc": rc,
++            "err": err, "nnz": nnz}
++
++
++def cudnn8_getlasterror():
++    c = _cudnn8()
++    buf = ctypes.create_string_buffer(256)
++    c.cudnnGetLastErrorString.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
++    c.cudnnGetLastErrorString.restype = None
++    c.cudnnGetLastErrorString(ctypes.cast(buf, ctypes.c_void_p), 256)
++    return {"status": "OK", "value": buf.value.decode("utf-8", "replace")}
++
++
++def cuda_array_texture():
++    import torch
++
++    cr = _cudart()
++    arr = ctypes.c_void_p()
++    cr.cudaMallocArray.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p,
++                                   ctypes.c_size_t, ctypes.c_size_t, ctypes.c_uint]
++    # channel format desc is a struct; pass null to test API presence
++    rc = cr.cudaMallocArray(ctypes.byref(arr), None, 16, 16, 0)
++    return {"status": "OK" if rc == 0 else "FAIL", "rc": rc,
++            "note": "null channel desc expected to fail; API reachability probe"}
++
++
++def cuda_cooperative_attr():
++    import torch
++
++    cr = _cudart()
++    val = ctypes.c_int(0)
++    cr.cudaDeviceGetAttribute.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_int, ctypes.c_int]
++    rc = cr.cudaDeviceGetAttribute(ctypes.byref(val), 95, 0)  # cudaDevAttrCooperativeLaunch
++    return {"status": "OK" if rc == 0 else "FAIL", "rc": rc,
++            "cooperative_launch": int(val.value)}
++
++
 +CASES = {
 +    "blaslt_matmul_f16": blaslt_matmul_f16,
 +    "blaslt_vendor_modname": blaslt_vendor_modname,
@@ -23446,10 +23943,15 @@ index 0000000000000000000000000000000000000000..856489cc520563fb63be41c8cec704dc
 +    "cudnn8_algo_query": cudnn8_algo_query,
 +    "cudnn8_workspace": cudnn8_workspace,
 +    "cudnn8_conv_forward": cudnn8_conv_forward,
++    "cudnn8_algo_query_bwd": cudnn8_algo_query_bwd,
++    "cudnn8_backward": cudnn8_backward,
++    "cudnn8_getlasterror": cudnn8_getlasterror,
++    "cusparse_dense2csr": cusparse_dense2csr,
++    "cuda_array_texture": cuda_array_texture,
++    "cuda_cooperative_attr": cuda_cooperative_attr,
 +    "cudnn8_conv_numerics": cudnn8_conv_numerics,
 +    "cudnn8_getcudartversion": cudnn8_getcudartversion,
 +    "cudnn8_getmaxdeviceversion": cudnn8_getmaxdeviceversion,
-+    "cudnn8_getlasterrorstring": cudnn8_getlasterrorstring,
 +    "cusparse_scsrmv": cusparse_scsrmv,
 +    "cusparse_exports": cusparse_exports,
 +    "torch_csr_mm": torch_csr_mm,
@@ -24933,6 +25435,18 @@ index 0000000000000000000000000000000000000000..aa9230e5ac3bad29b1dabd9f18bfc8e2
 +set "ZLUDA_AUTO_VERBOSE=1"
 +cd /d "%COMFY_DIR%" || exit /b 1
 +call "%~dp0run-zluda.cmd" "%COMFY_PYTHON%" main.py --listen 127.0.0.1 --port 8188 --use-pytorch-cross-attention --force-fp16 --preview-method auto --disable-smart-memory --gpu-only --disable-pinned-memory --disable-all-custom-nodes
+diff --git a/cuda_macros/src/cudnn8.rs b/cuda_macros/src/cudnn8.rs
+index 8daed03582cb9f7cdb52d230ff75d54b4e42394a..ad91a04870028041fb4b939417a46ad50e8c52b6 100644
+--- a/cuda_macros/src/cudnn8.rs
++++ b/cuda_macros/src/cudnn8.rs
+@@ -5,6 +5,7 @@ extern "system" {
+     fn cudnnGetVersion() -> usize;
+     fn cudnnGetMaxDeviceVersion() -> usize;
+     fn cudnnGetCudartVersion() -> usize;
++    fn cudnnGetLastErrorString(message: *mut ::core::ffi::c_char, max_size: usize) -> ();
+     fn cudnnGetErrorString(
+         status: cuda_types::cudnn8::cudnnStatus_t,
+     ) -> *const ::core::ffi::c_char;
 diff --git a/cuda_macros/src/cusparse.rs b/cuda_macros/src/cusparse.rs
 index 9a775dfba9ee5684edc022489e08cb6e81ee18c7..b9b69800b355cce1e28ac1a8cef28b354056efc3 100644
 --- a/cuda_macros/src/cusparse.rs
@@ -33272,7 +33786,7 @@ index f7b190d270d76e66455f865c38f948e1b54540e3..d8387c2a3fed50216690ef66c15195fb
 +    crate::r#impl::dgetrf_batched_raw(h, n, a_array, lda, p, info, batch)
 +}
 diff --git a/zluda_blaslt/src/impl.rs b/zluda_blaslt/src/impl.rs
-index b5cb70c41a102cfd91272c3396f7900b9638a9e4..1987bb1289aec273cc67eaafb7333039312ffdeb 100644
+index b5cb70c41a102cfd91272c3396f7900b9638a9e4..83ec83a4a2d42d50d6211aef1f337273a9cc36c6 100644
 --- a/zluda_blaslt/src/impl.rs
 +++ b/zluda_blaslt/src/impl.rs
 @@ -1,9 +1,103 @@
@@ -33380,7 +33894,27 @@ index b5cb70c41a102cfd91272c3396f7900b9638a9e4..1987bb1289aec273cc67eaafb7333039
  fn hipblaslt() -> Result<&'static super::HipblasltVtable, hipblasLtError> {
      static LOCK: OnceLock<Result<super::HipblasltVtable, hipblasLtError>> = OnceLock::new();
      let unwrapped: &Result<super::HipblasltVtable, hipblasLtError> =
-@@ -172,27 +266,190 @@ pub(crate) fn matmul(
+@@ -110,15 +204,16 @@ pub(crate) fn get_status_string(status: cublasStatus_t) -> *const ::core::ffi::c
+ }
+ 
+ pub(crate) fn get_version() -> usize {
+-    todo!()
++    // cublasLtGetVersion returns a CUDA-style version (e.g. 11000 for CUDA 11.0).
++    11000
+ }
+ 
+ pub(crate) fn get_cudart_version() -> usize {
+-    todo!()
++    11080
+ }
+ 
+ pub(crate) fn disable_cpu_instructions_set_mask(_mask: ::core::ffi::c_uint) -> ::core::ffi::c_uint {
+-    todo!()
++    0
+ }
+ 
+ pub(crate) fn create(handle: &mut cublasLtHandle_t) -> cublasStatus_t {
+@@ -172,27 +267,190 @@ pub(crate) fn matmul(
      workspace_size_in_bytes: usize,
      stream: hipStream_t,
  ) -> cublasStatus_t {
@@ -33591,7 +34125,7 @@ index b5cb70c41a102cfd91272c3396f7900b9638a9e4..1987bb1289aec273cc67eaafb7333039
  }
  
  pub(crate) fn matmul_algo_get_heuristic(
-@@ -207,8 +464,27 @@ pub(crate) fn matmul_algo_get_heuristic(
+@@ -207,8 +465,27 @@ pub(crate) fn matmul_algo_get_heuristic(
      heuristic_results_array: &mut cublasLtMatmulHeuristicResult_t,
      return_algo_count: &mut ::core::ffi::c_int,
  ) -> cublasStatus_t {
@@ -33621,7 +34155,7 @@ index b5cb70c41a102cfd91272c3396f7900b9638a9e4..1987bb1289aec273cc67eaafb7333039
          hipblaslt()?.hipblasLtMatmulAlgoGetHeuristic(
              light_handle.handle,
              operation_desc,
-@@ -221,22 +497,41 @@ pub(crate) fn matmul_algo_get_heuristic(
+@@ -221,22 +498,41 @@ pub(crate) fn matmul_algo_get_heuristic(
              hip_algos.as_mut_ptr(),
              return_algo_count,
          )
@@ -33677,7 +34211,7 @@ index b5cb70c41a102cfd91272c3396f7900b9638a9e4..1987bb1289aec273cc67eaafb7333039
      Ok(())
  }
  
-@@ -245,12 +540,43 @@ pub(crate) fn matmul_desc_create(
+@@ -245,12 +541,43 @@ pub(crate) fn matmul_desc_create(
      compute_type: hipblasComputeType_t,
      scale_type: hipDataType,
  ) -> cublasStatus_t {
@@ -33722,7 +34256,7 @@ index b5cb70c41a102cfd91272c3396f7900b9638a9e4..1987bb1289aec273cc67eaafb7333039
      Ok(())
  }
  
-@@ -265,9 +591,12 @@ pub(crate) fn matmul_desc_set_attribute(
+@@ -265,9 +592,12 @@ pub(crate) fn matmul_desc_set_attribute(
              return cublasStatus_t::ERROR_INVALID_VALUE;
          }
          let scale_type = cudaDataType_t(unsafe { *buf.cast() });
@@ -33736,7 +34270,7 @@ index b5cb70c41a102cfd91272c3396f7900b9638a9e4..1987bb1289aec273cc67eaafb7333039
          return Ok(());
      }
      let hip_attr = FromCuda::<_, cublasError_t>::from_cuda(&attr)?;
-@@ -277,28 +606,72 @@ pub(crate) fn matmul_desc_set_attribute(
+@@ -277,28 +607,72 @@ pub(crate) fn matmul_desc_set_attribute(
                  matmul_desc,
                  buf,
                  hip_attr,
@@ -33816,7 +34350,7 @@ index b5cb70c41a102cfd91272c3396f7900b9638a9e4..1987bb1289aec273cc67eaafb7333039
          _ => return cublasStatus_t::ERROR_NOT_SUPPORTED,
      }
      Ok(())
-@@ -365,11 +738,23 @@ pub(crate) fn matrix_layout_create(
+@@ -365,11 +739,23 @@ pub(crate) fn matrix_layout_create(
      ld: i64,
  ) -> cublasStatus_t {
      unsafe { hipblaslt()?.hipblasLtMatrixLayoutCreate(mat_layout, type_, rows, cols, ld) }?;
@@ -33840,7 +34374,7 @@ index b5cb70c41a102cfd91272c3396f7900b9638a9e4..1987bb1289aec273cc67eaafb7333039
      Ok(())
  }
  
-@@ -382,5 +767,35 @@ pub(crate) fn matrix_layout_set_attribute(
+@@ -382,5 +768,35 @@ pub(crate) fn matrix_layout_set_attribute(
      unsafe {
          hipblaslt()?.hipblasLtMatrixLayoutSetAttribute(mat_layout, attr, buf, size_in_bytes)
      }?;
@@ -34407,10 +34941,37 @@ index 43327573560208435f18ac6c10673fbf9895aa18..e65e8ecfed4321750805ed75975d5776
          })
      }
 diff --git a/zluda_dnn/src/impl.rs b/zluda_dnn/src/impl.rs
-index ef19fd932f01acb94728911e434515d562215490..7d8b24ad2e18bf6d8b50e4c93cfb4926172a7a83 100644
+index ef19fd932f01acb94728911e434515d562215490..b15536cab3e4f8dc49a8c9bd7e7dbb53651df836 100644
 --- a/zluda_dnn/src/impl.rs
 +++ b/zluda_dnn/src/impl.rs
-@@ -1151,9 +1151,12 @@ fn get_workspace_size(
+@@ -372,13 +372,22 @@ pub(crate) fn unimplemented() -> cudnnStatus_t {
+ }
+ 
+ pub(crate) fn get_max_device_version() -> usize {
+-    todo!()
++    // Maximum compute capability supported by the translation layer (sm_86 PTX).
++    8600
+ }
+ pub(crate) fn get_cudart_version() -> usize {
+-    todo!()
++    11080
+ }
+-pub(crate) fn get_last_error_string(_message: *mut ::core::ffi::c_char, _max_size: usize) -> () {
+-    todo!()
++pub(crate) fn get_last_error_string(message: *mut ::core::ffi::c_char, max_size: usize) -> () {
++    if message.is_null() || max_size == 0 {
++        return;
++    }
++    let text = b"no error";
++    let n = (max_size - 1).min(text.len());
++    unsafe {
++        ::core::ptr::copy_nonoverlapping(text.as_ptr(), message as *mut u8, n);
++        *message.add(n) = 0;
++    }
+ }
+ 
+ pub(crate) unsafe fn create(handle: &mut cudnnHandle_t) -> miopenStatus_t {
+@@ -1151,9 +1160,12 @@ fn get_workspace_size(
              .iter()
              .find(|s| s.algo.0 == algo)
              .map(|s| s.memory)

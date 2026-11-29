@@ -5,6 +5,7 @@ extern "system" {
     fn cudnnGetVersion() -> usize;
     fn cudnnGetMaxDeviceVersion() -> usize;
     fn cudnnGetCudartVersion() -> usize;
+    fn cudnnGetLastErrorString(message: *mut ::core::ffi::c_char, max_size: usize) -> ();
     fn cudnnGetErrorString(
         status: cuda_types::cudnn8::cudnnStatus_t,
     ) -> *const ::core::ffi::c_char;

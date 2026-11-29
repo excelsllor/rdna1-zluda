@@ -204,15 +204,16 @@ pub(crate) fn get_status_string(status: cublasStatus_t) -> *const ::core::ffi::c
 }
 
 pub(crate) fn get_version() -> usize {
-    todo!()
+    // cublasLtGetVersion returns a CUDA-style version (e.g. 11000 for CUDA 11.0).
+    11000
 }
 
 pub(crate) fn get_cudart_version() -> usize {
-    todo!()
+    11080
 }
 
 pub(crate) fn disable_cpu_instructions_set_mask(_mask: ::core::ffi::c_uint) -> ::core::ffi::c_uint {
-    todo!()
+    0
 }
 
 pub(crate) fn create(handle: &mut cublasLtHandle_t) -> cublasStatus_t {

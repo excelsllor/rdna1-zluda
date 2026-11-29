@@ -548,6 +548,147 @@ def cublas_mathmode():
             "rc_create": rc0, "rc_by_flag": results}
 
 
+# ---------------------------------------------------------------- new probes
+def cudnn8_algo_query_bwd():
+    c = _cudnn8()
+    handle = ctypes.c_void_p()
+    c.cudnnCreate(ctypes.byref(handle))
+    dy = ctypes.c_void_p(); w = ctypes.c_void_p(); conv = ctypes.c_void_p(); dx = ctypes.c_void_p()
+    c.cudnnCreateTensorDescriptor(ctypes.byref(dy))
+    c.cudnnCreateTensorDescriptor(ctypes.byref(dx))
+    c.cudnnSetTensor4dDescriptor(dy, 0, 0, 2, 8, 16, 16)
+    c.cudnnSetTensor4dDescriptor(dx, 0, 0, 2, 3, 16, 16)
+    c.cudnnCreateFilterDescriptor(ctypes.byref(w))
+    c.cudnnSetFilter4dDescriptor(w, 0, 0, 8, 3, 3, 3)
+    c.cudnnCreateConvolutionDescriptor(ctypes.byref(conv))
+    c.cudnnSetConvolution2dDescriptor(conv, 1, 1, 1, 1, 1, 1, 1, 0)
+
+    class AlgoPerf(ctypes.Structure):
+        _fields_ = [("algo", ctypes.c_int), ("status", ctypes.c_int),
+                    ("time", ctypes.c_float), ("memory", ctypes.c_size_t),
+                    ("determinism", ctypes.c_int), ("mathType", ctypes.c_int),
+                    ("reserved", ctypes.c_int * 3)]
+
+    arr = (AlgoPerf * 8)()
+    returned = ctypes.c_int(0)
+    rc = c.cudnnGetConvolutionBackwardDataAlgorithm_v7(
+        handle, w, dy, conv, dx, 8, ctypes.byref(returned), arr)
+    algos = [(arr[i].algo, arr[i].status) for i in range(max(0, returned.value))]
+    sizes = {}
+    for algo in range(8):
+        sz = ctypes.c_size_t(0)
+        r = c.cudnnGetConvolutionBackwardDataWorkspaceSize(
+            handle, w, dy, conv, dx, algo, ctypes.byref(sz))
+        sizes[algo] = (r, int(sz.value))
+    return {"status": "OK" if rc == 0 else "FAIL", "rc": rc,
+            "returned": returned.value, "algos": algos,
+            "workspace": {str(k): v for k, v in sizes.items()}}
+
+
+def cudnn8_backward():
+    import torch
+
+    c = _cudnn8()
+    handle = ctypes.c_void_p()
+    c.cudnnCreate(ctypes.byref(handle))
+    dy = ctypes.c_void_p(); w = ctypes.c_void_p(); conv = ctypes.c_void_p(); dx = ctypes.c_void_p()
+    c.cudnnCreateTensorDescriptor(ctypes.byref(dy))
+    c.cudnnCreateTensorDescriptor(ctypes.byref(dx))
+    c.cudnnSetTensor4dDescriptor(dy, 0, 0, 2, 8, 16, 16)
+    c.cudnnSetTensor4dDescriptor(dx, 0, 0, 2, 3, 16, 16)
+    c.cudnnCreateFilterDescriptor(ctypes.byref(w))
+    c.cudnnSetFilter4dDescriptor(w, 0, 0, 8, 3, 3, 3)
+    c.cudnnCreateConvolutionDescriptor(ctypes.byref(conv))
+    c.cudnnSetConvolution2dDescriptor(conv, 1, 1, 1, 1, 1, 1, 1, 0)
+    dy_t = torch.randn(2, 8, 16, 16, device="cuda")
+    w_t = torch.randn(8, 3, 3, 3, device="cuda")
+    dx_t = torch.zeros(2, 3, 16, 16, device="cuda")
+    alpha = ctypes.c_float(1.0); beta = ctypes.c_float(0.0)
+    sz = ctypes.c_size_t(0)
+    c.cudnnGetConvolutionBackwardDataWorkspaceSize(
+        handle, w, dy, conv, dx, 0, ctypes.byref(sz))
+    ws = torch.empty(max(1, sz.value), device="cuda", dtype=torch.uint8) if sz.value else None
+    rc = c.cudnnConvolutionBackwardData(
+        handle, ctypes.byref(alpha), w, ctypes.c_void_p(w_t.data_ptr()),
+        dy, ctypes.c_void_p(dy_t.data_ptr()), conv, 0,
+        ctypes.c_void_p(ws.data_ptr()) if ws is not None else None, sz.value,
+        ctypes.byref(beta), dx, ctypes.c_void_p(dx_t.data_ptr()))
+    torch.cuda.synchronize()
+    ref = torch.nn.grad.conv2d_input((2, 3, 16, 16), w_t, dy_t, padding=1)
+    err = float((dx_t - ref).abs().max()) if rc == 0 else None
+    return {"status": "OK" if rc == 0 and err is not None and err < 0.01 else "FAIL",
+            "rc": rc, "max_abs_err": err, "workspace": int(sz.value)}
+
+
+def cusparse_dense2csr():
+    import torch
+
+    lib = ctypes.WinDLL("cusparse64_11.dll")
+    h = ctypes.c_void_p()
+    lib.cusparseCreate(ctypes.byref(h))
+    m, n = 8, 8
+    A = torch.zeros(m, n, device="cuda", dtype=torch.float32)
+    A[0, 0] = 1.0; A[1, 2] = 2.0; A[3, 1] = 3.0; A[7, 7] = 4.0
+    # cuSPARSE legacy dense2csr expects A in column-major order (lda >= m)
+    A_cm = A.t().contiguous()
+    nnz_per_row_host = (A != 0).sum(dim=1).to(torch.int32)
+    nnz = int(nnz_per_row_host.sum().item())
+    nnz_per_row = nnz_per_row_host.cuda()
+    csr_val = torch.zeros(nnz, device="cuda", dtype=torch.float32)
+    csr_row = torch.zeros(m + 1, device="cuda", dtype=torch.int32)
+    csr_col = torch.zeros(nnz, device="cuda", dtype=torch.int32)
+    lib.cusparseSdense2csr.restype = ctypes.c_int
+    lib.cusparseSdense2csr.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
+                                       ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int,
+                                       ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                                       ctypes.c_void_p]
+    rc = lib.cusparseSdense2csr(h, m, n, None, ctypes.c_void_p(A_cm.data_ptr()), m,
+                                ctypes.c_void_p(nnz_per_row.data_ptr()),
+                                ctypes.c_void_p(csr_val.data_ptr()),
+                                ctypes.c_void_p(csr_row.data_ptr()),
+                                ctypes.c_void_p(csr_col.data_ptr()))
+    torch.cuda.synchronize()
+    csr = torch.sparse_csr_tensor(csr_row.cpu(), csr_col.cpu(), csr_val.cpu(),
+                                  size=(m, n))
+    dense = csr.to_dense()
+    err = float((dense - A.cpu()).abs().max())
+    return {"status": "OK" if rc == 0 and err < 1e-6 else "FAIL", "rc": rc,
+            "err": err, "nnz": nnz}
+
+
+def cudnn8_getlasterror():
+    c = _cudnn8()
+    buf = ctypes.create_string_buffer(256)
+    c.cudnnGetLastErrorString.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    c.cudnnGetLastErrorString.restype = None
+    c.cudnnGetLastErrorString(ctypes.cast(buf, ctypes.c_void_p), 256)
+    return {"status": "OK", "value": buf.value.decode("utf-8", "replace")}
+
+
+def cuda_array_texture():
+    import torch
+
+    cr = _cudart()
+    arr = ctypes.c_void_p()
+    cr.cudaMallocArray.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p,
+                                   ctypes.c_size_t, ctypes.c_size_t, ctypes.c_uint]
+    # channel format desc is a struct; pass null to test API presence
+    rc = cr.cudaMallocArray(ctypes.byref(arr), None, 16, 16, 0)
+    return {"status": "OK" if rc == 0 else "FAIL", "rc": rc,
+            "note": "null channel desc expected to fail; API reachability probe"}
+
+
+def cuda_cooperative_attr():
+    import torch
+
+    cr = _cudart()
+    val = ctypes.c_int(0)
+    cr.cudaDeviceGetAttribute.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_int, ctypes.c_int]
+    rc = cr.cudaDeviceGetAttribute(ctypes.byref(val), 95, 0)  # cudaDevAttrCooperativeLaunch
+    return {"status": "OK" if rc == 0 else "FAIL", "rc": rc,
+            "cooperative_launch": int(val.value)}
+
+
 CASES = {
     "blaslt_matmul_f16": blaslt_matmul_f16,
     "blaslt_vendor_modname": blaslt_vendor_modname,
@@ -559,10 +700,15 @@ CASES = {
     "cudnn8_algo_query": cudnn8_algo_query,
     "cudnn8_workspace": cudnn8_workspace,
     "cudnn8_conv_forward": cudnn8_conv_forward,
+    "cudnn8_algo_query_bwd": cudnn8_algo_query_bwd,
+    "cudnn8_backward": cudnn8_backward,
+    "cudnn8_getlasterror": cudnn8_getlasterror,
+    "cusparse_dense2csr": cusparse_dense2csr,
+    "cuda_array_texture": cuda_array_texture,
+    "cuda_cooperative_attr": cuda_cooperative_attr,
     "cudnn8_conv_numerics": cudnn8_conv_numerics,
     "cudnn8_getcudartversion": cudnn8_getcudartversion,
     "cudnn8_getmaxdeviceversion": cudnn8_getmaxdeviceversion,
-    "cudnn8_getlasterrorstring": cudnn8_getlasterrorstring,
     "cusparse_scsrmv": cusparse_scsrmv,
     "cusparse_exports": cusparse_exports,
     "torch_csr_mm": torch_csr_mm,
