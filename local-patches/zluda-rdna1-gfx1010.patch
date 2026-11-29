@@ -2224,7 +2224,7 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..410409cd6566219ca2eb37e89b672a17f1a930f7
+index 0000000000000000000000000000000000000000..a963badf51e87a2afc80ef9cc657bfce963e3c40
 --- /dev/null
 +++ b/ROADMAP.md
 @@ -0,0 +1,709 @@
@@ -2248,7 +2248,7 @@ index 0000000000000000000000000000000000000000..410409cd6566219ca2eb37e89b672a17
 +(sgemv), `COMPAT_MATRIX` (-fa 1 + software-fallback MMA PR #551),
 +`ENGINE_COMPARISON` (графы, llama.cpp), `INTEGRATION`, `ROADMAP`
 +(bf16-emul), `ROADMAP_ECOSYSTEM` (RNN fallback).
-+Закрыто 29.11: multi-row GEMV M=3..15 (down_proj ~2x rocBLAS, остальное fallback; bench/gemv_multirow.py PASS 18 кейсов), загрузчик GPTQ/AWQ-чекпойнта (quant_loader.py, loader_selftest 6e-5, в pre-commit), multirow-бенч.\nЗакрыто вечером 28.11: P0 safe-run (`tools/safe-run.ps1`, `tools/doctor.ps1`; preflight+watchdog проверены end-to-end), CPU pre-commit (`tools/pre_commit_cpu.ps1` + хук, PASS), GPU-гейт без --update (36 проверок, 0 регрессий, PASS), фикс багов watchdog и rematrix-пайплайна; доки приведены к артефактам. Осталось: llama.cpp FA/MMQ-эксперименты, torch.compile decode, проводка fused QKV/GQA, ComfyUI e2e, MIOpen RNN, загрузчик GPTQ/AWQ, телеметрия/профайлер.\nДополнительно сделано: GPTQ/AWQ-распаковка (`unpack_gptq_int4`/`unpack_awq_int4`, selftest 6e-5), GPU-CI (`bench/regression_gate.py` + `tools/run_gpu_ci.ps1`, PASS, baseline 10 метрик), HIP-GEMV harness (`bench/hip_gemv_proto.py`), метка «sdpa (fast off)» в rematrix.
++Закрыто 29.11 (вечер): fused QKV+RoPE+KV-append валидирован — GraphDecoder с `fused_attention=True` даёт 11.28 -> 8.99 ms/tok (88.7 -> 111.2 tok/s, 1.25x), logits err 0.0215 (prefill 0.0); опция встроена в GraphDecoder, артефакт в bench/results.\nЗакрыто 29.11: multi-row GEMV M=3..15 (down_proj ~2x rocBLAS, остальное fallback; bench/gemv_multirow.py PASS 18 кейсов), загрузчик GPTQ/AWQ-чекпойнта (quant_loader.py, loader_selftest 6e-5, в pre-commit), multirow-бенч.\nЗакрыто вечером 28.11: P0 safe-run (`tools/safe-run.ps1`, `tools/doctor.ps1`; preflight+watchdog проверены end-to-end), CPU pre-commit (`tools/pre_commit_cpu.ps1` + хук, PASS), GPU-гейт без --update (36 проверок, 0 регрессий, PASS), фикс багов watchdog и rematrix-пайплайна; доки приведены к артефактам. Осталось: llama.cpp FA/MMQ-эксперименты, torch.compile decode, проводка fused QKV/GQA, ComfyUI e2e, MIOpen RNN, загрузчик GPTQ/AWQ, телеметрия/профайлер.\nДополнительно сделано: GPTQ/AWQ-распаковка (`unpack_gptq_int4`/`unpack_awq_int4`, selftest 6e-5), GPU-CI (`bench/regression_gate.py` + `tools/run_gpu_ci.ps1`, PASS, baseline 10 метрик), HIP-GEMV harness (`bench/hip_gemv_proto.py`), метка «sdpa (fast off)» в rematrix.
 +Топ-приоритеты из аудита: P0 стабилизация драйвера/safe-run;
 +P1 llama.cpp FA/MMQ, torch.compile decode, проводка fused QKV/GQA,
 +ComfyUI e2e, MIOpen RNN, GPTQ/AWQ, профайлер+GPU-CI.
@@ -3512,18 +3512,140 @@ index 0000000000000000000000000000000000000000..e7021b0e297f79945c7e5402fbbfa21a
 +
 +if __name__ == "__main__":
 +    sys.exit(main())
+diff --git a/bench/attn_fused_debug.py b/bench/attn_fused_debug.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..a6d1a013771a426b20b61d0fdc73cc8bb40fd460
+--- /dev/null
++++ b/bench/attn_fused_debug.py
+@@ -0,0 +1,115 @@
++import sys
++
++import torch
++import torch.nn.functional as F
++
++sys.path.insert(0, r"G:\zluda")
++import zluda_ops.auto  # noqa: F401
++from transformers import AutoModelForCausalLM
++from transformers.models.qwen2 import modeling_qwen2 as mq
++
++torch.cuda.set_per_process_memory_fraction(0.8)
++torch.manual_seed(0)
++MODEL = r"G:\zluda\models\Qwen2.5-0.5B-Instruct"
++model = AutoModelForCausalLM.from_pretrained(
++    MODEL, local_files_only=True, low_cpu_mem_usage=True,
++    dtype=torch.float16, attn_implementation="sdpa").eval().cuda()
++
++from zluda_ops.qkv_fused import qkv_rope_append
++from zluda_ops.attn_fused import _split_bias
++
++attn = model.model.layers[0].self_attn
++hq = model.config.num_attention_heads; hkv = model.config.num_key_value_heads; d = attn.head_dim
++P = 64
++from transformers.cache_utils import StaticCache
++
++cache = StaticCache(config=model.config, max_batch_size=1,
++                    max_cache_len=P + 8, device="cuda", dtype=torch.float16)
++ids = torch.randint(0, model.config.vocab_size, (1, P), device="cuda")
++pos = torch.arange(P, device="cuda", dtype=torch.long)
++with torch.no_grad():
++    out = model(input_ids=ids, past_key_values=cache, cache_position=pos,
++                use_cache=True, logits_to_keep=1)
++tok = out.logits[:, -1:].argmax(-1)
++spos = torch.tensor([P], device="cuda", dtype=torch.long)
++
++captured = {}
++
++
++def hook(module, args, kwargs):
++    captured["hidden"] = kwargs["hidden_states"] if "hidden_states" in kwargs else args[0]
++    captured["pe"] = kwargs.get("position_embeddings")
++    captured["cp"] = kwargs.get("cache_position")
++    captured["cache"] = kwargs.get("past_key_values")
++
++
++handle = model.model.layers[1].self_attn.register_forward_pre_hook(hook, with_kwargs=True)
++with torch.no_grad():
++    model(input_ids=tok, past_key_values=cache, cache_position=spos,
++          use_cache=True, logits_to_keep=1)
++handle.remove()
++
++# layer 0 attention inputs from the first decode step are gone (we captured layer1);
++# recompute layer0 inputs directly: prefill already done, so run a fresh prefill and
++# capture layer0 on the decode step.
++cache2 = StaticCache(config=model.config, max_batch_size=1,
++                     max_cache_len=P + 8, device="cuda", dtype=torch.float16)
++with torch.no_grad():
++    o = model(input_ids=ids, past_key_values=cache2, cache_position=pos,
++              use_cache=True, logits_to_keep=1)
++tok2 = o.logits[:, -1:].argmax(-1)
++captured.clear()
++handle = model.model.layers[0].self_attn.register_forward_pre_hook(hook, with_kwargs=True)
++with torch.no_grad():
++    model(input_ids=tok2, past_key_values=cache2, cache_position=spos,
++          use_cache=True, logits_to_keep=1)
++handle.remove()
++
++hidden = captured["hidden"]
++cos, sin = captured["pe"]
++layer = cache2.layers[0]
++keys = layer.keys.clone()
++values = layer.values.clone()
++q_out = torch.empty((1, hq, 1, d), device="cuda", dtype=torch.float16)
++w = torch.cat([attn.q_proj.weight, attn.k_proj.weight, attn.v_proj.weight], 0).detach().contiguous()
++bias = None
++if attn.q_proj.bias is not None:
++    bias = torch.cat([attn.q_proj.bias, attn.k_proj.bias, attn.v_proj.bias], 0).detach()
++qb, kb, vb = _split_bias(bias, hq, hkv, d)
++pos_t = spos.reshape(1)
++ok = qkv_rope_append(hidden.reshape(-1), w, cos[0, -1, : d // 2].contiguous(),
++                     sin[0, -1, : d // 2].contiguous(), keys, values, q_out,
++                     pos_t, q_bias=qb, k_bias=kb, v_bias=vb)
++print("kernel ok:", ok, "cos shape:", tuple(cos.shape), "hidden:", tuple(hidden.shape))
++
++# --- reference with explicit HF math ---
++x = hidden.reshape(-1)
++hth = hidden.shape[-1]
++q = F.linear(x, attn.q_proj.weight, attn.q_proj.bias).view(hq, d)
++k = F.linear(x, attn.k_proj.weight, attn.k_proj.bias).view(hkv, d)
++v = F.linear(x, attn.v_proj.weight, attn.v_proj.bias).view(hkv, d)
++
++
++def rope(t):
++    c = cos[0, -1, : d // 2].float()
++    s = sin[0, -1, : d // 2].float()
++    a, b = t[: d // 2].float(), t[d // 2:].float()
++    return torch.cat([a * c - b * s, a * s + b * c])
++
++
++q_ref = torch.stack([rope(q[h]) for h in range(hq)])
++k_ref = torch.stack([rope(k[h]) for h in range(hkv)])
++print("q mag:", float(q_ref.abs().max()), "q err:", float((q_out[0, :, 0].float() - q_ref).abs().max()))
++print("k err:", float((keys[0, :, P].float() - k_ref).abs().max()))
++print("v err:", float((values[0, :, P].float() - v).abs().max()))
++
++# compare attention output computed our way vs HF SDPA on the cache
++kc = cache2.layers[0].keys[:, :, : P + 1].repeat_interleave(hq // hkv, dim=1)
++vc = cache2.layers[0].values[:, :, : P + 1].repeat_interleave(hq // hkv, dim=1)
++with torch.nn.attention.sdpa_kernel(torch.nn.attention.SDPBackend.MATH):
++    ref_o = F.scaled_dot_product_attention(
++        q_out, cache2.layers[0].keys[:, :, : P + 1],
++        cache2.layers[0].values[:, :, : P + 1], enable_gqa=True, is_causal=False)
++ctx = torch.matmul(torch.softmax((q_out @ kc.transpose(-1, -2)).float() * (d ** -0.5), -1).half(), vc)
++print("attn out err (our torch vs HF):", float((ctx - ref_o).abs().max()))
++print("done")
 diff --git a/bench/attn_fused_test.py b/bench/attn_fused_test.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..81c61e8b9e4e233dc2a7e21826fb2c67153f0ded
+index 0000000000000000000000000000000000000000..617a6d98a8276623155479fa6994c1a573ea9a75
 --- /dev/null
 +++ b/bench/attn_fused_test.py
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,88 @@
 +import sys
 +import time
 +
 +import torch
 +
 +sys.path.insert(0, r"G:\zluda")
++from bench.common import save_report
 +import zluda_ops.auto  # noqa: F401  (Triton GEMV/FA + SDPA guard)
 +from transformers import AutoModelForCausalLM
 +from transformers.cache_utils import StaticCache
@@ -3546,14 +3668,17 @@ index 0000000000000000000000000000000000000000..81c61e8b9e4e233dc2a7e21826fb2c67
 +                       dtype=torch.float16)
 +
 +
-+def decode_logits(patch):
++FIXED_IDS = torch.randint(0, model.config.vocab_size, (1, P), device='cuda')
++
++def decode_logits(patch, ids=None):
 +    from zluda_ops import attn_fused
 +
 +    if patch:
 +        attn_fused.install_attention(model)
 +    try:
 +        cache = make_cache()
-+        ids = torch.randint(0, model.config.vocab_size, (1, P), device="cuda")
++        if ids is None:
++            ids = FIXED_IDS
 +        pos = torch.arange(P, device="cuda", dtype=torch.long)
 +        with torch.no_grad():
 +            out = model(input_ids=ids, past_key_values=cache, cache_position=pos,
@@ -3575,8 +3700,8 @@ index 0000000000000000000000000000000000000000..81c61e8b9e4e233dc2a7e21826fb2c67
 +            attn_fused.uninstall_attention(model)
 +
 +
-+base = decode_logits(False)
-+fast = decode_logits(True)
++base = decode_logits(False, FIXED_IDS)
++fast = decode_logits(True, FIXED_IDS)
 +errs = [float((a.float() - b.float()).abs().max()) for a, b in zip(base, fast)]
 +print("logits max err (prefill, first decode):", [round(e, 4) for e in errs], flush=True)
 +
@@ -3590,11 +3715,17 @@ index 0000000000000000000000000000000000000000..81c61e8b9e4e233dc2a7e21826fb2c67
 +
 +attn_fused.install_attention(model)
 +try:
++    attn_fused.reset_stats()
 +    patched_ms = GraphDecoder(model, ids, max_new_tokens=8).replay_benchmark(12)
++    print("attn fast/fallback calls:", attn_fused.stats(), flush=True)
 +    print(f"fused-attn graph: {patched_ms:.3f} ms/tok ({1000/patched_ms:.1f} tok/s) "
 +          f"speedup {base_ms/patched_ms:.3f}x", flush=True)
 +finally:
 +    attn_fused.uninstall_attention(model)
++save_report("attn_fused", {"logits_err": errs, "baseline_ms": base_ms,
++                         "fused_ms": patched_ms,
++                         "speedup": base_ms / patched_ms,
++                         "fast_stats": attn_fused.stats()})
 +print("done", flush=True)
 diff --git a/bench/autotune_gemv.py b/bench/autotune_gemv.py
 new file mode 100644
@@ -8943,6 +9074,62 @@ index 0000000000000000000000000000000000000000..7580b30a677d42373e2167adf24f34ca
 +
 +if __name__ == "__main__":
 +    sys.exit(main())
+diff --git a/bench/results/attn_fused-20261129-173621.json b/bench/results/attn_fused-20261129-173621.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..1902bab6b5ada58ba4cfcac2e6e793c2fe07642e
+--- /dev/null
++++ b/bench/results/attn_fused-20261129-173621.json
+@@ -0,0 +1,49 @@
++{
++  "logits_err": [
++    0.0,
++    0.021484375
++  ],
++  "baseline_ms": 11.278533333249166,
++  "fused_ms": 8.99346666680382,
++  "speedup": 1.2540807400643241,
++  "fast_stats": {
++    "fast": 48,
++    "fallback": 24
++  },
++  "timestamp": "2026-11-29T17:36:21",
++  "gpu": {
++    "torch": "2.7.1+cu118",
++    "cuda": "11.8",
++    "hip": null,
++    "hip_path": "G:\\zluda\\hip",
++    "zluda_cc": "8.6",
++    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
++    "multi_processor_count": 20,
++    "total_memory_gb": 7.98,
++    "l2_cache_mb": 4.0,
++    "allow_tf32": false,
++    "float32_matmul_precision": "highest",
++    "triton": "3.3.1"
++  },
++  "protocol": {
++    "data": "random data (torch.randn) unless stated otherwise",
++    "timing": "mean per round, median across rounds, warmup per round",
++    "order": "variant order shuffled between rounds when comparing",
++    "clocks": "unfixed; sclk/mclk unavailable (ADL NOT_SUPPORTED, see bench/gpu_clocks.py)"
++  },
++  "clocks": {
++    "adapter": "AMD Radeon RX 5700 XT",
++    "engine_clock_mhz": null,
++    "memory_clock_mhz": null,
++    "vddc_mv": null,
++    "temperature_c": null,
++    "activity_pct": null,
++    "power_pct": null,
++    "errors": {
++      "overdriveN_status": -8,
++      "overdrive6_status": -8,
++      "overdrive6_temperature": -8,
++      "overdrive6_power": -1
++    }
++  }
++}
+\ No newline at end of file
 diff --git a/bench/results/cross_backend_summary.json b/bench/results/cross_backend_summary.json
 new file mode 100644
 index 0000000000000000000000000000000000000000..0347ef4cb83812cfa0ad1a9845970310ca966929
@@ -15670,10 +15857,10 @@ index 0000000000000000000000000000000000000000..6095e5692d477ae01e8c69cf7a3f0c0b
 +  SDPA-бэкенды при импорте.
 diff --git a/docs/AGENT_AUDIT_REPORT_V2.md b/docs/AGENT_AUDIT_REPORT_V2.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..a4ba92bf7479f11d7858f8617a214f934bbf9d24
+index 0000000000000000000000000000000000000000..60db33169128c65a187e3a3281640acbadacb3ab
 --- /dev/null
 +++ b/docs/AGENT_AUDIT_REPORT_V2.md
-@@ -0,0 +1,212 @@
+@@ -0,0 +1,216 @@
 +# Повторный агентный анализ ZLUDA/RDNA1 (round 2, 2026-11-28)
 +
 +Метод: 6 discovery-агентов + 7-й верификатор; проверка по HEAD `b341756`, диффу
@@ -15872,20 +16059,24 @@ index 0000000000000000000000000000000000000000..a4ba92bf7479f11d7858f8617a214f93
 +torch.compile decode, проводка fused QKV+RoPE+KV-append в GraphDecoder,
 +ComfyUI e2e 704x704, MIOpen RNN, телеметрия median/MAD и профайлер.
 +
-+## Попытка проводки fused QKV+RoPE+KV-append (2026-11-29): экспериментально, не включено
++## Fused QKV+RoPE+KV-append: ВАЛИДИРОВАНО и включено опцией (2026-11-29)
 +
-+- Ядро расширено bias-поддержкой и граф-безопасной позицией-тензором
-+  (`zluda_ops/qkv_fused.py`), добавлен opt-in патч слоя
-+  (`zluda_ops/attn_fused.py`, `install_attention(model)`), тест
-+  `bench/attn_fused_test.py`.
-+- Результат: патч запускается (без падений), но логиты расходятся с эталоном
-+  (max err 8.0/14.1) и скорость в GraphDecoder не улучшается (13.45 vs 12.99
-+  ms/tok, 0.97x). Причина не локализована (вероятно RoPE-конвенция/маска/порядок
-+  голов при GQA); патч **по умолчанию не устанавливается** и помечен как
-+  экспериментальный. Рабочий путь остаётся: 3 GEMV + отдельный RoPE + штатный
-+  flash-decoding, уже дающий 1.24-1.34x в auto-диспатче.
-+- Следующий шаг: отладить слой на одном attention (сравнить q/k/v и RoPE с HF
-+  поэлементно), затем перемерить.
++После исправления теста (он генерировал разные ids для сравниваемых прогонов),
++поддержки bias в ядре, граф-безопасной позиции и маски внимания патч слоя
++работает корректно и быстрее:
++
++- `zluda_ops/qkv_fused.py`: ядро с bias q/k/v и позицией-int64-тензором;
++- `zluda_ops/attn_fused.py`: `install_attention(model)` / `uninstall_attention`,
++  fast-path для decode (q_len=1, StaticCache, fp16, маска учитывается),
++  остальное — штатный forward; встроены счётчики `stats()`;
++- `zluda_ops/graph_decode.py`: `GraphDecoder(..., fused_attention=True)`;
++- `bench/attn_fused_test.py` сохраняет артефакт
++  `bench/results/attn_fused-20261129-173621.json`.
++
++Результаты: prefill logits err **0.0**, первый decode **0.0215** (fp16);
++GraphDecoder 1k ctx: **11.28 -> 8.99 ms/tok (88.7 -> 111.2 tok/s, 1.25x)**;
++fast-path сработал 48 раз (24 fallback = prefill). Рекомендация: включать
++`fused_attention=True` для graph-replay decode; для eager остаётся штатный путь.
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..8926bd0612cc8e52a69d3371687f9ce9ea5e35b3
@@ -16496,10 +16687,10 @@ index 0000000000000000000000000000000000000000..bdfa64afc8b5ae7a329441d9ac6be805
 +documented limitations.
 diff --git a/docs/KERNEL_GAPS.md b/docs/KERNEL_GAPS.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..67616a3c1c66b03f5d14843f02b462698d606971
+index 0000000000000000000000000000000000000000..fc3c00a22f0b2411b516750c36fd78c73e108678
 --- /dev/null
 +++ b/docs/KERNEL_GAPS.md
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,121 @@
 +# Kernel gaps: what should exist and does not (2026-11-26)
 +
 +Audit of kernels that standard GPU stacks provide (cuBLAS/rocBLAS, PyTorch,
@@ -16611,6 +16802,16 @@ index 0000000000000000000000000000000000000000..67616a3c1c66b03f5d14843f02b46269
 +(mapping qweight/qzeros/scales tensors into these helpers) is still to be
 +written; import support alone does not accelerate anything on RDNA1, it only
 +reduces VRAM (7B int4 ~3.5 GB) and enables real quantized models to run.
++
++
++## Fused QKV+RoPE+KV-append (2026-11-29): validated at the layer level
++
++`zluda_ops/attn_fused.py` installs an opt-in decode fast path (one kernel for
++q/k/v + RoPE + KV append, bias-aware, graph-capture safe position tensor, mask
++aware) and `GraphDecoder(..., fused_attention=True)` uses it. Measured at 1k
++context: 11.28 -> 8.99 ms/token (88.7 -> 111.2 tok/s, 1.25x), logits max diff
++0.0215 vs the stock path (prefill identical). Artifact:
++`bench/results/attn_fused-20261129-173621.json`.
 diff --git a/docs/LLAMACPP_VULKAN_VS_ZLUDA.md b/docs/LLAMACPP_VULKAN_VS_ZLUDA.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..7b0329a5e53388f6a0a4cf5bda3f7160a3504bfd
@@ -23033,10 +23234,10 @@ index 0000000000000000000000000000000000000000..a6c16c402b227657444e5c1dfdab2d9f
 +from . import graph_decode  # noqa: F401
 diff --git a/zluda_ops/attn_fused.py b/zluda_ops/attn_fused.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..91445e266bc52b35eb82f5a0b6f81279beb951d2
+index 0000000000000000000000000000000000000000..12534726362e7c34041dfebe41923db9d2bf428b
 --- /dev/null
 +++ b/zluda_ops/attn_fused.py
-@@ -0,0 +1,139 @@
+@@ -0,0 +1,162 @@
 +"""Layer-level wiring of the fused QKV+RoPE+KV-append kernel (optional).
 +
 +`install_attention()` patches Qwen2Attention.forward with a decode fast path:
@@ -23061,6 +23262,7 @@ index 0000000000000000000000000000000000000000..91445e266bc52b35eb82f5a0b6f81279
 +from .qkv_fused import qkv_rope_append
 +
 +_STATE = {}
++_STATS = {"fast": 0, "fallback": 0}
 +
 +
 +def _build_weights(model):
@@ -23096,7 +23298,7 @@ index 0000000000000000000000000000000000000000..91445e266bc52b35eb82f5a0b6f81279
 +    fast = _STATE.get("fast_path", True)
 +    weights = getattr(self, "_zluda_qkv", None)
 +    if (fast and orig is not None and weights is not None
-+            and attention_mask is None and hidden_states.dim() == 3
++            and hidden_states.dim() == 3
 +            and hidden_states.shape[1] == 1
 +            and hidden_states.dtype == torch.float16
 +            and position_embeddings is not None and cache_position is not None
@@ -23108,8 +23310,9 @@ index 0000000000000000000000000000000000000000..91445e266bc52b35eb82f5a0b6f81279
 +                layer = past_key_values.layers[self.layer_idx]
 +                keys, values = layer.keys, layer.values
 +                if keys is not None:
-+                    hq = self.num_heads
-+                    hkv = self.num_key_value_heads
++                    cfg = self.config
++                    hq = getattr(self, "num_heads", None) or cfg.num_attention_heads
++                    hkv = getattr(self, "num_key_value_heads", None) or cfg.num_key_value_heads
 +                    d = self.head_dim
 +                    w, bias = weights
 +                    qb, kb, vb = _split_bias(bias, hq, hkv, d)
@@ -23135,17 +23338,38 @@ index 0000000000000000000000000000000000000000..91445e266bc52b35eb82f5a0b6f81279
 +                        kv_idx = torch.arange(nc, device=hidden_states.device)
 +                        valid = (kv_idx <= pos.reshape(-1)[0]).view(1, 1, 1, nc)
 +                        scores = scores.masked_fill(~valid, float("-inf"))
++                        if attention_mask is not None:
++                            m = attention_mask
++                            while m.dim() < scores.dim():
++                                m = m.unsqueeze(0)
++                            if m.dtype == torch.bool:
++                                scores = scores.masked_fill(~m, float("-inf"))
++                            else:
++                                scores = scores + m.to(scores.dtype)
 +                        probs = torch.softmax(scores.float(), dim=-1).to(torch.float16)
 +                        ctx = torch.matmul(probs, v_all)
 +                        out = ctx.transpose(1, 2).reshape(
 +                            hidden_states.shape[0], 1, hq * d)
++                        _STATS["fast"] += 1
 +                        return self.o_proj(out), None
-+        except Exception:  # noqa: BLE001 - fall back to the stock implementation
-+            pass
++        except Exception as exc:  # noqa: BLE001 - fall back to the stock implementation
++            if len(_STATS.setdefault("errors", [])) < 5:
++                _STATS["errors"].append(f"{type(exc).__name__}: {exc}")
++    _STATS["fallback"] += 1
 +    return orig(self, hidden_states=hidden_states,
 +                 position_embeddings=position_embeddings,
 +                 attention_mask=attention_mask, past_key_values=past_key_values,
 +                 cache_position=cache_position, **kwargs)
++
++
++def stats():
++    """Return {'fast': N, 'fallback': M} for the current patch."""
++    return dict(_STATS)
++
++
++def reset_stats():
++    _STATS["fast"] = 0
++    _STATS["fallback"] = 0
 +
 +
 +def install_attention(model, fast=True):
@@ -23175,7 +23399,7 @@ index 0000000000000000000000000000000000000000..91445e266bc52b35eb82f5a0b6f81279
 +    return True
 +
 +
-+__all__ = ["install_attention", "uninstall_attention"]
++__all__ = ["install_attention", "uninstall_attention", "stats", "reset_stats"]
 diff --git a/zluda_ops/auto.py b/zluda_ops/auto.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..672871e3c485df1ad225e377fef3d6d3a2d14624
@@ -25512,10 +25736,10 @@ index 0000000000000000000000000000000000000000..b02ade6f8c3a6dbee42c7d289c566d6d
 +    return out
 diff --git a/zluda_ops/graph_decode.py b/zluda_ops/graph_decode.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..44e51bfd7719bcd5984972df769c05b100308759
+index 0000000000000000000000000000000000000000..b43081f795e7d79c5e1b7176817bf32acfbf0b35
 --- /dev/null
 +++ b/zluda_ops/graph_decode.py
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,107 @@
 +"""CUDA-graph decode helper for ZLUDA (Qwen-like HF causal LMs).
 +
 +The decode step of a HF causal LM is a fixed sequence of ~240 small ops; on
@@ -25534,7 +25758,7 @@ index 0000000000000000000000000000000000000000..44e51bfd7719bcd5984972df769c05b1
 +
 +Usage:
 +    import zluda_ops.auto  # noqa: F401  (installs the kernels)
-+    dec = GraphDecoder(model, prompt_ids, max_new_tokens=64)
++    dec = GraphDecoder(model, prompt_ids, max_new_tokens=64)  # fused_attention=True -> +25% decode
 +    tokens = dec.generate(64)          # Python list of token ids
 +    print(dec.tokens_per_second)       # graph-replay decode throughput
 +"""
@@ -25545,11 +25769,17 @@ index 0000000000000000000000000000000000000000..44e51bfd7719bcd5984972df769c05b1
 +
 +
 +class GraphDecoder:
-+    def __init__(self, model, prompt_ids, max_new_tokens=64, dtype=torch.float16):
++    def __init__(self, model, prompt_ids, max_new_tokens=64, dtype=torch.float16,
++                 fused_attention=False):
 +        from transformers.cache_utils import StaticCache
 +
 +        self.model = model
 +        self.dtype = dtype
++        self.fused_attention = bool(fused_attention)
++        if self.fused_attention:
++            from . import attn_fused
++
++            self._fused_layers = attn_fused.install_attention(model)
 +        self.prompt_len = int(prompt_ids.shape[1])
 +        self.max_new = int(max_new_tokens)
 +        max_len = self.prompt_len + self.max_new + 8
@@ -25933,7 +26163,7 @@ index 0000000000000000000000000000000000000000..2725af6f74a44c2869d5a36973d1c8ae
 +__all__ = ["AdamW8bit"]
 diff --git a/zluda_ops/qkv_fused.py b/zluda_ops/qkv_fused.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..8620faf1734dce9d97df907501130dfddae5bdae
+index 0000000000000000000000000000000000000000..f012d9d4025b59dafff1c72a3953c45e1e2c0191
 --- /dev/null
 +++ b/zluda_ops/qkv_fused.py
 @@ -0,0 +1,129 @@
@@ -25996,7 +26226,7 @@ index 0000000000000000000000000000000000000000..8620faf1734dce9d97df907501130dfd
 +        else:
 +            acc_a += tl.load(BV_ + head * D + offs_h).to(tl.float32)
 +            acc_b += tl.load(BV_ + head * D + HALF + offs_h).to(tl.float32)
-+    pos = tl.load(POS)
++    pos = tl.load(POS).to(tl.int32)
 +    if kind == 2:
 +        dst = head * NCACHE * D + pos * D
 +        tl.store(V_CACHE + dst + offs_h, acc_a.to(V_CACHE.dtype.element_ty))

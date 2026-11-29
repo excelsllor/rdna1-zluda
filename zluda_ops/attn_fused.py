@@ -22,6 +22,7 @@ import torch.nn.functional as F
 from .qkv_fused import qkv_rope_append
 
 _STATE = {}
+_STATS = {"fast": 0, "fallback": 0}
 
 
 def _build_weights(model):
@@ -57,7 +58,7 @@ def _fused_forward(self, hidden_states, position_embeddings=None,
     fast = _STATE.get("fast_path", True)
     weights = getattr(self, "_zluda_qkv", None)
     if (fast and orig is not None and weights is not None
-            and attention_mask is None and hidden_states.dim() == 3
+            and hidden_states.dim() == 3
             and hidden_states.shape[1] == 1
             and hidden_states.dtype == torch.float16
             and position_embeddings is not None and cache_position is not None
@@ -69,8 +70,9 @@ def _fused_forward(self, hidden_states, position_embeddings=None,
                 layer = past_key_values.layers[self.layer_idx]
                 keys, values = layer.keys, layer.values
                 if keys is not None:
-                    hq = self.num_heads
-                    hkv = self.num_key_value_heads
+                    cfg = self.config
+                    hq = getattr(self, "num_heads", None) or cfg.num_attention_heads
+                    hkv = getattr(self, "num_key_value_heads", None) or cfg.num_key_value_heads
                     d = self.head_dim
                     w, bias = weights
                     qb, kb, vb = _split_bias(bias, hq, hkv, d)
@@ -96,17 +98,38 @@ def _fused_forward(self, hidden_states, position_embeddings=None,
                         kv_idx = torch.arange(nc, device=hidden_states.device)
                         valid = (kv_idx <= pos.reshape(-1)[0]).view(1, 1, 1, nc)
                         scores = scores.masked_fill(~valid, float("-inf"))
+                        if attention_mask is not None:
+                            m = attention_mask
+                            while m.dim() < scores.dim():
+                                m = m.unsqueeze(0)
+                            if m.dtype == torch.bool:
+                                scores = scores.masked_fill(~m, float("-inf"))
+                            else:
+                                scores = scores + m.to(scores.dtype)
                         probs = torch.softmax(scores.float(), dim=-1).to(torch.float16)
                         ctx = torch.matmul(probs, v_all)
                         out = ctx.transpose(1, 2).reshape(
                             hidden_states.shape[0], 1, hq * d)
+                        _STATS["fast"] += 1
                         return self.o_proj(out), None
-        except Exception:  # noqa: BLE001 - fall back to the stock implementation
-            pass
+        except Exception as exc:  # noqa: BLE001 - fall back to the stock implementation
+            if len(_STATS.setdefault("errors", [])) < 5:
+                _STATS["errors"].append(f"{type(exc).__name__}: {exc}")
+    _STATS["fallback"] += 1
     return orig(self, hidden_states=hidden_states,
                  position_embeddings=position_embeddings,
                  attention_mask=attention_mask, past_key_values=past_key_values,
                  cache_position=cache_position, **kwargs)
+
+
+def stats():
+    """Return {'fast': N, 'fallback': M} for the current patch."""
+    return dict(_STATS)
+
+
+def reset_stats():
+    _STATS["fast"] = 0
+    _STATS["fallback"] = 0
 
 
 def install_attention(model, fast=True):
@@ -136,4 +159,4 @@ def uninstall_attention(model=None):
     return True
 
 
-__all__ = ["install_attention", "uninstall_attention"]
+__all__ = ["install_attention", "uninstall_attention", "stats", "reset_stats"]
