@@ -16670,6 +16670,274 @@ index 0000000000000000000000000000000000000000..fa3adc726e16e65771a961d47bbf06ae
 +  ]
 +}
 \ No newline at end of file
+diff --git a/bench/results/matmul_correctness.json b/bench/results/matmul_correctness.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..b09ab82697cc6aa577934d80b1abb32bb3cc5c06
+--- /dev/null
++++ b/bench/results/matmul_correctness.json
+@@ -0,0 +1,261 @@
++{
++ "cases": [
++  {
++   "case": "fp16_mm_64x64x64",
++   "rel": 0.000334,
++   "ok": true,
++   "shape": [
++    [
++     64,
++     64
++    ],
++    [
++     64,
++     64
++    ]
++   ]
++  },
++  {
++   "case": "fp16_mm_256x1024x256",
++   "rel": 0.000363,
++   "ok": true,
++   "shape": [
++    [
++     256,
++     1024
++    ],
++    [
++     1024,
++     256
++    ]
++   ]
++  },
++  {
++   "case": "fp16_mm_512x512x512",
++   "rel": 0.00039,
++   "ok": true,
++   "shape": [
++    [
++     512,
++     512
++    ],
++    [
++     512,
++     512
++    ]
++   ]
++  },
++  {
++   "case": "fp16_mm_1024x1024x1024",
++   "rel": 0.000289,
++   "ok": true,
++   "shape": [
++    [
++     1024,
++     1024
++    ],
++    [
++     1024,
++     1024
++    ]
++   ]
++  },
++  {
++   "case": "fp16_mm_2048x2048x2048",
++   "rel": 0.000405,
++   "ok": true,
++   "shape": [
++    [
++     2048,
++     2048
++    ],
++    [
++     2048,
++     2048
++    ]
++   ]
++  },
++  {
++   "case": "fp16_mm_8192x1x4096",
++   "rel": 0.0004,
++   "ok": true,
++   "shape": [
++    [
++     8192,
++     1
++    ],
++    [
++     1,
++     4096
++    ]
++   ]
++  },
++  {
++   "case": "fp16_mm_1x8192x4096",
++   "rel": 0.000269,
++   "ok": true,
++   "shape": [
++    [
++     1,
++     8192
++    ],
++    [
++     8192,
++     4096
++    ]
++   ]
++  },
++  {
++   "case": "fp16_addmm_256x512x512",
++   "rel": 0.000406,
++   "ok": true,
++   "shape": [
++    [
++     256,
++     512
++    ],
++    [
++     512,
++     512
++    ]
++   ]
++  },
++  {
++   "case": "fp16_bmm",
++   "rel": 0.00032,
++   "ok": true
++  },
++  {
++   "case": "bf16_mm_64x64x64",
++   "rel": 0.00278,
++   "ok": true,
++   "shape": [
++    [
++     64,
++     64
++    ],
++    [
++     64,
++     64
++    ]
++   ]
++  },
++  {
++   "case": "bf16_mm_256x1024x256",
++   "rel": 0.002882,
++   "ok": true,
++   "shape": [
++    [
++     256,
++     1024
++    ],
++    [
++     1024,
++     256
++    ]
++   ]
++  },
++  {
++   "case": "bf16_mm_512x512x512",
++   "rel": 0.002269,
++   "ok": true,
++   "shape": [
++    [
++     512,
++     512
++    ],
++    [
++     512,
++     512
++    ]
++   ]
++  },
++  {
++   "case": "bf16_mm_1024x1024x1024",
++   "rel": 0.002533,
++   "ok": true,
++   "shape": [
++    [
++     1024,
++     1024
++    ],
++    [
++     1024,
++     1024
++    ]
++   ]
++  },
++  {
++   "case": "bf16_mm_2048x2048x2048",
++   "rel": 0.003154,
++   "ok": true,
++   "shape": [
++    [
++     2048,
++     2048
++    ],
++    [
++     2048,
++     2048
++    ]
++   ]
++  },
++  {
++   "case": "bf16_mm_8192x1x4096",
++   "rel": 0.003114,
++   "ok": true,
++   "shape": [
++    [
++     8192,
++     1
++    ],
++    [
++     1,
++     4096
++    ]
++   ]
++  },
++  {
++   "case": "bf16_mm_1x8192x4096",
++   "rel": 0.002337,
++   "ok": true,
++   "shape": [
++    [
++     1,
++     8192
++    ],
++    [
++     8192,
++     4096
++    ]
++   ]
++  },
++  {
++   "case": "bf16_addmm_256x512x512",
++   "rel": 0.00357,
++   "ok": true,
++   "shape": [
++    [
++     256,
++     512
++    ],
++    [
++     512,
++     512
++    ]
++   ]
++  },
++  {
++   "case": "bf16_bmm",
++   "rel": 0.002316,
++   "ok": true
++  },
++  {
++   "case": "fp32_mm_1024",
++   "rel": 2e-06,
++   "ok": true
++  }
++ ],
++ "fails": [],
++ "ok": true
++}
+\ No newline at end of file
 diff --git a/bench/results/maxctx_matrix-20261127-182153.json b/bench/results/maxctx_matrix-20261127-182153.json
 new file mode 100644
 index 0000000000000000000000000000000000000000..f91bf5462e7e375f2072b450d80a3f2135cd5d0d
@@ -19474,6 +19742,226 @@ index 0000000000000000000000000000000000000000..3e6a1fcde42f40e6ae384bc1309ad47f
 + ]
 +}
 \ No newline at end of file
+diff --git a/bench/results/thirdparty_claims.json b/bench/results/thirdparty_claims.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..e4f9164f4f4d271802c1f96f51d5a31e32ce5bfb
+--- /dev/null
++++ b/bench/results/thirdparty_claims.json
+@@ -0,0 +1,214 @@
++﻿[
++    {
++        "case":  "blaslt_matmul_f16",
++        "rc_create":  0,
++        "rc_matmul":  7,
++        "rc_descs":  [
++                         0,
++                         0,
++                         0,
++                         0
++                     ],
++        "relerr":  1.0,
++        "max_abs":  32.1283,
++        "finite":  true,
++        "status":  "FAIL"
++    },
++    {
++        "case":  "blaslt_get_version",
++        "status":  "ABORT_NO_OUTPUT",
++        "exit":  -1073740791
++    },
++    {
++        "case":  "blaslt_get_cudart_version",
++        "status":  "ABORT_NO_OUTPUT",
++        "exit":  -1073740791
++    },
++    {
++        "case":  "cudnn8_version",
++        "status":  "OK",
++        "cudnn8_version":  8907,
++        "torch_cudnn_version":  91301
++    },
++    {
++        "case":  "cudnn8_algo_query",
++        "status":  "OK",
++        "rc":  0,
++        "returned":  2,
++        "algos":  [
++                      [
++                          6,
++                          0
++                      ],
++                      [
++                          2,
++                          0
++                      ]
++                  ]
++    },
++    {
++        "case":  "cudnn8_workspace",
++        "status":  "CONFIRMED_BAD",
++        "sizes":  {
++                      "0":  {
++                                "rc":  9,
++                                "size":  0
++                            },
++                      "1":  {
++                                "rc":  9,
++                                "size":  0
++                            },
++                      "2":  {
++                                "rc":  9,
++                                "size":  0
++                            },
++                      "3":  {
++                                "rc":  9,
++                                "size":  0
++                            },
++                      "4":  {
++                                "rc":  9,
++                                "size":  0
++                            },
++                      "5":  {
++                                "rc":  9,
++                                "size":  0
++                            },
++                      "6":  {
++                                "rc":  0,
++                                "size":  0
++                            },
++                      "7":  {
++                                "rc":  0,
++                                "size":  0
++                            }
++                  }
++    },
++    {
++        "case":  "cudnn8_conv_forward",
++        "status":  "OK",
++        "rc_fwd":  0,
++        "workspace":  0
++    },
++    {
++        "case":  "cudnn8_getcudartversion",
++        "status":  "ABORT_NO_OUTPUT",
++        "exit":  -1073740791
++    },
++    {
++        "case":  "cudnn8_getmaxdeviceversion",
++        "status":  "ABORT_NO_OUTPUT",
++        "exit":  -1073740791
++    },
++    {
++        "case":  "cudnn8_getlasterrorstring",
++        "status":  "ERROR",
++        "error":  "AttributeError: function \u0027cudnnGetLastErrorString\u0027 not found"
++    },
++    {
++        "case":  "cusparse_exports",
++        "status":  "CONFIRMED_BAD",
++        "present":  {
++                        "cusparseSdense2csr":  false,
++                        "cusparseScsrmv":  false,
++                        "cusparseCreateCsr":  true,
++                        "cusparseSpMM":  true,
++                        "cusparseSetStream":  true,
++                        "cusparseXcoo2csr":  true,
++                        "cusparseScoo2csr":  false,
++                        "cusparseSpMV":  true
++                    },
++        "missing":  [
++                        "cusparseSdense2csr",
++                        "cusparseScsrmv",
++                        "cusparseScoo2csr"
++                    ]
++    },
++    {
++        "case":  "torch_csr_mm",
++        "status":  "OK",
++        "err":  0.0,
++        "shape":  [
++                      64,
++                      16
++                  ]
++    },
++    {
++        "case":  "torch_fft",
++        "status":  "OK",
++        "err":  4.76837158203125E-07
++    },
++    {
++        "case":  "torch_cudagraph",
++        "status":  "OK",
++        "graph_created":  true
++    },
++    {
++        "case":  "torch_sparse_coo_mm",
++        "status":  "OK",
++        "err":  0.0
++    },
++    {
++        "case":  "torch_linalg_solve",
++        "status":  "ERROR",
++        "error":  "RuntimeError: cusolver error: CUSOLVER_STATUS_INTERNAL_ERROR, when calling `cusolverDnSgetrf( handle, m, n, dA, ldda, static_cast\u003cfloat*\u003e(dataPtr.get()), ipiv, info)`. If you keep seeing this error, you may use `torch.backends.cuda.preferred_linalg_library()` to try linear algebra operators with other supported b"
++    },
++    {
++        "case":  "torch_linalg_inv",
++        "status":  "ERROR",
++        "error":  "RuntimeError: cusolver error: CUSOLVER_STATUS_INTERNAL_ERROR, when calling `cusolverDnSgetrf( handle, m, n, dA, ldda, static_cast\u003cfloat*\u003e(dataPtr.get()), ipiv, info)`. If you keep seeing this error, you may use `torch.backends.cuda.preferred_linalg_library()` to try linear algebra operators with other supported b"
++    },
++    {
++        "case":  "torch_sdpa_math",
++        "status":  "OK",
++        "finite":  true
++    },
++    {
++        "case":  "torch_sdpa_default",
++        "status":  "ERROR",
++        "error":  "RuntimeError: CUDA error: unspecified launch failure\nCUDA kernel errors might be asynchronously reported at some other API call, so the stacktrace below might be incorrect.\nFor debugging consider passing CUDA_LAUNCH_BLOCKING=1\nCompile with `TORCH_USE_CUDA_DSA` to enable device-side assertions.\n"
++    },
++    {
++        "case":  "torch_randint",
++        "status":  "OK",
++        "min":  0,
++        "max":  998
++    },
++    {
++        "case":  "mem_cudaMallocManaged",
++        "status":  "FAIL",
++        "rc":  801,
++        "ptr":  false
++    },
++    {
++        "case":  "mem_cudaMallocAsync",
++        "status":  "FAIL",
++        "rc":  801
++    },
++    {
++        "case":  "mem_cudaMemset2D",
++        "status":  "FAIL",
++        "rc":  801
++    },
++    {
++        "case":  "mem_cudaHostRegister",
++        "status":  "FAIL",
++        "rc":  801
++    },
++    {
++        "case":  "mem_cuMemCreate",
++        "status":  "FAIL",
++        "rc":  801
++    },
++    {
++        "case":  "mem_cuGraphCreate",
++        "status":  "FAIL",
++        "rc":  801,
++        "ptr":  false
++    },
++    {
++        "case":  "cublas_mathmode",
++        "status":  "ERROR",
++        "error":  "AttributeError: function \u0027cublasCreate\u0027 not found"
++    }
++]
 diff --git a/bench/results/vulkan_matrix-20261127-184919.json b/bench/results/vulkan_matrix-20261127-184919.json
 new file mode 100644
 index 0000000000000000000000000000000000000000..507bdc9c4b78f72d395abc05a5077171c1f8709e
