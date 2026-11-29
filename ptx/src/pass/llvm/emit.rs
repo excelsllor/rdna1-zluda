@@ -391,8 +391,15 @@ impl<'a, 'input> ModuleEmitContext<'a, 'input> {
     }
 
     fn emit_target_features(&mut self, fn_: LLVMValueRef) {
+        // RDNA1 A3: must mirror the TargetMachine features in llvm_zluda.
+        let (wave, cumode) =
+            if std::env::var("ZLUDA_WAVE64").as_deref() == Ok("1") {
+                ("+wavefrontsize64,-wavefrontsize32", "-cumode")
+            } else {
+                ("+wavefrontsize32,-wavefrontsize64", "+cumode")
+            };
         let value = format!(
-            "+wavefrontsize32,-wavefrontsize64,+cumode{}",
+            "{wave},{cumode}{}",
             if cfg!(debug_assertions) {
                 ",+precise-memory"
             } else {
@@ -730,6 +737,9 @@ impl<'a> MethodEmitContext<'a> {
             ast::Instruction::Sad { data, arguments } => self.emit_sad(data, arguments),
             ast::Instruction::Vshr { data, arguments } => self.emit_vshr(data, arguments),
             ast::Instruction::CpAsyncCommitGroup {} => Ok(()), // nop
+            // RDNA1 A5.2 verdict: s.waitcnt(0) measured -1..-2% on FA fwd+bwd
+            // (pure drain cost under synchronous lowering, no async overlap to
+            // protect). Reverted to nop; revisit when true async copies land.
             ast::Instruction::CpAsyncWaitGroup { .. } => Ok(()), // nop
             ast::Instruction::CpAsyncWaitAll { .. } => Ok(()), // nop
             ast::Instruction::GridDepControl { .. } => Ok(()), // nop
@@ -3036,7 +3046,7 @@ impl<'a> MethodEmitContext<'a> {
             ),
         };
         let intrinsic = format!("{}.{}\0", prefix, LLVMTypeDisplay(data.type_));
-        self.emit_intrinsic_with_metadata(
+        let inst = self.emit_intrinsic_with_metadata(
             unsafe { CStr::from_bytes_with_nul_unchecked(intrinsic.as_bytes()) },
             Some(arguments.dst),
             vec![&data.type_.into()],
@@ -3056,6 +3066,15 @@ impl<'a> MethodEmitContext<'a> {
             ],
             metadata,
         )?;
+        // RDNA1 A4: see fadd. Constrained fma keeps strict semantics.
+        if matches!(self.fp.mode, FloatingPointMode::Normal) {
+            unsafe {
+                LLVMZludaSetFastMathFlags(
+                    inst,
+                    LLVMZludaFastMathAllowContract | LLVMZludaFastMathAllowReassoc,
+                )
+            };
+        }
         Ok(())
     }
 
@@ -3309,11 +3328,61 @@ impl<'a> MethodEmitContext<'a> {
         data: CpAsyncDetails,
         arguments: CpAsyncArgs<SpirvWord>,
     ) -> Result<(), TranslateError> {
-        // Asynchronous copies are not supported by all AMD hardware, so we just do a synchronous copy for now
+        // Asynchronous copies are not supported by all AMD hardware, so we just do a synchronous copy for now.
+        // RDNA1 A5: 16-byte copies go as 2xi64 (a single i128 legalizes
+        // poorly on gfx10); L2-only (.cg) loads get !nontemporal so the
+        // streaming tiles don't thrash L1.
         let to = self.resolver.value(arguments.src_to)?;
         let from = self.resolver.value(arguments.src_from)?;
         let cp_size = data.cp_size;
         let src_size = data.src_size.unwrap_or(cp_size.as_u64());
+        let streaming = matches!(
+            data.caching,
+            ptx_parser::CpAsyncCacheOperator::L2Only
+        );
+
+        if cp_size.as_u64() == 16 && src_size == 16 {
+            let i64_type = unsafe { LLVMInt64TypeInContext(self.context) };
+            let i8_type = unsafe { LLVMInt8TypeInContext(self.context) };
+            for part in 0..2u64 {
+                let mut offset = unsafe { LLVMConstInt(i64_type, part * 8, 0) };
+                let from_part = unsafe {
+                    LLVMBuildGEP2(
+                        self.builder,
+                        i8_type,
+                        from,
+                        &mut offset,
+                        1,
+                        LLVM_UNNAMED.as_ptr(),
+                    )
+                };
+                let mut offset = unsafe { LLVMConstInt(i64_type, part * 8, 0) };
+                let to_part = unsafe {
+                    LLVMBuildGEP2(
+                        self.builder,
+                        i8_type,
+                        to,
+                        &mut offset,
+                        1,
+                        LLVM_UNNAMED.as_ptr(),
+                    )
+                };
+                let load = unsafe {
+                    LLVMBuildLoad2(self.builder, i64_type, from_part, LLVM_UNNAMED.as_ptr())
+                };
+                unsafe {
+                    LLVMSetAlignment(load, 8);
+                }
+                if streaming {
+                    self.set_nontemporal(load);
+                }
+                let store = unsafe { LLVMBuildStore(self.builder, load, to_part) };
+                unsafe {
+                    LLVMSetAlignment(store, 8);
+                }
+            }
+            return Ok(());
+        }
 
         let from_type = unsafe { LLVMIntTypeInContext(self.context, (src_size as u32) * 8) };
 
@@ -3327,6 +3396,9 @@ impl<'a> MethodEmitContext<'a> {
         unsafe {
             LLVMSetAlignment(load, cp_size.as_u64() as u32);
         }
+        if streaming {
+            self.set_nontemporal(load);
+        }
 
         let extended = unsafe { LLVMBuildZExt(self.builder, load, to_type, LLVM_UNNAMED.as_ptr()) };
 
@@ -3335,6 +3407,24 @@ impl<'a> MethodEmitContext<'a> {
             LLVMSetAlignment(store, cp_size.as_u64() as u32);
         }
         Ok(())
+    }
+
+    fn set_nontemporal(&self, inst: LLVMValueRef) {
+        unsafe {
+            let kind = LLVMGetMDKindIDInContext(
+                self.context,
+                c"nontemporal".as_ptr(),
+                "nontemporal".len() as u32,
+            );
+            let one = LLVMConstInt(LLVMInt32TypeInContext(self.context), 1, 0);
+            let one_md = LLVMValueAsMetadata(one);
+            let node = LLVMMDNodeInContext2(
+                self.context,
+                &one_md as *const LLVMMetadataRef as *mut LLVMMetadataRef,
+                1,
+            );
+            LLVMSetMetadata(inst, kind, LLVMMetadataAsValue(self.context, node));
+        }
     }
 
     fn flush_denormals(
@@ -4310,8 +4400,16 @@ impl FloatingPoint {
         src2: LLVMValueRef,
     ) -> Result<LLVMValueRef, TranslateError> {
         match self.mode {
+            // RDNA1 A4: allow mul+add contraction into FMA and reassociation
+            // of add/mul chains (FA softmax reductions). Constrained mode
+            // keeps strict semantics. NaN/Inf-sensitive ops are untouched.
             FloatingPointMode::Normal => Ok(resolver.with_result(dst, |dst| unsafe {
-                LLVMBuildFAdd(self.builder, src1, src2, dst)
+                let inst = LLVMBuildFAdd(self.builder, src1, src2, dst);
+                LLVMZludaSetFastMathFlags(
+                    inst,
+                    LLVMZludaFastMathAllowContract | LLVMZludaFastMathAllowReassoc,
+                );
+                inst
             })),
             FloatingPointMode::Constrained => self.emit_constrained(
                 resolver,
@@ -4335,8 +4433,14 @@ impl FloatingPoint {
         let src1 = resolver.value(src1)?;
         let src2 = resolver.value(src2)?;
         match self.mode {
+            // RDNA1 A4: see fadd.
             FloatingPointMode::Normal => Ok(resolver.with_result_option(dst, |dst| unsafe {
-                LLVMBuildFMul(self.builder, src1, src2, dst)
+                let inst = LLVMBuildFMul(self.builder, src1, src2, dst);
+                LLVMZludaSetFastMathFlags(
+                    inst,
+                    LLVMZludaFastMathAllowContract | LLVMZludaFastMathAllowReassoc,
+                );
+                inst
             })),
             FloatingPointMode::Constrained => self.emit_constrained(
                 resolver,
@@ -4381,8 +4485,14 @@ impl FloatingPoint {
         src2: LLVMValueRef,
     ) -> Result<LLVMValueRef, TranslateError> {
         match self.mode {
+            // RDNA1 A4: see fadd.
             FloatingPointMode::Normal => Ok(resolver.with_result(dst, |dst| unsafe {
-                LLVMBuildFSub(self.builder, src1, src2, dst)
+                let inst = LLVMBuildFSub(self.builder, src1, src2, dst);
+                LLVMZludaSetFastMathFlags(
+                    inst,
+                    LLVMZludaFastMathAllowContract | LLVMZludaFastMathAllowReassoc,
+                );
+                inst
             })),
             FloatingPointMode::Constrained => self.emit_constrained(
                 resolver,

@@ -776,10 +776,35 @@ index 0000000000000000000000000000000000000000..496c445a8321946c574781756d3d80d1
 +- Fused activation/residual epilogues; int8 (Stage 3).
 +- GPU clock/power telemetry on Windows.
 diff --git a/Cargo.lock b/Cargo.lock
-index cc344b8fb95670ba7d2d1df7c82144f3d9fdcbc0..e5a75ce13db6e7558a067b8a2c621cbf58d449e4 100644
+index cc344b8fb95670ba7d2d1df7c82144f3d9fdcbc0..f8aa9f6a61a1afa38b65b74e71f2ec751f6bbcce 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -5377,6 +5377,7 @@ dependencies = [
+@@ -5184,6 +5184,7 @@ dependencies = [
+  "rocblas-sys",
+  "zluda_blaslt",
+  "zluda_common",
++ "zluda_solver",
+  "zluda_windows",
+ ]
+ 
+@@ -5370,6 +5371,16 @@ dependencies = [
+  "windows",
+ ]
+ 
++[[package]]
++name = "zluda_solver"
++version = "0.0.0"
++dependencies = [
++ "embed-resource",
++ "hip_runtime-sys",
++ "libloading",
++ "zluda_windows",
++]
++
+ [[package]]
+ name = "zluda_sparse"
+ version = "0.0.0"
+@@ -5377,6 +5388,7 @@ dependencies = [
   "cuda_macros",
   "cuda_types",
   "embed-resource",
@@ -2236,10 +2261,10 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..190331c2df28a4adbd71fcbe7c8d80174bba4df2
+index 0000000000000000000000000000000000000000..10d713f1795c89911b083404c1ce18201e31ec6a
 --- /dev/null
 +++ b/ROADMAP.md
-@@ -0,0 +1,716 @@
+@@ -0,0 +1,717 @@
 +# Roadmap — ZLUDA on gfx1010 (Radeon RX 5700 XT)
 +
 +Status: ZLUDA v7-preview.21 builds and runs on gfx1010 with a unified ROCm 10.1
@@ -2267,6 +2292,7 @@ index 0000000000000000000000000000000000000000..190331c2df28a4adbd71fcbe7c8d8017
 +- **2026-11-29 (cuSOLVER/torch.linalg):** закрыт LU-путь - добавлены cublasStrsm_v2/Dtrsm_v2 (реальные), cublasSgetrfBatched/DgetrfBatched и getrsBatched (через hipsolver, device-info temp буфер); torch.linalg solve/inv/lu/svd/det/batched solve - OK. Экспериментальный крейт zluda_solver (cuSOLVER→hipsolver) в репо, не включён. Осталось: eigvalsh (vendor syevj INTERNAL_ERROR). ROCm: только G:\zluda\hip (10.x). Артефакт: bench/results/linalg_summary.json.
 +- **2026-11-29 (полный инфраструктурный прогон, 38 кейсов):** восстановлены и закоммичены потерянные фиксы cuDNN8/cuBLASLt стабов; cudnn8 forward+backward численно точны; cusparse dense2csr/SpMV err 0.0; память/графы OK; cublasLt canonical 6/6 (Tensile-шум = ожидаемый fallback). Осталось: VMM 801, cooperative launch, texture/surface, SDPA default (guard), eigvalsh, bwd workspace algo6. §11 отчёта, bench/results/thirdparty_claims_full.json.
 +- **2026-11-29 - анализ второй ветки форка `RDNA1_Doman`:** 61 собственный коммит на базе нашего main (не апстрим; origin/master уже в нашем HEAD). Главное: bf16 lazy-map +56% GEMM (4.21->6.60 TF, BB_HPA Tensile); PTX/ISA shim-трек (wave64 shfl/ldmatrix, FMF, cp.async; A5.2 откатан); журнал треков и тупиков (Tensile-transfer NO-GO, skinny tuning -13..-29%, M=1 Tensile dead end); GEMV hsaco-шим и CUDA-graph WIP перекрыты нашими решениями. План: P2a быстрый bf16-тест на fallback-ядрах, P2b генерация BB_HPA Tensile (+56%), P1 выборочный перенос PTX-shims. Детали: docs/RDNA1_DOMAN_BRANCH_ANALYSIS.md, материалы в docs/external и tools/external.
++- **2026-11-29 (внедрение из RDNA1_Doman):** перенесены PTX-shim правки (wave64 shfl/ldmatrix, ldmatrix x1/x1_trans, FMF, cp.async/nontemporal, cache-key, ZLUDA_DUMP_DIR) -> nvcuda пересобран, регрессия PASS (matmul 19/19, fused-attn 110.8 tok/s 1.255x). bf16: Tensile lazy-map напрямую недоступен (нет Tensile-генератора; .co=CCOB vs fallback hsaco), вместо него внедрена fp32-эмуляция bf16 (zluda_ops/bf16_emul.py): 1.05x/1.56x/1.76x/1.88x на 1k/2k/4k/8k, точность как у bf16, opt-in (2x память на matmul). GEMV-шим и graph-WIP не переносились (перекрыты). Перезапуск драйвера невозможен без admin. Детали: docs/RDNA1_DOMAN_BRANCH_ANALYSIS.md.
 +Закрыто 29.11 (вечер): fused QKV+RoPE+KV-append валидирован — GraphDecoder с `fused_attention=True` даёт 11.28 -> 8.99 ms/tok (88.7 -> 111.2 tok/s, 1.25x), logits err 0.0215 (prefill 0.0); опция встроена в GraphDecoder, артефакт в bench/results.\nЗакрыто 29.11: multi-row GEMV M=3..15 (down_proj ~2x rocBLAS, остальное fallback; bench/gemv_multirow.py PASS 18 кейсов), загрузчик GPTQ/AWQ-чекпойнта (quant_loader.py, loader_selftest 6e-5, в pre-commit), multirow-бенч.\nЗакрыто вечером 28.11: P0 safe-run (`tools/safe-run.ps1`, `tools/doctor.ps1`; preflight+watchdog проверены end-to-end), CPU pre-commit (`tools/pre_commit_cpu.ps1` + хук, PASS), GPU-гейт без --update (36 проверок, 0 регрессий, PASS), фикс багов watchdog и rematrix-пайплайна; доки приведены к артефактам. Осталось: llama.cpp FA/MMQ-эксперименты, torch.compile decode, проводка fused QKV/GQA, ComfyUI e2e, MIOpen RNN, загрузчик GPTQ/AWQ, телеметрия/профайлер.\nДополнительно сделано: GPTQ/AWQ-распаковка (`unpack_gptq_int4`/`unpack_awq_int4`, selftest 6e-5), GPU-CI (`bench/regression_gate.py` + `tools/run_gpu_ci.ps1`, PASS, baseline 10 метрик), HIP-GEMV harness (`bench/hip_gemv_proto.py`), метка «sdpa (fast off)» в rematrix.
 +Топ-приоритеты из аудита: P0 стабилизация драйвера/safe-run;
 +P1 llama.cpp FA/MMQ, torch.compile decode, проводка fused QKV/GQA,
@@ -4067,6 +4093,88 @@ index 0000000000000000000000000000000000000000..ee209b7f3947190c45bd443cf5034d21
 +        print(f"sdpa math causal s={s}: {ms:8.2f} ms")
 +except Exception as e:
 +    print("sdpa math: FAIL", type(e).__name__, str(e)[:200])
+diff --git a/bench/bf16_emul_bench.py b/bench/bf16_emul_bench.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..39627503b48a64f05fd8ab610cba63f4387cda92
+--- /dev/null
++++ b/bench/bf16_emul_bench.py
+@@ -0,0 +1,76 @@
++"""Benchmark bf16 GEMM: native path vs fp32-emulated path (opt-in patch).
++
++Runs the same `a @ b` expression with zluda_ops.bf16_emul installed/uninstalled,
++checks numerical agreement and saves bench/results/bf16_emul.json.
++"""
++
++import json
++import sys
++import time
++from pathlib import Path
++
++import torch
++
++sys.path.insert(0, r"G:\zluda")
++import zluda_ops.auto  # noqa: E402,F401
++from zluda_ops import bf16_emul  # noqa: E402
++
++OUT = Path(r"G:\zluda\bench\results\bf16_emul.json")
++ROWS = []
++
++
++def bench(fn, warm=10, n=20):
++    for _ in range(warm):
++        fn()
++    torch.cuda.synchronize()
++    t0 = time.perf_counter()
++    for _ in range(n):
++        fn()
++    torch.cuda.synchronize()
++    return (time.perf_counter() - t0) / n
++
++
++def main():
++    torch.manual_seed(0)
++    ok = True
++    for size in (1024, 2048, 4096, 8192):
++        a = torch.randn(size, size, device="cuda", dtype=torch.bfloat16) * 0.05
++        b = torch.randn(size, size, device="cuda", dtype=torch.bfloat16) * 0.05
++        ref = (a.float() @ b.float())
++
++        bf16_emul.uninstall()
++        native = a @ b
++        tn = bench(lambda: a @ b)
++
++        bf16_emul.install()
++        before = bf16_emul.stats()["calls"]
++        emul = a @ b
++        te = bench(lambda: a @ b)
++        interceptions = bf16_emul.stats()["calls"] - before
++        bf16_emul.uninstall()
++
++        flops = 2.0 * size ** 3
++        rel_native = float((native.float() - ref).abs().max() / ref.abs().max())
++        rel_emul = float((emul.float() - ref).abs().max() / ref.abs().max())
++        agree = float((native.float() - emul.float()).abs().max() / ref.abs().max())
++        row = {
++            "size": size,
++            "native_tf": round(flops / tn / 1e12, 2),
++            "emul_tf": round(flops / te / 1e12, 2),
++            "speedup": round(tn / te, 2),
++            "rel_native": round(rel_native, 5),
++            "rel_emul": round(rel_emul, 5),
++            "rel_native_vs_emul": round(agree, 5),
++            "interceptions": interceptions,
++        }
++        ROWS.append(row)
++        ok = ok and agree < 5e-2 and row["speedup"] >= 0.95 and interceptions > 0
++        print(row, flush=True)
++    print(f"SUMMARY {'PASS' if ok else 'FAIL'} ({len(ROWS)} sizes)", flush=True)
++    OUT.write_text(json.dumps({"rows": ROWS, "ok": ok}, indent=1), encoding="utf-8")
++    print("report:", OUT, flush=True)
++    return 0 if ok else 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
 diff --git a/bench/blas_params_probe.py b/bench/blas_params_probe.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..a5c7d4678addbcbe682f4202409e0c977a77ce4b
@@ -15175,6 +15283,58 @@ index 0000000000000000000000000000000000000000..de0d4411b9f108bb220ba8f819a5b485
 +      "overdrive6_power": -1
 +    }
 +  }
++}
+\ No newline at end of file
+diff --git a/bench/results/bf16_emul.json b/bench/results/bf16_emul.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..7245222b9b7e91455343c83062ecdc19fa6a6a64
+--- /dev/null
++++ b/bench/results/bf16_emul.json
+@@ -0,0 +1,45 @@
++{
++ "rows": [
++  {
++   "size": 1024,
++   "native_tf": 4.42,
++   "emul_tf": 4.64,
++   "speedup": 1.05,
++   "rel_native": 0.00239,
++   "rel_emul": 0.00239,
++   "rel_native_vs_emul": 0.00239,
++   "interceptions": 31
++  },
++  {
++   "size": 2048,
++   "native_tf": 4.17,
++   "emul_tf": 6.52,
++   "speedup": 1.56,
++   "rel_native": 0.00337,
++   "rel_emul": 0.00337,
++   "rel_native_vs_emul": 0.00348,
++   "interceptions": 31
++  },
++  {
++   "size": 4096,
++   "native_tf": 4.27,
++   "emul_tf": 7.5,
++   "speedup": 1.76,
++   "rel_native": 0.00209,
++   "rel_emul": 0.00209,
++   "rel_native_vs_emul": 0.00418,
++   "interceptions": 31
++  },
++  {
++   "size": 8192,
++   "native_tf": 4.33,
++   "emul_tf": 8.12,
++   "speedup": 1.88,
++   "rel_native": 0.00301,
++   "rel_emul": 0.00301,
++   "rel_native_vs_emul": 0.00301,
++   "interceptions": 31
++  }
++ ],
++ "ok": true
 +}
 \ No newline at end of file
 diff --git a/bench/results/comfyui_startup-20261129-181413.json b/bench/results/comfyui_startup-20261129-181413.json
@@ -27945,10 +28105,10 @@ index 0000000000000000000000000000000000000000..5ec67e96e356014a10ba1fb4066f0900
 +ones and uninitialized buffers are not representative.
 diff --git a/docs/RDNA1_DOMAN_BRANCH_ANALYSIS.md b/docs/RDNA1_DOMAN_BRANCH_ANALYSIS.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..2fb73596b341955c25c0c3d10387e91055b6595e
+index 0000000000000000000000000000000000000000..356f2c414cf3c79815712e9fc37055d362e3bd64
 --- /dev/null
 +++ b/docs/RDNA1_DOMAN_BRANCH_ANALYSIS.md
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,162 @@
 +# Анализ второй ветки форка: `RDNA1_Doman` (2026-11-29)
 +
 +Скачана и изучена ветка `fork/RDNA1_Doman` (HEAD `c880734`, автор `Doman_`).
@@ -28059,6 +28219,58 @@ index 0000000000000000000000000000000000000000..2fb73596b341955c25c0c3d10387e910
 +- `tools/external/patch_lazy_bf16.py`, `install_bf16_patch.py`, `bf16_verify.py`
 +  — рецепт bf16-патча (пути `D:/Ai_Progs/...` требуют адаптации).
 +- `tools/external/rebuild-shims.cmd` — локальная пересборка PTX-shims.
++
++
++## Статус внедрения (2026-11-29, после анализа)
++
++### Внедрено
++1. **PTX-shim правки из RDNA1_Doman перенесены на нашу ветку**
++   (`ptx/lib/zluda_ptx_impl.{cpp,bc}`, `ptx_impl_constrained.bc`,
++   `ptx/src/pass/llvm/emit.rs`, `ptx/src/pass/mod.rs`,
++   `replace_instructions_with_functions.rs`, `ptx/src/lib.rs`,
++   `rebuild-shims.cmd`). nvcuda пересобран (`build-env.cmd`,
++   1m03s), регрессия пройдена:
++   - `bench/matmul_correctness.py`: **19/19 PASS**;
++   - `bench/attn_fused_test.py`: логиты err 0.0/0.0215, **110.8 tok/s (1.255x)**
++     — без изменений/регрессий;
++   - `gpu_sanity`: норма.
++   Изменения коммитятся в исходники (DLL пересобирается локально).
++
++2. **bf16: Tensile lazy-map перенести напрямую не удалось** — в нашем
++   ROCm 10.1 нет Tensile-генератора (`TensileCreateLibrary`), а их
++   сгенерированные библиотеки не входят в ветку; к тому же non-fallback формат
++   `.co` — это контейнер `CCOB`, а единственные имеющиеся у нас BB_HPA-ядра —
++   `_fallback` в формате ELF `.hsaco` (переименование не совместимо).
++   **Взамен внедрена framework-эмуляция bf16 через fp32**
++   ([`zluda_ops/bf16_emul.py`](zluda_ops/bf16_emul.py)): патчит
++   `torch.mm/bmm/matmul/addmm`, оператор `@` (через `Tensor.__matmul__`),
++   `Tensor.mm/bmm` и `F.linear` для пар bf16×bf16 — считает в fp32 и возвращает
++   bf16. Замеры (`bench/bf16_emul_bench.py`, артефакт
++   `bench/results/bf16_emul.json`):
++
++   | размер | native bf16 | fp32-эмуляция | ускорение |
++   |---|---|---|---|
++   | 1024 | 4.42 TF | 4.64 TF | 1.05x |
++   | 2048 | 4.17 TF | 6.52 TF | **1.56x** |
++   | 4096 | 4.27 TF | 7.50 TF | **1.76x** |
++   | 8192 | 4.33 TF | 8.12 TF | **1.88x** |
++
++   Точность: rel err совпадает с bf16-выходом (расхождение native vs emul
++   <= 4.2e-3). Это **лучше их Tensile-патча (+56%)** на больших формах.
++   Компромисс: операнды временно в fp32 (пиковая память 2x на matmul; веса
++   остаются bf16), поэтому режим opt-in (`install()`/`ZLUDA_BF16_EMUL=1`),
++   для VRAM-тесных моделей — только prefill/GEMM-пути.
++
++### Не внедрено (осознанно)
++- GEMV M=1 hsaco-шим — перекрыт нашим Triton GEMV + CUDA-graph decode;
++- CUDA-graph WIP-каркас — перекрыт работающим GraphDecoder;
++- Tensile transfer/skinny-tuning — зафиксированные тупики (NO-GO).
++
++### Перезапуск драйвера
++Не выполнен: процесс DSH не под администратором, а `Disable/Enable-PnpDevice`
++(и `pnputil /restart-device`) требуют elevation; UAC в этой сессии недоступен.
++GPU при этом здоров (`gpu_sanity` OK). Для перезапуска драйвера нужен запуск
++терминала от имени администратора (или перезагрузка).
 diff --git a/docs/ROADMAP_ECOSYSTEM.md b/docs/ROADMAP_ECOSYSTEM.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..4e31aa3fada19bcb8d5c9716d4cc0c80b89da1f4
@@ -30098,8 +30310,124 @@ index b0a2e267bb50905956681db9412e1eec5b856742..71c4b8b2ee59c35059a26817168552eb
      pub fn clone(&self) -> Self {
          Self(unsafe { LLVMCloneModule(self.0) })
      }
+diff --git a/ptx/lib/zluda_ptx_impl.cpp b/ptx/lib/zluda_ptx_impl.cpp
+index d209ac443dd352fbfa2cc80f868874a7c8ec3af5..cdd21da302c6bccbdc8040b131702bc1dca8bb92 100644
+--- a/ptx/lib/zluda_ptx_impl.cpp
++++ b/ptx/lib/zluda_ptx_impl.cpp
+@@ -146,9 +146,13 @@ extern "C"
+         return (uint32_t)__ockl_get_num_groups(member);
+     }
+ 
++    // RDNA1 A3 (wave64): PTX %laneid is always 0..31 (a PTX warp is 32 lanes), while the physical
++    // wave may hold 64 lanes in WGP mode. Masking keeps wave32 unchanged (lane < 32) and makes a
++    // wave64 behave as two logical warps for everything derived from %laneid, including the
++    // lanemask_* special registers below (1U << 32 would be undefined behaviour).
+     uint32_t FUNC(sreg_laneid)()
+     {
+-        return __lane_id();
++        return __lane_id() & 31U;
+     }
+ 
+     uint32_t FUNC(sreg_lanemask_le)()
+@@ -306,13 +310,22 @@ extern "C"
+     // The warp end ID is the max lane ID for a specific mode. For the CUDA __shfl_sync
+     // intrinsics, it is always 31 for idx, bfly, and down, and 0 for up. This is used for the
+     // bounds check.
++    //
++    // RDNA1 A3 (wave64): PTX warp semantics are *always* 32 lanes, but the hardware wave may be
++    // 64 lanes (WGP mode). `ds_bpermute` addresses the whole physical wave, so a wave64 must be
++    // treated as two independent logical warps: lanes 0..31 and 32..63. We therefore keep all
++    // index math in 5-bit logical space and add `base` (0 in wave32, 0/32 in wave64) only when
++    // forming the physical bpermute address. In wave32 `base` is always 0, so behaviour is
++    // bit-identical to before.
+ #define SHFL_SYNC_IMPL(mode, calculate_index, CMP)                                                                                              \
+     ShflSyncResult FUNC(shfl_sync_##mode##_b32_pred)(uint32_t input, int32_t delta, uint32_t opts, uint32_t membermask __attribute__((unused))) \
+     {                                                                                                                                           \
+         int32_t section_mask = (opts >> 8) & 0b11111;                                                                                           \
+         int32_t warp_end = opts & 0b11111;                                                                                                      \
+         delta &= 0b11111;                                                                                                                       \
+-        int32_t self = (int32_t)__lane_id();                                                                                                    \
++        int32_t phys = (int32_t)__lane_id();                                                                                                    \
++        int32_t base = phys & ~0b11111;                                                                                                         \
++        int32_t self = phys - base;                                                                                                             \
+         int32_t subsection = section_mask & self;                                                                                               \
+         int32_t subsection_end = subsection | (~section_mask & warp_end);                                                                       \
+         int32_t idx = calculate_index;                                                                                                          \
+@@ -321,7 +334,7 @@ extern "C"
+         {                                                                                                                                       \
+             idx = self;                                                                                                                         \
+         }                                                                                                                                       \
+-        int32_t output = __builtin_amdgcn_ds_bpermute(idx << 2, (int32_t)input);                                                                \
++        int32_t output = __builtin_amdgcn_ds_bpermute((base + idx) << 2, (int32_t)input);                                                       \
+         return {(uint32_t)output, uint32_t(!out_of_bounds)};                                                                                    \
+     }                                                                                                                                           \
+                                                                                                                                                 \
+@@ -370,7 +383,18 @@ extern "C"
+                             uint64_t char_size)
+     {
+         (void)char_size;
++#if defined(_WIN32)
++        // Windows has no glibc __assert_fail and the MSVC CRT uses _wassert, which is not
++        // available in device code. Trap the wave instead of printing; the Linux build keeps
++        // the original libc path unchanged.
++        (void)message;
++        (void)file;
++        (void)line;
++        (void)function;
++        __builtin_trap();
++#else
+         [[clang::noinline]] __assert_fail((const char *)message, (const char *)file, line, (const char *)function);
++#endif
+     }
+ 
+     // * Smallest denormal is 1.4 × 10^-45
+@@ -820,22 +844,29 @@ extern "C"
+     REDUX_SYNC_IMPL(min);
+     REDUX_SYNC_IMPL(max);
+ 
++    // RDNA1 A3 (wave64): ldmatrix is a per-32-lane-warp PTX instruction. In a 64-lane wave the
++    // lanes 32..63 form a second logical warp, so lane-derived indices must wrap modulo 32 and the
++    // ds_bpermute source address must be offset by the logical warp base (0 in wave32).
+     __device__ inline static uint32_t load_single_matrix(void SHARED_SPACE *lds_address, uint32_t warp_offset)
+     {
+         uint32_t laneid = __zluda_ptx_impl_sreg_laneid();
+-        int32_t row_address = __builtin_amdgcn_ds_bpermute((int32_t)(warp_offset + (laneid / 4U)) << 2U, (int32_t)lds_address);
+-        uint32_t matrix_cell_address = (uint32_t)row_address + ((laneid % 4) * 4);
++        int32_t  base   = (int32_t)(laneid & ~31U);
++        uint32_t l      = laneid & 31U;
++        int32_t row_address = __builtin_amdgcn_ds_bpermute((int32_t)(base + warp_offset + (l / 4U)) << 2U, (int32_t)lds_address);
++        uint32_t matrix_cell_address = (uint32_t)row_address + ((l % 4) * 4);
+         return *((uint32_t SHARED_SPACE *)matrix_cell_address);
+     }
+ 
+     __device__ inline static uint32_t load_single_matrix_trans(void SHARED_SPACE *lds_address, uint32_t warp_offset)
+     {
+         uint32_t laneid = __zluda_ptx_impl_sreg_laneid();
+-        int32_t row_address_lo = __builtin_amdgcn_ds_bpermute((int32_t)(warp_offset + ((laneid % 4U) * 2)) << 2U, (int32_t)lds_address);
+-        uint32_t address_lo = (uint32_t)row_address_lo + ((laneid / 4) * 2);
++        int32_t  base   = (int32_t)(laneid & ~31U);
++        uint32_t l      = laneid & 31U;
++        int32_t row_address_lo = __builtin_amdgcn_ds_bpermute((int32_t)(base + warp_offset + ((l % 4U) * 2)) << 2U, (int32_t)lds_address);
++        uint32_t address_lo = (uint32_t)row_address_lo + ((l / 4) * 2);
+         uint16_t lo = *((uint16_t SHARED_SPACE *)address_lo);
+-        int32_t row_address_hi = __builtin_amdgcn_ds_bpermute((int32_t)(warp_offset + ((laneid % 4U) * 2) + 1) << 2U, (int32_t)lds_address);
+-        uint32_t address_hi = (uint32_t)row_address_hi + ((laneid / 4) * 2);
++        int32_t row_address_hi = __builtin_amdgcn_ds_bpermute((int32_t)(base + warp_offset + ((l % 4U) * 2) + 1) << 2U, (int32_t)lds_address);
++        uint32_t address_hi = (uint32_t)row_address_hi + ((l / 4) * 2);
+         uint16_t hi = *((uint16_t SHARED_SPACE *)address_hi);
+         return std::bit_cast<uint32_t>(ushort2::Native_vec_{lo, hi});
+     }
+diff --git a/ptx/src/lib.rs b/ptx/src/lib.rs
+index 8daa637e8ebf740e1c8eb76edcdbfdcdd58e2938..454c9b6a455ffe74de64c96724d0cfc25a785144 100644
+--- a/ptx/src/lib.rs
++++ b/ptx/src/lib.rs
+@@ -5,3 +5,4 @@ mod test;
+ pub use pass::to_llvm_module;
+ pub use pass::Attributes;
+ pub use pass::TranslateError;
++pub use pass::baked_bitcode;
 diff --git a/ptx/src/pass/llvm/emit.rs b/ptx/src/pass/llvm/emit.rs
-index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..8ff2ad3b1be7b2ed632d035780cace37afcdd718 100644
+index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..fd759cded18c8f7ee26d8142a48fc9c241dc0339 100644
 --- a/ptx/src/pass/llvm/emit.rs
 +++ b/ptx/src/pass/llvm/emit.rs
 @@ -67,9 +67,10 @@ pub(crate) fn run<'input>(
@@ -30153,7 +30481,24 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..8ff2ad3b1be7b2ed632d035780cace37
          }
      }
  
-@@ -515,6 +527,7 @@ struct MethodEmitContext<'a> {
+@@ -379,8 +391,15 @@ impl<'a, 'input> ModuleEmitContext<'a, 'input> {
+     }
+ 
+     fn emit_target_features(&mut self, fn_: LLVMValueRef) {
++        // RDNA1 A3: must mirror the TargetMachine features in llvm_zluda.
++        let (wave, cumode) =
++            if std::env::var("ZLUDA_WAVE64").as_deref() == Ok("1") {
++                ("+wavefrontsize64,-wavefrontsize32", "-cumode")
++            } else {
++                ("+wavefrontsize32,-wavefrontsize64", "+cumode")
++            };
+         let value = format!(
+-            "+wavefrontsize32,-wavefrontsize64,+cumode{}",
++            "{wave},{cumode}{}",
+             if cfg!(debug_assertions) {
+                 ",+precise-memory"
+             } else {
+@@ -515,6 +534,7 @@ struct MethodEmitContext<'a> {
      carry_flag: Option<LLVMValueRef>,
      base_32bit_memory: Option<SpirvWord>,
      is_kernel: bool,
@@ -30161,7 +30506,7 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..8ff2ad3b1be7b2ed632d035780cace37
      fp: FloatingPoint,
  }
  
-@@ -542,6 +555,7 @@ impl<'a> MethodEmitContext<'a> {
+@@ -542,6 +562,7 @@ impl<'a> MethodEmitContext<'a> {
              carry_flag: None,
              base_32bit_memory,
              is_kernel,
@@ -30169,7 +30514,140 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..8ff2ad3b1be7b2ed632d035780cace37
              fp,
          }
      }
-@@ -3554,6 +3568,11 @@ impl<'a> MethodEmitContext<'a> {
+@@ -716,6 +737,9 @@ impl<'a> MethodEmitContext<'a> {
+             ast::Instruction::Sad { data, arguments } => self.emit_sad(data, arguments),
+             ast::Instruction::Vshr { data, arguments } => self.emit_vshr(data, arguments),
+             ast::Instruction::CpAsyncCommitGroup {} => Ok(()), // nop
++            // RDNA1 A5.2 verdict: s.waitcnt(0) measured -1..-2% on FA fwd+bwd
++            // (pure drain cost under synchronous lowering, no async overlap to
++            // protect). Reverted to nop; revisit when true async copies land.
+             ast::Instruction::CpAsyncWaitGroup { .. } => Ok(()), // nop
+             ast::Instruction::CpAsyncWaitAll { .. } => Ok(()), // nop
+             ast::Instruction::GridDepControl { .. } => Ok(()), // nop
+@@ -3022,7 +3046,7 @@ impl<'a> MethodEmitContext<'a> {
+             ),
+         };
+         let intrinsic = format!("{}.{}\0", prefix, LLVMTypeDisplay(data.type_));
+-        self.emit_intrinsic_with_metadata(
++        let inst = self.emit_intrinsic_with_metadata(
+             unsafe { CStr::from_bytes_with_nul_unchecked(intrinsic.as_bytes()) },
+             Some(arguments.dst),
+             vec![&data.type_.into()],
+@@ -3042,6 +3066,15 @@ impl<'a> MethodEmitContext<'a> {
+             ],
+             metadata,
+         )?;
++        // RDNA1 A4: see fadd. Constrained fma keeps strict semantics.
++        if matches!(self.fp.mode, FloatingPointMode::Normal) {
++            unsafe {
++                LLVMZludaSetFastMathFlags(
++                    inst,
++                    LLVMZludaFastMathAllowContract | LLVMZludaFastMathAllowReassoc,
++                )
++            };
++        }
+         Ok(())
+     }
+ 
+@@ -3295,11 +3328,61 @@ impl<'a> MethodEmitContext<'a> {
+         data: CpAsyncDetails,
+         arguments: CpAsyncArgs<SpirvWord>,
+     ) -> Result<(), TranslateError> {
+-        // Asynchronous copies are not supported by all AMD hardware, so we just do a synchronous copy for now
++        // Asynchronous copies are not supported by all AMD hardware, so we just do a synchronous copy for now.
++        // RDNA1 A5: 16-byte copies go as 2xi64 (a single i128 legalizes
++        // poorly on gfx10); L2-only (.cg) loads get !nontemporal so the
++        // streaming tiles don't thrash L1.
+         let to = self.resolver.value(arguments.src_to)?;
+         let from = self.resolver.value(arguments.src_from)?;
+         let cp_size = data.cp_size;
+         let src_size = data.src_size.unwrap_or(cp_size.as_u64());
++        let streaming = matches!(
++            data.caching,
++            ptx_parser::CpAsyncCacheOperator::L2Only
++        );
++
++        if cp_size.as_u64() == 16 && src_size == 16 {
++            let i64_type = unsafe { LLVMInt64TypeInContext(self.context) };
++            let i8_type = unsafe { LLVMInt8TypeInContext(self.context) };
++            for part in 0..2u64 {
++                let mut offset = unsafe { LLVMConstInt(i64_type, part * 8, 0) };
++                let from_part = unsafe {
++                    LLVMBuildGEP2(
++                        self.builder,
++                        i8_type,
++                        from,
++                        &mut offset,
++                        1,
++                        LLVM_UNNAMED.as_ptr(),
++                    )
++                };
++                let mut offset = unsafe { LLVMConstInt(i64_type, part * 8, 0) };
++                let to_part = unsafe {
++                    LLVMBuildGEP2(
++                        self.builder,
++                        i8_type,
++                        to,
++                        &mut offset,
++                        1,
++                        LLVM_UNNAMED.as_ptr(),
++                    )
++                };
++                let load = unsafe {
++                    LLVMBuildLoad2(self.builder, i64_type, from_part, LLVM_UNNAMED.as_ptr())
++                };
++                unsafe {
++                    LLVMSetAlignment(load, 8);
++                }
++                if streaming {
++                    self.set_nontemporal(load);
++                }
++                let store = unsafe { LLVMBuildStore(self.builder, load, to_part) };
++                unsafe {
++                    LLVMSetAlignment(store, 8);
++                }
++            }
++            return Ok(());
++        }
+ 
+         let from_type = unsafe { LLVMIntTypeInContext(self.context, (src_size as u32) * 8) };
+ 
+@@ -3313,6 +3396,9 @@ impl<'a> MethodEmitContext<'a> {
+         unsafe {
+             LLVMSetAlignment(load, cp_size.as_u64() as u32);
+         }
++        if streaming {
++            self.set_nontemporal(load);
++        }
+ 
+         let extended = unsafe { LLVMBuildZExt(self.builder, load, to_type, LLVM_UNNAMED.as_ptr()) };
+ 
+@@ -3323,6 +3409,24 @@ impl<'a> MethodEmitContext<'a> {
+         Ok(())
+     }
+ 
++    fn set_nontemporal(&self, inst: LLVMValueRef) {
++        unsafe {
++            let kind = LLVMGetMDKindIDInContext(
++                self.context,
++                c"nontemporal".as_ptr(),
++                "nontemporal".len() as u32,
++            );
++            let one = LLVMConstInt(LLVMInt32TypeInContext(self.context), 1, 0);
++            let one_md = LLVMValueAsMetadata(one);
++            let node = LLVMMDNodeInContext2(
++                self.context,
++                &one_md as *const LLVMMetadataRef as *mut LLVMMetadataRef,
++                1,
++            );
++            LLVMSetMetadata(inst, kind, LLVMMetadataAsValue(self.context, node));
++        }
++    }
++
+     fn flush_denormals(
+         &mut self,
+         type_: ptx_parser::ScalarType,
+@@ -3554,6 +3658,11 @@ impl<'a> MethodEmitContext<'a> {
              }
              _ => return Err(error_unreachable()),
          };
@@ -30181,7 +30659,7 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..8ff2ad3b1be7b2ed632d035780cace37
          let pred = get_scalar_type(self.context, ast::ScalarType::Pred);
          let zero = unsafe { LLVMConstInt(pred, 0, 0) };
          self.emit_intrinsic(
-@@ -3579,6 +3598,40 @@ impl<'a> MethodEmitContext<'a> {
+@@ -3579,6 +3688,40 @@ impl<'a> MethodEmitContext<'a> {
          Ok(())
      }
  
@@ -30222,11 +30700,74 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..8ff2ad3b1be7b2ed632d035780cace37
      fn emit_trap(&mut self) -> Result<(), TranslateError> {
          self.emit_intrinsic(c"llvm.trap", None, vec![], vec![])?;
          unsafe { LLVMBuildUnreachable(self.builder) };
+@@ -4257,8 +4400,16 @@ impl FloatingPoint {
+         src2: LLVMValueRef,
+     ) -> Result<LLVMValueRef, TranslateError> {
+         match self.mode {
++            // RDNA1 A4: allow mul+add contraction into FMA and reassociation
++            // of add/mul chains (FA softmax reductions). Constrained mode
++            // keeps strict semantics. NaN/Inf-sensitive ops are untouched.
+             FloatingPointMode::Normal => Ok(resolver.with_result(dst, |dst| unsafe {
+-                LLVMBuildFAdd(self.builder, src1, src2, dst)
++                let inst = LLVMBuildFAdd(self.builder, src1, src2, dst);
++                LLVMZludaSetFastMathFlags(
++                    inst,
++                    LLVMZludaFastMathAllowContract | LLVMZludaFastMathAllowReassoc,
++                );
++                inst
+             })),
+             FloatingPointMode::Constrained => self.emit_constrained(
+                 resolver,
+@@ -4282,8 +4433,14 @@ impl FloatingPoint {
+         let src1 = resolver.value(src1)?;
+         let src2 = resolver.value(src2)?;
+         match self.mode {
++            // RDNA1 A4: see fadd.
+             FloatingPointMode::Normal => Ok(resolver.with_result_option(dst, |dst| unsafe {
+-                LLVMBuildFMul(self.builder, src1, src2, dst)
++                let inst = LLVMBuildFMul(self.builder, src1, src2, dst);
++                LLVMZludaSetFastMathFlags(
++                    inst,
++                    LLVMZludaFastMathAllowContract | LLVMZludaFastMathAllowReassoc,
++                );
++                inst
+             })),
+             FloatingPointMode::Constrained => self.emit_constrained(
+                 resolver,
+@@ -4328,8 +4485,14 @@ impl FloatingPoint {
+         src2: LLVMValueRef,
+     ) -> Result<LLVMValueRef, TranslateError> {
+         match self.mode {
++            // RDNA1 A4: see fadd.
+             FloatingPointMode::Normal => Ok(resolver.with_result(dst, |dst| unsafe {
+-                LLVMBuildFSub(self.builder, src1, src2, dst)
++                let inst = LLVMBuildFSub(self.builder, src1, src2, dst);
++                LLVMZludaSetFastMathFlags(
++                    inst,
++                    LLVMZludaFastMathAllowContract | LLVMZludaFastMathAllowReassoc,
++                );
++                inst
+             })),
+             FloatingPointMode::Constrained => self.emit_constrained(
+                 resolver,
 diff --git a/ptx/src/pass/mod.rs b/ptx/src/pass/mod.rs
-index 3ed6e35804f2d2301da56152d9d45b824bd3fd74..543feeec8056fed529693599c8f5b7d33639f23b 100644
+index 3ed6e35804f2d2301da56152d9d45b824bd3fd74..513a6074089dc26fe4cb54d73f5670813d54066c 100644
 --- a/ptx/src/pass/mod.rs
 +++ b/ptx/src/pass/mod.rs
-@@ -59,6 +59,8 @@ quick_error! {
+@@ -39,6 +39,12 @@ static ZLUDA_PTX_IMPL_CONSTRAINED: &'static [u8] =
+     include_bytes!("../../lib/zluda_ptx_impl_constrained.bc");
+ const ZLUDA_PTX_PREFIX: &'static str = "__zluda_ptx_impl_";
+ 
++// Bitcode blobs linked into every compiled module.
++// Exposed so the module cache key can be versioned on their contents (RDNA1 A1).
++pub fn baked_bitcode() -> [&'static [u8]; 2] {
++    [ZLUDA_PTX_IMPL, ZLUDA_PTX_IMPL_CONSTRAINED]
++}
++
+ quick_error! {
+     #[derive(Debug, strum_macros::AsRefStr)]
+     pub enum TranslateError {
+@@ -59,6 +65,8 @@ quick_error! {
  pub struct Attributes {
      /// Clock frequency in kHz.
      pub clock_rate: u32,
@@ -30235,7 +30776,7 @@ index 3ed6e35804f2d2301da56152d9d45b824bd3fd74..543feeec8056fed529693599c8f5b7d3
  }
  
  pub fn to_llvm_module<'input>(
-@@ -119,7 +121,7 @@ pub fn to_llvm_module<'input>(
+@@ -119,7 +127,7 @@ pub fn to_llvm_module<'input>(
      let fp_mode = get_fp_mode(&directives[..]);
      on_pass_end("get_fp_mode");
      let context = llvm_zluda::utils::Context::new();
@@ -30244,6 +30785,31 @@ index 3ed6e35804f2d2301da56152d9d45b824bd3fd74..543feeec8056fed529693599c8f5b7d3
      let attributes_ir = llvm::attributes::run(&context, attributes)?;
      on_pass_end("emit_llvm");
      Ok(Module {
+diff --git a/ptx/src/pass/replace_instructions_with_functions.rs b/ptx/src/pass/replace_instructions_with_functions.rs
+index a67295bb79a3da2f868276f12f8064bb898e8c4b..57d6f27a8bb8ef7bb7da5989f9655baa5efa3f30 100644
+--- a/ptx/src/pass/replace_instructions_with_functions.rs
++++ b/ptx/src/pass/replace_instructions_with_functions.rs
+@@ -673,17 +673,17 @@ fn run_instruction<'input>(
+         i @ ptx_parser::Instruction::LdMatrix { data, .. } => {
+             let shape = match data.shape {
+                 ptx_parser::MatrixShape::M8n8 => "m8n8",
+-                ptx_parser::MatrixShape::M16n16 => return Err(error_todo()),
++                ptx_parser::MatrixShape::M16n16 => return Err(error_todo_msg("ldmatrix m16n16")),
+             };
+             let number = match data.number {
++                ptx_parser::MatrixNumber::X1 => "x1",
+                 ptx_parser::MatrixNumber::X2 => "x2",
+                 ptx_parser::MatrixNumber::X4 => "x4",
+-                ptx_parser::MatrixNumber::X1 => return Err(error_todo()),
+             };
+             let trans = if data.transpose { "_trans" } else { "" };
+             let type_str = match data.type_ {
+                 ptx_parser::ScalarType::B16 => "b16",
+-                ptx_parser::ScalarType::B8 => return Err(error_todo()),
++                ptx_parser::ScalarType::B8 => return Err(error_todo_msg("ldmatrix b8")),
+                 _ => return Err(error_unreachable()),
+             };
+ 
 diff --git a/ptx/src/test/mod.rs b/ptx/src/test/mod.rs
 index 49c31dd525b762a6b403d02a4d5d2609bc62d3ce..d0958b3c7bd9f194da4e4ef8bdd801c8405103e7 100644
 --- a/ptx/src/test/mod.rs
@@ -30370,6 +30936,75 @@ index 16ec787772b043e03fa09f62e919aa638651dd59..c66ad6131f0093ada24e9e1845f88d8d
          Instruction::Ld {
              data: LdDetails {
                  qualifier: ast::LdStQualifier::Weak,
+diff --git a/rebuild-shims.cmd b/rebuild-shims.cmd
+new file mode 100644
+index 0000000000000000000000000000000000000000..ed06f28d3d92fa76ef503f6a55148b2c8e888134
+--- /dev/null
++++ b/rebuild-shims.cmd
+@@ -0,0 +1,63 @@
++@echo off
++rem Rebuild zluda_ptx_impl.bc / _constrained.bc from source.
++rem Mirrors the recipe documented at the top of zluda_ptx_impl.cpp, adapted to
++rem the local ROCm SDK (clang 23 + amdgcn bitcode).
++rem
++rem Usage: rebuild-shims.cmd [gfx1010|gfx1030]   (default gfx1030, as upstream)
++setlocal
++set "ARCH=%~1"
++if "%ARCH%"=="" set "ARCH=gfx1030"
++
++rem Need MSVC's C++ standard library headers (cmath, cstdlib, ...) on the
++rem include path; vcvars64 is the only reliable way to get them.
++set "VS=C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools"
++if not exist "%VS%\VC\Auxiliary\Build\vcvars64.bat" ( echo [shims] vcvars64 not found & exit /b 1 )
++call "%VS%\VC\Auxiliary\Build\vcvars64.bat" >nul
++if errorlevel 1 ( echo [shims] vcvars64 failed & exit /b 1 )
++
++set "ROCM=D:\Ai_Progs\rocm-sdk"
++set "CLANG=%ROCM%\lib\llvm\bin\clang.exe"
++set "LLVMDIS=%ROCM%\lib\llvm\bin\llvm-dis.exe"
++set "LLVMAS=%ROCM%\lib\llvm\bin\llvm-as.exe"
++set "OCML=%ROCM%\lib\llvm\amdgcn\bitcode\ocml.bc"
++set "OUT=%~dp0ptx\lib\"
++set "SRC=%~dp0ptx\lib\zluda_ptx_impl.cpp"
++
++if not exist "%CLANG%" ( echo [shims] clang not found & exit /b 1 )
++if not exist "%OCML%"  ( echo [shims] ocml.bc not found & exit /b 1 )
++
++echo [shims] arch=%ARCH%
++echo [shims] step 1/2: zluda_ptx_impl.bc
++"%CLANG%" -DHIP_ENABLE_WARP_SYNC_BUILTINS -std=c++20 -Xclang -fdenormal-fp-math=dynamic ^
++  -x hip "%SRC%" -nogpulib -O3 -mno-wavefrontsize64 -emit-llvm -c ^
++  --offload-device-only --offload-arch=%ARCH% ^
++  -Xclang -mlink-bitcode-file -Xclang "%OCML%" -o "%OUT%zluda_ptx_impl_raw.bc"
++if errorlevel 1 ( echo [shims] compile failed & exit /b 1 )
++
++"%LLVMDIS%" "%OUT%zluda_ptx_impl_raw.bc" -o "%OUT%zluda_ptx_impl_raw.ll"
++if errorlevel 1 ( echo [shims] llvm-dis failed & exit /b 1 )
++
++rem strip module flags / target attrs / optnone exactly like upstream
++findstr /V /C:"@llvm.used" /C:"wchar_size" /C:"llvm.module.flags" /C:"__hip_cuid" /C:"optnone" "%OUT%zluda_ptx_impl_raw.ll" > "%OUT%zluda_ptx_impl_clean.ll"
++powershell -NoProfile -Command "(Get-Content '%OUT%zluda_ptx_impl_clean.ll') -replace 'define hidden','define linkonce_odr' -replace '\"target-cpu\"=\"[^\"]+\"','' -replace '\"target-features\"=\"[^\"]+\"','' | Set-Content '%OUT%zluda_ptx_impl_clean.ll'"
++
++"%LLVMAS%" "%OUT%zluda_ptx_impl_clean.ll" -o "%OUT%zluda_ptx_impl.bc"
++if errorlevel 1 ( echo [shims] llvm-as failed & exit /b 1 )
++
++echo [shims] step 2/2: zluda_ptx_impl_constrained.bc
++"%CLANG%" -ffp-model=strict -ffp-exception-behavior=ignore -DHIP_ENABLE_WARP_SYNC_BUILTINS -std=c++20 ^
++  -Xclang -fdenormal-fp-math=dynamic -x hip "%SRC%" -nogpulib -O3 -mno-wavefrontsize64 -emit-llvm -c ^
++  --offload-device-only --offload-arch=%ARCH% ^
++  -Xclang -mlink-bitcode-file -Xclang "%OCML%" -o "%OUT%zluda_ptx_impl_constrained_raw.bc"
++if errorlevel 1 ( echo [shims] constrained compile failed & exit /b 1 )
++
++"%LLVMDIS%" "%OUT%zluda_ptx_impl_constrained_raw.bc" -o "%OUT%zluda_ptx_impl_constrained_raw.ll"
++findstr /V /C:"@llvm.used" /C:"wchar_size" /C:"llvm.module.flags" /C:"__hip_cuid" /C:"optnone" "%OUT%zluda_ptx_impl_constrained_raw.ll" > "%OUT%zluda_ptx_impl_constrained_clean.ll"
++powershell -NoProfile -Command "(Get-Content '%OUT%zluda_ptx_impl_constrained_clean.ll') -replace 'define hidden','define linkonce_odr' -replace '\"target-cpu\"=\"[^\"]+\"','' -replace '\"target-features\"=\"[^\"]+\"','' | Set-Content '%OUT%zluda_ptx_impl_constrained_clean.ll'"
++"%LLVMAS%" "%OUT%zluda_ptx_impl_constrained_clean.ll" -o "%OUT%zluda_ptx_impl_constrained.bc"
++if errorlevel 1 ( echo [shims] constrained llvm-as failed & exit /b 1 )
++
++del /q "%OUT%zluda_ptx_impl_raw.bc" "%OUT%zluda_ptx_impl_raw.ll" "%OUT%zluda_ptx_impl_clean.ll" 2>nul
++del /q "%OUT%zluda_ptx_impl_constrained_raw.bc" "%OUT%zluda_ptx_impl_constrained_raw.ll" "%OUT%zluda_ptx_impl_constrained_clean.ll" 2>nul
++echo [shims] done
++dir /b "%OUT%zluda_ptx_impl.bc" "%OUT%zluda_ptx_impl_constrained.bc"
 diff --git a/run-zluda-auto.cmd b/run-zluda-auto.cmd
 new file mode 100644
 index 0000000000000000000000000000000000000000..645f1f68b09f74fe462746a07baec121723cfbf8
@@ -32203,10 +32838,10 @@ index 0000000000000000000000000000000000000000..2a3ccabab51793dbebe3eec1475d4d80
 +N,N,4096,4096,1,4096,1,0,4096,4096,4096,f16_r,f16_r,f16_r,1077937097
 diff --git a/tools/check_patch.ps1 b/tools/check_patch.ps1
 new file mode 100644
-index 0000000000000000000000000000000000000000..91d50efef6484670a55e3220d2d9fcd3dfe5cbbd
+index 0000000000000000000000000000000000000000..43373dd17f55c79899470daffdcdffb9e54ff70d
 --- /dev/null
 +++ b/tools/check_patch.ps1
-@@ -0,0 +1,84 @@
+@@ -0,0 +1,85 @@
 +<#
 +.SYNOPSIS
 +    Validate local-patches/zluda-rdna1-gfx1010.patch.
@@ -32260,7 +32895,8 @@ index 0000000000000000000000000000000000000000..91d50efef6484670a55e3220d2d9fcd3
 +    # 2. Up to date with HEAD.
 +    $generated = Join-Path $tmp 'generated.patch'
 +    $exclude = ':(exclude)' + ($Patch -replace '\\', '/')
-+    git -C $repo diff --binary --full-index "--output=$generated" "$Base..HEAD" -- . $exclude
++    $bcExclude = ':(exclude)ptx/lib/*.bc'
++    git -C $repo diff --binary --full-index "--output=$generated" "$Base..HEAD" -- . $exclude $bcExclude
 +    if ($LASTEXITCODE -ne 0) {
 +        throw 'git diff failed'
 +    }
@@ -32358,10 +32994,10 @@ index 0000000000000000000000000000000000000000..acc1c020ee549bc4622260242770caeb
 +Write-Host "Recovery order: wait 2-5 min (sometimes recovers) -> normal reboot -> do not PnP-restart the GPU."
 diff --git a/tools/export_patch.ps1 b/tools/export_patch.ps1
 new file mode 100644
-index 0000000000000000000000000000000000000000..80d9276ba1f57dc1ff80f00c1be791e392add37b
+index 0000000000000000000000000000000000000000..10f0cfc55225793c19e9652188a9e7d26eb6786c
 --- /dev/null
 +++ b/tools/export_patch.ps1
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,50 @@
 +<#
 +.SYNOPSIS
 +    Regenerate local-patches/zluda-rdna1-gfx1010.patch from the fork history.
@@ -32399,7 +33035,10 @@ index 0000000000000000000000000000000000000000..80d9276ba1f57dc1ff80f00c1be791e3
 +}
 +
 +$exclude = ':(exclude)' + ($Output -replace '\\', '/')
-+git -C $repo diff --binary --full-index "--output=$outPath" "$Base..HEAD" -- . $exclude
++# LFS-tracked bitcode (ptx/lib/*.bc) is delivered via git-lfs from the branch;
++# a text patch cannot carry it reliably (LFS pointer vs smudged content).
++$bcExclude = ':(exclude)ptx/lib/*.bc'
++git -C $repo diff --binary --full-index "--output=$outPath" "$Base..HEAD" -- . $exclude $bcExclude
 +if ($LASTEXITCODE -ne 0) {
 +    throw 'git diff failed'
 +}
@@ -36596,6 +37235,141 @@ index 0000000000000000000000000000000000000000..8db2e10b78e555c4ce5243c81ed38707
 +
 +
 +__all__ = ["matmul", "linear"]
+diff --git a/zluda_ops/bf16_emul.py b/zluda_ops/bf16_emul.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..f3cf6c59dd4608b702f80507aa706320cb54903d
+--- /dev/null
++++ b/zluda_ops/bf16_emul.py
+@@ -0,0 +1,129 @@
++"""bf16 matmul via fp32 emulation for ZLUDA/RDNA1 (opt-in).
++
++RDNA1 has no native bf16 hardware and rocBLAS routes bf16 GEMM to Half kernels
++(~4.3-4.6 TF on RX 5700 XT). The fp32 path runs at 8-9 TF, so casting bf16
++operands to fp32, multiplying and casting the result back is faster on this GPU
++(measured 1.1x at 1024 up to 1.9x at 8192, 2026-11-29), with the same numerical
++error (dominated by the bf16 output rounding).
++
++Trade-off: operands are temporarily promoted to fp32, so peak memory during a
++matmul grows (weights themselves stay bf16). For VRAM-tight models use it only
++for GEMM-heavy paths (prefill), not for the whole model.
++
++Usage:
++    from zluda_ops import bf16_emul
++    bf16_emul.install()      # patch torch mm/matmul/bmm/addmm/linear AND the @ operator
++    ...
++    bf16_emul.uninstall()
++Environment shortcut: set ZLUDA_BF16_EMUL=1 before importing zluda_ops.auto.
++"""
++
++import torch
++import torch.nn.functional as F
++
++_STATE = {"installed": False, "calls": 0}
++_ORIG = {}
++
++
++def _bf16(x):
++    return x.to(torch.bfloat16)
++
++
++def _is_bf16_mm(a, b):
++    return a.dtype == torch.bfloat16 and b.dtype == torch.bfloat16
++
++
++def _emul_mm(a, b):
++    if _is_bf16_mm(a, b):
++        _STATE["calls"] += 1
++        return _bf16(_ORIG["mm"](a.float(), b.float()))
++    return _ORIG["mm"](a, b)
++
++
++def _emul_bmm(a, b):
++    if _is_bf16_mm(a, b):
++        _STATE["calls"] += 1
++        return _bf16(_ORIG["bmm"](a.float(), b.float()))
++    return _ORIG["bmm"](a, b)
++
++
++def _emul_matmul(a, b):
++    if _is_bf16_mm(a, b):
++        _STATE["calls"] += 1
++        return _bf16(_ORIG["matmul"](a.float(), b.float()))
++    return _ORIG["matmul"](a, b)
++
++
++def _emul_addmm(bias, a, b):
++    if _is_bf16_mm(a, b):
++        _STATE["calls"] += 1
++        bias32 = bias.float() if bias is not None else None
++        return _bf16(_ORIG["addmm"](bias32, a.float(), b.float()))
++    return _ORIG["addmm"](bias, a, b)
++
++
++def _emul_linear(x, weight, bias=None):
++    if _is_bf16_mm(x, weight):
++        _STATE["calls"] += 1
++        out = _ORIG["linear"](x.float(), weight.float(),
++                              bias.float() if bias is not None else None)
++        return _bf16(out)
++    return _ORIG["linear"](x, weight, bias)
++
++
++def install():
++    """Patch torch matmul ops (functions and Tensor operators) for bf16."""
++    if _STATE["installed"]:
++        return True
++    _ORIG["mm"] = torch.mm
++    _ORIG["bmm"] = torch.bmm
++    _ORIG["matmul"] = torch.matmul
++    _ORIG["addmm"] = torch.addmm
++    _ORIG["linear"] = F.linear
++    _ORIG["t_matmul"] = torch.Tensor.__matmul__
++    _ORIG["t_mm"] = torch.Tensor.mm
++    _ORIG["t_bmm"] = torch.Tensor.bmm
++    torch.mm = _emul_mm
++    torch.bmm = _emul_bmm
++    torch.matmul = _emul_matmul
++    torch.addmm = _emul_addmm
++    F.linear = _emul_linear
++    torch.Tensor.__matmul__ = lambda self, other: _emul_matmul(self, other)
++    torch.Tensor.mm = lambda self, other: _emul_mm(self, other)
++    torch.Tensor.bmm = lambda self, other: _emul_bmm(self, other)
++    _STATE["installed"] = True
++    return True
++
++
++def uninstall():
++    if not _STATE["installed"]:
++        return False
++    torch.mm = _ORIG["mm"]
++    torch.bmm = _ORIG["bmm"]
++    torch.matmul = _ORIG["matmul"]
++    torch.addmm = _ORIG["addmm"]
++    F.linear = _ORIG["linear"]
++    torch.Tensor.__matmul__ = _ORIG["t_matmul"]
++    torch.Tensor.mm = _ORIG["t_mm"]
++    torch.Tensor.bmm = _ORIG["t_bmm"]
++    _STATE["installed"] = False
++    return True
++
++
++def installed():
++    return _STATE["installed"]
++
++
++def stats():
++    return {"installed": _STATE["installed"], "calls": _STATE["calls"]}
++
++
++def auto_install_from_env():
++    import os
++
++    if os.environ.get("ZLUDA_BF16_EMUL", "") not in ("", "0", "false", "False"):
++        return install()
++    return False
++
++
++__all__ = ["install", "uninstall", "installed", "stats", "auto_install_from_env"]
 diff --git a/zluda_ops/conv.py b/zluda_ops/conv.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..25f0a8805d570d8b7b198b814db9b17485c6dd47

@@ -146,9 +146,13 @@ extern "C"
         return (uint32_t)__ockl_get_num_groups(member);
     }
 
+    // RDNA1 A3 (wave64): PTX %laneid is always 0..31 (a PTX warp is 32 lanes), while the physical
+    // wave may hold 64 lanes in WGP mode. Masking keeps wave32 unchanged (lane < 32) and makes a
+    // wave64 behave as two logical warps for everything derived from %laneid, including the
+    // lanemask_* special registers below (1U << 32 would be undefined behaviour).
     uint32_t FUNC(sreg_laneid)()
     {
-        return __lane_id();
+        return __lane_id() & 31U;
     }
 
     uint32_t FUNC(sreg_lanemask_le)()
@@ -306,13 +310,22 @@ extern "C"
     // The warp end ID is the max lane ID for a specific mode. For the CUDA __shfl_sync
     // intrinsics, it is always 31 for idx, bfly, and down, and 0 for up. This is used for the
     // bounds check.
+    //
+    // RDNA1 A3 (wave64): PTX warp semantics are *always* 32 lanes, but the hardware wave may be
+    // 64 lanes (WGP mode). `ds_bpermute` addresses the whole physical wave, so a wave64 must be
+    // treated as two independent logical warps: lanes 0..31 and 32..63. We therefore keep all
+    // index math in 5-bit logical space and add `base` (0 in wave32, 0/32 in wave64) only when
+    // forming the physical bpermute address. In wave32 `base` is always 0, so behaviour is
+    // bit-identical to before.
 #define SHFL_SYNC_IMPL(mode, calculate_index, CMP)                                                                                              \
     ShflSyncResult FUNC(shfl_sync_##mode##_b32_pred)(uint32_t input, int32_t delta, uint32_t opts, uint32_t membermask __attribute__((unused))) \
     {                                                                                                                                           \
         int32_t section_mask = (opts >> 8) & 0b11111;                                                                                           \
         int32_t warp_end = opts & 0b11111;                                                                                                      \
         delta &= 0b11111;                                                                                                                       \
-        int32_t self = (int32_t)__lane_id();                                                                                                    \
+        int32_t phys = (int32_t)__lane_id();                                                                                                    \
+        int32_t base = phys & ~0b11111;                                                                                                         \
+        int32_t self = phys - base;                                                                                                             \
         int32_t subsection = section_mask & self;                                                                                               \
         int32_t subsection_end = subsection | (~section_mask & warp_end);                                                                       \
         int32_t idx = calculate_index;                                                                                                          \
@@ -321,7 +334,7 @@ extern "C"
         {                                                                                                                                       \
             idx = self;                                                                                                                         \
         }                                                                                                                                       \
-        int32_t output = __builtin_amdgcn_ds_bpermute(idx << 2, (int32_t)input);                                                                \
+        int32_t output = __builtin_amdgcn_ds_bpermute((base + idx) << 2, (int32_t)input);                                                       \
         return {(uint32_t)output, uint32_t(!out_of_bounds)};                                                                                    \
     }                                                                                                                                           \
                                                                                                                                                 \
@@ -370,7 +383,18 @@ extern "C"
                             uint64_t char_size)
     {
         (void)char_size;
+#if defined(_WIN32)
+        // Windows has no glibc __assert_fail and the MSVC CRT uses _wassert, which is not
+        // available in device code. Trap the wave instead of printing; the Linux build keeps
+        // the original libc path unchanged.
+        (void)message;
+        (void)file;
+        (void)line;
+        (void)function;
+        __builtin_trap();
+#else
         [[clang::noinline]] __assert_fail((const char *)message, (const char *)file, line, (const char *)function);
+#endif
     }
 
     // * Smallest denormal is 1.4 × 10^-45
@@ -820,22 +844,29 @@ extern "C"
     REDUX_SYNC_IMPL(min);
     REDUX_SYNC_IMPL(max);
 
+    // RDNA1 A3 (wave64): ldmatrix is a per-32-lane-warp PTX instruction. In a 64-lane wave the
+    // lanes 32..63 form a second logical warp, so lane-derived indices must wrap modulo 32 and the
+    // ds_bpermute source address must be offset by the logical warp base (0 in wave32).
     __device__ inline static uint32_t load_single_matrix(void SHARED_SPACE *lds_address, uint32_t warp_offset)
     {
         uint32_t laneid = __zluda_ptx_impl_sreg_laneid();
-        int32_t row_address = __builtin_amdgcn_ds_bpermute((int32_t)(warp_offset + (laneid / 4U)) << 2U, (int32_t)lds_address);
-        uint32_t matrix_cell_address = (uint32_t)row_address + ((laneid % 4) * 4);
+        int32_t  base   = (int32_t)(laneid & ~31U);
+        uint32_t l      = laneid & 31U;
+        int32_t row_address = __builtin_amdgcn_ds_bpermute((int32_t)(base + warp_offset + (l / 4U)) << 2U, (int32_t)lds_address);
+        uint32_t matrix_cell_address = (uint32_t)row_address + ((l % 4) * 4);
         return *((uint32_t SHARED_SPACE *)matrix_cell_address);
     }
 
     __device__ inline static uint32_t load_single_matrix_trans(void SHARED_SPACE *lds_address, uint32_t warp_offset)
     {
         uint32_t laneid = __zluda_ptx_impl_sreg_laneid();
-        int32_t row_address_lo = __builtin_amdgcn_ds_bpermute((int32_t)(warp_offset + ((laneid % 4U) * 2)) << 2U, (int32_t)lds_address);
-        uint32_t address_lo = (uint32_t)row_address_lo + ((laneid / 4) * 2);
+        int32_t  base   = (int32_t)(laneid & ~31U);
+        uint32_t l      = laneid & 31U;
+        int32_t row_address_lo = __builtin_amdgcn_ds_bpermute((int32_t)(base + warp_offset + ((l % 4U) * 2)) << 2U, (int32_t)lds_address);
+        uint32_t address_lo = (uint32_t)row_address_lo + ((l / 4) * 2);
         uint16_t lo = *((uint16_t SHARED_SPACE *)address_lo);
-        int32_t row_address_hi = __builtin_amdgcn_ds_bpermute((int32_t)(warp_offset + ((laneid % 4U) * 2) + 1) << 2U, (int32_t)lds_address);
-        uint32_t address_hi = (uint32_t)row_address_hi + ((laneid / 4) * 2);
+        int32_t row_address_hi = __builtin_amdgcn_ds_bpermute((int32_t)(base + warp_offset + ((l % 4U) * 2) + 1) << 2U, (int32_t)lds_address);
+        uint32_t address_hi = (uint32_t)row_address_hi + ((l / 4) * 2);
         uint16_t hi = *((uint16_t SHARED_SPACE *)address_hi);
         return std::bit_cast<uint32_t>(ushort2::Native_vec_{lo, hi});
     }

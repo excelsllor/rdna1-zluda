@@ -1,0 +1,45 @@
+{
+ "rows": [
+  {
+   "size": 1024,
+   "native_tf": 4.42,
+   "emul_tf": 4.64,
+   "speedup": 1.05,
+   "rel_native": 0.00239,
+   "rel_emul": 0.00239,
+   "rel_native_vs_emul": 0.00239,
+   "interceptions": 31
+  },
+  {
+   "size": 2048,
+   "native_tf": 4.17,
+   "emul_tf": 6.52,
+   "speedup": 1.56,
+   "rel_native": 0.00337,
+   "rel_emul": 0.00337,
+   "rel_native_vs_emul": 0.00348,
+   "interceptions": 31
+  },
+  {
+   "size": 4096,
+   "native_tf": 4.27,
+   "emul_tf": 7.5,
+   "speedup": 1.76,
+   "rel_native": 0.00209,
+   "rel_emul": 0.00209,
+   "rel_native_vs_emul": 0.00418,
+   "interceptions": 31
+  },
+  {
+   "size": 8192,
+   "native_tf": 4.33,
+   "emul_tf": 8.12,
+   "speedup": 1.88,
+   "rel_native": 0.00301,
+   "rel_emul": 0.00301,
+   "rel_native_vs_emul": 0.00301,
+   "interceptions": 31
+  }
+ ],
+ "ok": true
+}
