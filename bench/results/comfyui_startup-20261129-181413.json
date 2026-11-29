@@ -1,0 +1,81 @@
+{
+  "started_at": "2026-11-29T18:13:54",
+  "pid": 11316,
+  "ready": true,
+  "startup_seconds": 16.0,
+  "version": "0.45.0",
+  "node_count": 1058,
+  "system_stats": {
+    "os": "win32",
+    "ram_total": 33915052032,
+    "ram_free": 18844364800,
+    "comfyui_version": "0.45.0",
+    "required_frontend_version": "1.58.5",
+    "installed_templates_version": "0.11.105",
+    "required_templates_version": "0.11.105",
+    "comfy_package_versions": [
+      {
+        "name": "comfyui-frontend-package",
+        "installed": "1.58.5",
+        "required": "1.58.5"
+      },
+      {
+        "name": "comfyui-workflow-templates",
+        "installed": "0.11.105",
+        "required": "0.11.105"
+      },
+      {
+        "name": "comfyui-embedded-docs",
+        "installed": "0.5.16",
+        "required": "0.5.16"
+      },
+      {
+        "name": "comfy-aimdo",
+        "installed": "0.6.0",
+        "required": "0.6.0"
+      },
+      {
+        "name": "comfy-kitchen",
+        "installed": "0.2.41",
+        "required": "0.2.41"
+      }
+    ],
+    "python_version": "3.12.10 (main, May 30 2025, 05:39:07) [MSC v.1943 64 bit (AMD64)]",
+    "pytorch_version": "2.7.1+cu118",
+    "embedded_python": false,
+    "deploy_environment": "local-git",
+    "argv": [
+      "main.py",
+      "--disable-cuda-malloc",
+      "--listen",
+      "127.0.0.1",
+      "--port",
+      "8188",
+      "--use-pytorch-cross-attention",
+      "--force-fp16",
+      "--preview-method",
+      "auto",
+      "--disable-smart-memory",
+      "--gpu-only",
+      "--disable-pinned-memory",
+      "--disable-all-custom-nodes"
+    ]
+  },
+  "error": null,
+  "poll_seconds_limit": 300.0,
+  "devices": [
+    {
+      "name": "cuda:0 AMD Radeon RX 5700 XT [ZLUDA] : native",
+      "type": "cuda",
+      "index": 0,
+      "vram_total": 8573157376,
+      "vram_free": 8411807744,
+      "torch_vram_total": 0,
+      "torch_vram_free": 0
+    }
+  ],
+  "object_info_seconds": 0.3,
+  "ready_stable": true,
+  "port_closed_after_kill": true,
+  "log_tail": "\u001b[32m[INFO]\u001b[0m Adding extra search path diffusion_models D:\\comfyui\\Data\\Models\\DiffusionModels\n\u001b[32m[INFO]\u001b[0m Adding extra search path style_models D:\\comfyui\\Data\\Models\\StyleModels\n\u001b[32m[INFO]\u001b[0m Adding extra search path audio_encoders D:\\comfyui\\Data\\Models\\AudioEncoders\n\u001b[32m[INFO]\u001b[0m Adding extra search path model_patches D:\\comfyui\\Data\\Models\\ModelPatches\n\u001b[32m[INFO]\u001b[0m Adding extra search path background_removal D:\\comfyui\\Data\\Models\\BackgroundRemoval\n\u001b[1m\u001b[33m[WARNING]\u001b[0m WARNING: You need pytorch with cu130 or higher to use optimized CUDA operations.\nWARNING WARNING WARNING\nIf you are on nvidia 20 series and above it is required that you update your pytorch to cu130 or higher.\n\n\u001b[32m[INFO]\u001b[0m Found comfy_kitchen backend hip: {'available': False, 'disabled': False, 'unavailable_reason': 'PyTorch ROCm/HIP runtime not available', 'capabilities': []}\n\u001b[32m[INFO]\u001b[0m Found comfy_kitchen backend cuda: {'available': True, 'disabled': True, 'unavailable_reason': None, 'capabilities': ['adaln', 'apply_rope', 'apply_rope1', 'apply_rope1_', 'apply_rope_', 'apply_rope_split_half', 'apply_rope_split_half1', 'apply_rope_split_half1_', 'apply_rope_split_half_', 'closest_hit_on_mesh', 'closest_point_on_mesh', 'connected_components', 'convrot_w4a4_linear', 'delaunay3d', 'dequantize_convrot_w4a4_weight', 'dequantize_int8_convrot_weight', 'dequantize_int8_convrot_weight_dtype', 'dequantize_int8_simple', 'dequantize_int8_simple_dtype', 'dequantize_nvfp4', 'dequantize_per_tensor_fp8', 'dequantize_w4a8_int8_weight', 'edge_collapse_checks', 'fp16_conv3d', 'fp16_conv3d_out', 'fp16_linear', 'gemv_awq_w4a16', 'group_norm_silu_pad3d', 'group_norm_silu_pad3d_out', 'group_norm_stats3d', 'int8_linear', 'mesh_bvh', 'min_cut', 'na3d', 'prepare_int4_weight_for_int8_linear', 'quantize_and_rotate_rowwise', 'quantize_convrot_w4a4_weight', 'quantize_int8_convrot_weight', 'quantize_int8_rowwise', 'quantize_int8_tensorwise', 'quantize_mxfp8', 'quantize_nvfp4', 'quantize_per_tensor_fp8', 'quantize_svdquant_w4a4', 'quantize_w4a8_int8_weight', 'rms_adaln', 'rms_rope', 'rms_rope1', 'rms_rope1_', 'rms_rope_', 'rms_rope_split_half', 'rms_rope_split_half1', 'rms_rope_split_half1_', 'rms_rope_split_half_', 'rotate_int8_convrot_weight', 'scaled_mm_nvfp4', 'scaled_mm_svdquant_w4a4', 'sol_attn', 'stochastic_rounding_fp8', 'w4a8_int8_linear', 'w4a8_packed_linear', 'window_attention']}\n\u001b[32m[INFO]\u001b[0m Found comfy_kitchen backend ascend: {'available': False, 'disabled': False, 'unavailable_reason': \"torch-npu is not installed: No module named 'torch_npu'\", 'capabilities': []}\n\u001b[32m[INFO]\u001b[0m Found comfy_kitchen backend triton: {'available': True, 'disabled': True, 'unavailable_reason': None, 'capabilities': ['adaln', 'apply_rope', 'apply_rope1', 'apply_rope1_', 'apply_rope_', 'apply_rope_split_half', 'apply_rope_split_half1', 'apply_rope_split_half1_', 'apply_rope_split_half_', 'dequantize_nvfp4', 'dequantize_per_tensor_fp8', 'int8_linear', 'na3d', 'quantize_and_rotate_rowwise', 'quantize_int8_rowwise', 'quantize_mxfp8', 'quantize_nvfp4', 'quantize_per_tensor_fp8', 'rms_adaln', 'rms_rope', 'rms_rope1', 'rms_rope1_', 'rms_rope_', 'rms_rope_split_half', 'rms_rope_split_half1', 'rms_rope_split_half1_', 'rms_rope_split_half_', 'w4a8_int8_linear']}\n\u001b[32m[INFO]\u001b[0m Found comfy_kitchen backend eager: {'available': True, 'disabled': False, 'unavailable_reason': None, 'capabilities': ['adaln', 'apply_rope', 'apply_rope1', 'apply_rope1_', 'apply_rope_', 'apply_rope_split_half', 'apply_rope_split_half1', 'apply_rope_split_half1_', 'apply_rope_split_half_', 'convrot_w4a4_linear', 'dequantize_convrot_w4a4_weight', 'dequantize_int8_convrot_weight', 'dequantize_int8_convrot_weight_dtype', 'dequantize_int8_embedding', 'dequantize_int8_simple', 'dequantize_int8_simple_dtype', 'dequantize_mxfp8', 'dequantize_nvfp4', 'dequantize_per_tensor_fp8', 'dequantize_w4a8_int8_weight', 'fp16_conv3d', 'fp16_conv3d_out', 'fp16_linear', 'gemv_awq_w4a16', 'group_norm_silu_pad3d', 'group_norm_silu_pad3d_out', 'group_norm_stats3d', 'int8_linear', 'int8_linear_modulated', 'int8_linear_rms_modulated', 'na3d', 'prepare_int4_weight_for_int8_linear', 'quantize_and_rotate_rowwise', 'quantize_convrot_w4a4_weight', 'quantize_int8_convrot_weight', 'quantize_int8_rowwise', 'quantize_int8_tensorwise', 'quantize_mxfp8', 'quantize_nvfp4', 'quantize_per_tensor_fp8', 'quantize_svdquant_w4a4', 'quantize_w4a8_int8_weight', 'rms_adaln', 'rms_gated_residual', 'rms_rope', 'rms_rope1', 'rms_rope1_', 'rms_rope_', 'rms_rope_split_half', 'rms_rope_split_half1', 'rms_rope_split_half1_', 'rms_rope_split_half_', 'rotate_int8_convrot_weight', 'scaled_mm_mxfp8', 'scaled_mm_nvfp4', 'scaled_mm_svdquant_w4a4', 'sol_attn', 'stochastic_rounding_fp8', 'w4a8_int8_linear', 'w4a8_packed_linear', 'window_attention']}\n\u001b[32m[INFO]\u001b[0m Checkpoint files will always be loaded safely.\n\u001b[32m[INFO]\u001b[0m Total VRAM 8176 MB, total RAM 32344 MB\n\u001b[32m[INFO]\u001b[0m pytorch version: 2.7.1+cu118\n\u001b[32m[INFO]\u001b[0m Set vram state to: HIGH_VRAM\n\u001b[32m[INFO]\u001b[0m Disabling smart memory management\n\u001b[32m[INFO]\u001b[0m Device: cuda:0 AMD Radeon RX 5700 XT [ZLUDA] : native\n\u001b[32m[INFO]\u001b[0m Using async weight offloading with 2 streams\n\u001b[32m[INFO]\u001b[0m Using pytorch attention\n\u001b[32m[INFO]\u001b[0m Python version: 3.12.10 (main, May 30 2025, 05:39:07) [MSC v.1943 64 bit (AMD64)]\n\u001b[32m[INFO]\u001b[0m ComfyUI version: 0.45.0\n\u001b[32m[INFO]\u001b[0m comfy-aimdo version: 0.6.0\n\u001b[32m[INFO]\u001b[0m comfy-kitchen version: 0.2.41\n\u001b[32m[INFO]\u001b[0m comfyui-frontend-package version: 1.58.5\n\u001b[32m[INFO]\u001b[0m comfyui-workflow-templates version: 0.11.105\n\u001b[32m[INFO]\u001b[0m comfyui-embedded-docs version: 0.5.16\n\u001b[32m[INFO]\u001b[0m comfy-aimdo version: 0.6.0\n\u001b[32m[INFO]\u001b[0m comfy-kitchen version: 0.2.41\n\u001b[32m[INFO]\u001b[0m [Prompt Server] web root: G:\\zluda\\venv-comfy\\Lib\\site-packages\\comfyui_frontend_package\\static\n\u001b[32m[INFO]\u001b[0m Asset seeder disabled\n\u001b[32m[INFO]\u001b[0m No OpenGL_accelerate module loaded: No module named 'OpenGL_accelerate'\n\u001b[32m[INFO]\u001b[0m Skipping loading of custom nodes\n\u001b[32m[INFO]\u001b[0m Using RAM pressure cache.\n\u001b[32m[INFO]\u001b[0m ComfyUI is developed by Comfy Org. We also offer commercial products to deploy ComfyUI as scalable cloud endpoints. Visit platform.comfy.org/ascii for more information.\n\u001b[32m[INFO]\u001b[0m Starting server\n\n\u001b[32m[INFO]\u001b[0m To see the GUI go to: http://127.0.0.1:8188\n"
+}

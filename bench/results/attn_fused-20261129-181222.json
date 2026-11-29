@@ -1,0 +1,49 @@
+{
+  "logits_err": [
+    0.0,
+    0.021484375
+  ],
+  "baseline_ms": 11.193808333397707,
+  "fused_ms": 8.923591666643915,
+  "speedup": 1.2544061574713,
+  "fast_stats": {
+    "fast": 48,
+    "fallback": 24
+  },
+  "timestamp": "2026-11-29T18:12:22",
+  "gpu": {
+    "torch": "2.7.1+cu118",
+    "cuda": "11.8",
+    "hip": null,
+    "hip_path": "G:\\zluda\\hip",
+    "zluda_cc": "8.6",
+    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+    "multi_processor_count": 20,
+    "total_memory_gb": 7.98,
+    "l2_cache_mb": 4.0,
+    "allow_tf32": false,
+    "float32_matmul_precision": "highest",
+    "triton": "3.3.1"
+  },
+  "protocol": {
+    "data": "random data (torch.randn) unless stated otherwise",
+    "timing": "mean per round, median across rounds, warmup per round",
+    "order": "variant order shuffled between rounds when comparing",
+    "clocks": "unfixed; sclk/mclk unavailable (ADL NOT_SUPPORTED, see bench/gpu_clocks.py)"
+  },
+  "clocks": {
+    "adapter": "AMD Radeon RX 5700 XT",
+    "engine_clock_mhz": null,
+    "memory_clock_mhz": null,
+    "vddc_mv": null,
+    "temperature_c": null,
+    "activity_pct": null,
+    "power_pct": null,
+    "errors": {
+      "overdriveN_status": -8,
+      "overdrive6_status": -8,
+      "overdrive6_temperature": -8,
+      "overdrive6_power": -1
+    }
+  }
+}

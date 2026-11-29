@@ -233,3 +233,14 @@ survived both (driver not wedged this time).
   already unusable; FORCE_CUBLAS does not rescue Q4_K_M at this stage.
 - Practical state unchanged: llama.cpp works only with the custom compute_86-PTX
   build, F16 GGUF, `-fa 0`, `-ngl 99`, graphs/PDL disabled.
+
+
+## Агентный тест-флот (2026-11-29): 127 PASS / 7 FAIL
+
+Полный отчёт: docs/AGENT_TEST_REPORT_2026-11-29.md. Все GPU-тесты выполнены
+через tools/gpu_lock_run.ps1 (сериализация между агентами). Итоги по
+разделам: инфраструктура 4/4, CUDA runtime 30/36 (runtime-probe 10/11,
+infra_probe 20/25), CUDA-библиотеки 39/39, ядра/шимы/квант 50/50, движки 4/5
+(ComfyUI e2e вне ZLUDA-скоупа). Новые проблемы: cuFFT/cuSPARSE teardown crash
+(exit codes 0xC0000409/0x80000003 после валидных результатов), pinned
+root-cause, probe-баг (исправлен). Артефакты: bench/results/agent-tests-20261129/.

@@ -14,10 +14,8 @@
  },
  {
   "name": "runtime_pinned_memory",
-  "status": "OK",
-  "detail": "",
-  "pinned": false,
-  "ok": true
+  "status": "FAIL",
+  "detail": "RuntimeError: is_pinned() is False for a pin_memory tensor (known ZLUDA gap: cudart cudaPointerGetAttributes reports memoryType=3 instead of HOST; cudaHostGetFlags unimplemented)"
  },
  {
   "name": "runtime_streams_events",
@@ -25,7 +23,7 @@
   "detail": "",
   "streams": 2,
   "events": 2,
-  "elapsed_ms": 139.587,
+  "elapsed_ms": 153.839,
   "y1_ok": true,
   "y2_ok": true
  },
@@ -42,7 +40,7 @@
   "status": "OK",
   "detail": "",
   "dtype": "fp32",
-  "max_err": 0.00026
+  "max_err": 0.00021
  },
  {
   "name": "cublas_gemm_fp16",
@@ -68,13 +66,13 @@
   "name": "cublas_gemv",
   "status": "OK",
   "detail": "",
-  "max_err": 0.1165
+  "max_err": 0.0623
  },
  {
   "name": "cublas_addmm_epilogue",
   "status": "OK",
   "detail": "",
-  "max_err": 0.0303
+  "max_err": 0.0539
  },
  {
   "name": "cublas_sgemv_fp32",
@@ -208,6 +206,6 @@
  {
   "name": "SUMMARY",
   "status": "OK",
-  "detail": "21/25 checks passed"
+  "detail": "20/25 checks passed"
  }
 ]

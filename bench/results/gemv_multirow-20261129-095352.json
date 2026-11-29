@@ -1,0 +1,185 @@
+{
+  "rows": [
+    {
+      "n": 896,
+      "k": 4864,
+      "m": 3,
+      "padded_path": true,
+      "err": 0.00195,
+      "triton_us": 146.9,
+      "rocblas_us": 290.0,
+      "speedup": 1.97
+    },
+    {
+      "n": 896,
+      "k": 4864,
+      "m": 5,
+      "padded_path": true,
+      "err": 0.00391,
+      "triton_us": 184.4,
+      "rocblas_us": 291.8,
+      "speedup": 1.58
+    },
+    {
+      "n": 896,
+      "k": 4864,
+      "m": 6,
+      "padded_path": true,
+      "err": 0.00195,
+      "triton_us": 180.2,
+      "rocblas_us": 282.0,
+      "speedup": 1.57
+    },
+    {
+      "n": 896,
+      "k": 4864,
+      "m": 7,
+      "padded_path": true,
+      "err": 0.00391,
+      "triton_us": 183.9,
+      "rocblas_us": 291.0,
+      "speedup": 1.58
+    },
+    {
+      "n": 896,
+      "k": 4864,
+      "m": 10,
+      "padded_path": true,
+      "err": 0.00391,
+      "triton_us": 314.8,
+      "rocblas_us": 299.4,
+      "speedup": 0.95
+    },
+    {
+      "n": 896,
+      "k": 4864,
+      "m": 15,
+      "padded_path": true,
+      "err": 0.00391,
+      "triton_us": 303.8,
+      "rocblas_us": 302.2,
+      "speedup": 0.99
+    },
+    {
+      "n": 4864,
+      "k": 896,
+      "m": 3,
+      "padded_path": false,
+      "fallback_us": 86.1
+    },
+    {
+      "n": 4864,
+      "k": 896,
+      "m": 5,
+      "padded_path": false,
+      "fallback_us": 85.4
+    },
+    {
+      "n": 4864,
+      "k": 896,
+      "m": 6,
+      "padded_path": false,
+      "fallback_us": 85.9
+    },
+    {
+      "n": 4864,
+      "k": 896,
+      "m": 7,
+      "padded_path": false,
+      "fallback_us": 85.5
+    },
+    {
+      "n": 4864,
+      "k": 896,
+      "m": 10,
+      "padded_path": false,
+      "fallback_us": 117.6
+    },
+    {
+      "n": 4864,
+      "k": 896,
+      "m": 15,
+      "padded_path": false,
+      "fallback_us": 121.5
+    },
+    {
+      "n": 896,
+      "k": 896,
+      "m": 3,
+      "padded_path": false,
+      "fallback_us": 58.3
+    },
+    {
+      "n": 896,
+      "k": 896,
+      "m": 5,
+      "padded_path": false,
+      "fallback_us": 61.6
+    },
+    {
+      "n": 896,
+      "k": 896,
+      "m": 6,
+      "padded_path": false,
+      "fallback_us": 62.3
+    },
+    {
+      "n": 896,
+      "k": 896,
+      "m": 7,
+      "padded_path": false,
+      "fallback_us": 62.0
+    },
+    {
+      "n": 896,
+      "k": 896,
+      "m": 10,
+      "padded_path": false,
+      "fallback_us": 61.7
+    },
+    {
+      "n": 896,
+      "k": 896,
+      "m": 15,
+      "padded_path": false,
+      "fallback_us": 60.8
+    }
+  ],
+  "ok": true,
+  "timestamp": "2026-11-29T09:53:52",
+  "gpu": {
+    "torch": "2.7.1+cu118",
+    "cuda": "11.8",
+    "hip": null,
+    "hip_path": "G:\\zluda\\hip",
+    "zluda_cc": "8.6",
+    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+    "multi_processor_count": 20,
+    "total_memory_gb": 7.98,
+    "l2_cache_mb": 4.0,
+    "allow_tf32": false,
+    "float32_matmul_precision": "highest",
+    "triton": "3.3.1"
+  },
+  "protocol": {
+    "data": "random data (torch.randn) unless stated otherwise",
+    "timing": "mean per round, median across rounds, warmup per round",
+    "order": "variant order shuffled between rounds when comparing",
+    "clocks": "unfixed; sclk/mclk unavailable (ADL NOT_SUPPORTED, see bench/gpu_clocks.py)"
+  },
+  "clocks": {
+    "adapter": "AMD Radeon RX 5700 XT",
+    "engine_clock_mhz": null,
+    "memory_clock_mhz": null,
+    "vddc_mv": null,
+    "temperature_c": null,
+    "activity_pct": null,
+    "power_pct": null,
+    "errors": {
+      "overdriveN_status": -8,
+      "overdrive6_status": -8,
+      "overdrive6_temperature": -8,
+      "overdrive6_power": -1
+    }
+  }
+}

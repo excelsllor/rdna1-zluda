@@ -1,0 +1,116 @@
+{
+  "area": "cuda_libraries",
+  "agent": "agent-16",
+  "section": "fft",
+  "started": "2026-11-29T18:29:37",
+  "updated": "2026-11-29T18:29:41",
+  "gpu": {
+    "torch": "2.7.1+cu118",
+    "torch_cuda": "11.8",
+    "python": "3.10.11",
+    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+    "compute_capability": "8.6",
+    "multi_processor_count": 20,
+    "total_memory_gb": 7.984,
+    "cudnn_available": true
+  },
+  "env": {
+    "HIP_PATH": "G:\\zluda\\hip",
+    "ZLUDA_CC": "8.6",
+    "HIP_VISIBLE_DEVICES": "0",
+    "TORCH_CUDNN_V8_API_DISABLED": "1",
+    "ROCBLAS_USE_HIPBLASLT": "0",
+    "ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH": "G:\\zluda\\tensile_overrides\\gfx1010_hh.csv",
+    "MIOPEN_ENABLE_LOGGING": null,
+    "ZLUDA_AUTO_OPS": null,
+    "ZLUDA_OPS_DISABLE": null,
+    "PYTHONPATH": null,
+    "CUDA_VISIBLE_DEVICES": null,
+    "torch_allow_tf32_matmul": false,
+    "torch_allow_tf32_cudnn": true,
+    "float32_matmul_precision": "highest",
+    "cudnn_enabled": true,
+    "cudnn_benchmark": false,
+    "cudnn_version_runtime": 91301
+  },
+  "tests": [
+    {
+      "name": "cufft_fft_ifft_1d_4096",
+      "status": "PASS",
+      "note": "teardown-crash attribution subset",
+      "detail": {
+        "roundtrip_real": {
+          "max_abs": 7.152557373046875e-07,
+          "rel_max": 1.7718518651516782e-07,
+          "rel_l2": 1.8497646769252546e-07,
+          "ref_absmax": 4.036769390106201,
+          "all_finite": true
+        },
+        "roundtrip_imag_max_abs": 3.4392584780107427e-07,
+        "vs_cpu_fft": {
+          "max_abs": 2.8756813762242928e-05,
+          "rel_max": 1.7621609568802524e-07,
+          "rel_l2": 1.364685079341922e-07,
+          "ref_absmax": 163.19061916542677,
+          "all_finite": true
+        },
+        "median_ms": 0.108,
+        "tolerance": "roundtrip max_abs<1e-4; vs CPU fft rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 1.985
+    },
+    {
+      "name": "cufft_c2c_1d_4096",
+      "status": "PASS",
+      "note": "teardown-crash attribution subset",
+      "detail": {
+        "roundtrip": {
+          "max_abs": 9.5367431640625e-07,
+          "rel_max": 2.646688579042527e-07,
+          "rel_l2": 2.112036938178626e-07,
+          "ref_absmax": 3.603273630142212,
+          "all_finite": true
+        },
+        "vs_cpu_fft": {
+          "max_abs": 4.164959736385754e-05,
+          "rel_max": 1.314225992219316e-07,
+          "rel_l2": 1.408193938363074e-07,
+          "ref_absmax": 316.9135111498169,
+          "all_finite": true
+        },
+        "tolerance": "complex64 C2C: roundtrip max_abs<1e-4; vs CPU rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 0.001
+    },
+    {
+      "name": "cufft_rfft2_irfft2_64x96",
+      "status": "PASS",
+      "note": "teardown-crash attribution subset",
+      "detail": {
+        "roundtrip": {
+          "max_abs": 8.344650268554688e-07,
+          "rel_max": 2.1113304548861465e-07,
+          "rel_l2": 1.8407660917607536e-07,
+          "ref_absmax": 3.9523184299468994,
+          "all_finite": true
+        },
+        "vs_cpu_rfft2": {
+          "max_abs": 3.583202922641249e-05,
+          "rel_max": 1.6471573359511208e-07,
+          "rel_l2": 1.3499689011024568e-07,
+          "ref_absmax": 217.53859479199016,
+          "all_finite": true
+        },
+        "spectrum_shape": [
+          64,
+          49
+        ],
+        "tolerance": "rfft2/irfft2 64x96: roundtrip max_abs<1e-4; vs CPU rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 1.458
+    }
+  ]
+}

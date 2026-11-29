@@ -1,0 +1,239 @@
+{
+  "area": "cuda_libraries",
+  "agent": "agent-16",
+  "section": "dnn",
+  "started": "2026-11-29T18:27:34",
+  "updated": "2026-11-29T18:27:37",
+  "gpu": {
+    "torch": "2.7.1+cu118",
+    "torch_cuda": "11.8",
+    "python": "3.10.11",
+    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+    "compute_capability": "8.6",
+    "multi_processor_count": 20,
+    "total_memory_gb": 7.984,
+    "cudnn_available": true
+  },
+  "env": {
+    "HIP_PATH": "G:\\zluda\\hip",
+    "ZLUDA_CC": "8.6",
+    "HIP_VISIBLE_DEVICES": "0",
+    "TORCH_CUDNN_V8_API_DISABLED": "1",
+    "ROCBLAS_USE_HIPBLASLT": "0",
+    "ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH": "G:\\zluda\\tensile_overrides\\gfx1010_hh.csv",
+    "MIOPEN_ENABLE_LOGGING": null,
+    "ZLUDA_AUTO_OPS": null,
+    "ZLUDA_OPS_DISABLE": null,
+    "PYTHONPATH": null,
+    "CUDA_VISIBLE_DEVICES": null,
+    "torch_allow_tf32_matmul": false,
+    "torch_allow_tf32_cudnn": true,
+    "float32_matmul_precision": "highest",
+    "cudnn_enabled": true,
+    "cudnn_benchmark": false,
+    "cudnn_version_runtime": 91301
+  },
+  "tests": [
+    {
+      "name": "cudnn_conv2d_fp32_3x3",
+      "status": "PASS",
+      "note": "cuDNN->MIOpen conv2d",
+      "detail": {
+        "max_abs": 7.303162778526939e-06,
+        "rel_max": 1.6333784427125472e-07,
+        "rel_l2": 1.409012209949732e-07,
+        "ref_absmax": 44.712006645554816,
+        "all_finite": true,
+        "median_ms": 0.114,
+        "shape": [
+          4,
+          16,
+          32,
+          32
+        ],
+        "dtype": "float32",
+        "tolerance": "rel_l2<0.0001, rel_max<0.001"
+      },
+      "error": null,
+      "elapsed_s": 1.271
+    },
+    {
+      "name": "cudnn_conv2d_fp32_5x5",
+      "status": "PASS",
+      "note": "cuDNN->MIOpen conv2d 5x5",
+      "detail": {
+        "max_abs": 7.161044688785978e-06,
+        "rel_max": 1.8529155471455889e-07,
+        "rel_l2": 1.4111011068889708e-07,
+        "ref_absmax": 38.6474424040402,
+        "all_finite": true,
+        "median_ms": 0.163,
+        "shape": [
+          2,
+          8,
+          64,
+          64
+        ],
+        "dtype": "float32",
+        "tolerance": "rel_l2<0.0001, rel_max<0.001"
+      },
+      "error": null,
+      "elapsed_s": 0.005
+    },
+    {
+      "name": "cudnn_conv2d_fp16_3x3",
+      "status": "PASS",
+      "note": "cuDNN->MIOpen conv2d fp16",
+      "detail": {
+        "max_abs": 0.022473837248981,
+        "rel_max": 0.0005533852261433179,
+        "rel_l2": 0.0003104356782261263,
+        "ref_absmax": 40.611559881363064,
+        "all_finite": true,
+        "median_ms": 0.244,
+        "shape": [
+          4,
+          16,
+          32,
+          32
+        ],
+        "dtype": "float16",
+        "tolerance": "rel_l2<0.005, rel_max<0.05"
+      },
+      "error": null,
+      "elapsed_s": 0.067
+    },
+    {
+      "name": "cudnn_maxpool2d_2x2",
+      "status": "PASS",
+      "note": "F.max_pool2d exactness",
+      "detail": {
+        "max_abs": 0.0,
+        "rel_max": 0.0,
+        "rel_l2": 0.0,
+        "ref_absmax": 4.033751964569092,
+        "all_finite": true,
+        "path_note": "torch native CUDA pooling kernel (PyTorch does not use cuDNN for max_pool2d)",
+        "tolerance": "max_abs == 0 exactly (selection-only op)"
+      },
+      "error": null,
+      "elapsed_s": 0.013
+    },
+    {
+      "name": "cudnn_maxpool2d_3x3_s2_p1",
+      "status": "PASS",
+      "note": "F.max_pool2d exactness",
+      "detail": {
+        "max_abs": 0.0,
+        "rel_max": 0.0,
+        "rel_l2": 0.0,
+        "ref_absmax": 4.088483810424805,
+        "all_finite": true,
+        "tolerance": "max_abs == 0 exactly"
+      },
+      "error": null,
+      "elapsed_s": 0.001
+    },
+    {
+      "name": "cudnn_conv_transpose2d_fp32",
+      "status": "PASS",
+      "note": "cuDNN->MIOpen conv_transpose2d",
+      "detail": {
+        "max_abs": 4.8719153373788515e-06,
+        "rel_max": 1.958142871230603e-07,
+        "rel_l2": 1.226134717189495e-07,
+        "ref_absmax": 24.880285340553705,
+        "all_finite": true,
+        "median_ms": 0.168,
+        "shape": [
+          4,
+          16,
+          32,
+          32
+        ],
+        "tolerance": "rel_l2<1e-4, rel_max<1e-3"
+      },
+      "error": null,
+      "elapsed_s": 0.319
+    },
+    {
+      "name": "cudnn_conv_transpose2d_fp16",
+      "status": "PASS",
+      "note": "cuDNN->MIOpen conv_transpose2d fp16",
+      "detail": {
+        "max_abs": 0.015581952407956123,
+        "rel_max": 0.0005650356733655997,
+        "rel_l2": 0.0002887791855412119,
+        "ref_absmax": 27.576935656368732,
+        "all_finite": true,
+        "median_ms": 0.332,
+        "shape": [
+          4,
+          16,
+          32,
+          32
+        ],
+        "tolerance": "rel_l2<5e-3 (fp16)"
+      },
+      "error": null,
+      "elapsed_s": 0.181
+    },
+    {
+      "name": "native_fallback_batchnorm2d",
+      "status": "PASS",
+      "note": "cuDNN BN unmapped; native path with cudnn disabled (clean process)",
+      "detail": {
+        "max_abs": 4.7134557012995515e-07,
+        "rel_max": 1.3097968769232217e-07,
+        "rel_l2": 5.3485439035563965e-08,
+        "ref_absmax": 3.5986157734409128,
+        "all_finite": true,
+        "running_mean_err": 4.668265773943858e-10,
+        "running_var_err": 8.405318485671387e-08,
+        "eval_mode": {
+          "max_abs": 3.286096488253065e-07,
+          "rel_max": 8.943288337483596e-08,
+          "rel_l2": 5.7984052135428665e-08,
+          "ref_absmax": 3.6743716228852863,
+          "all_finite": true
+        },
+        "method": "torch.backends.cudnn.enabled=False -> native BatchNorm2d",
+        "tolerance": "train rel_l2<1e-5, running stats exact-ish, eval rel_l2<1e-5"
+      },
+      "error": null,
+      "elapsed_s": 0.425
+    },
+    {
+      "name": "native_fallback_lstm",
+      "status": "PASS",
+      "note": "cuDNN RNN unmapped; native path with cudnn disabled from creation",
+      "detail": {
+        "out": {
+          "max_abs": 4.944491782676863e-08,
+          "rel_max": 1.1446477396088733e-07,
+          "rel_l2": 1.23468339419939e-07,
+          "ref_absmax": 0.431966238308949,
+          "all_finite": true
+        },
+        "h_n": {
+          "max_abs": 4.944491782676863e-08,
+          "rel_max": 1.1446477396088733e-07,
+          "rel_l2": 1.300886548346559e-07,
+          "ref_absmax": 0.431966238308949,
+          "all_finite": true
+        },
+        "c_n": {
+          "max_abs": 7.591833817155447e-08,
+          "rel_max": 9.38018982880856e-08,
+          "rel_l2": 8.772409368374125e-08,
+          "ref_absmax": 0.8093475671291117,
+          "all_finite": true
+        },
+        "method": "torch.backends.cudnn.enabled=False -> native LSTM (cuDNN off before model creation, per zluda_ops.cudnn_fallback guidance)",
+        "tolerance": "rel_l2<1e-4 vs CPU float64 LSTM with identical weights"
+      },
+      "error": null,
+      "elapsed_s": 0.316
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+[gate] phase2_kernels.py: rc=0 ['SUMMARY 9/9 phase-2 kernel checks passed']
+[gate] attn_fused_gen.py: rc=0 ['SUMMARY fused-attention decode: ctx=1024:1.213x, ctx=2048:1.01x']
+[gate] shim_smoke.py: rc=0 ['SUMMARY 4/4 shim checks passed']
+[gate] train_suite.py: rc=0 ['SUMMARY 7/7 training checks passed']
+[gate] checks=36 bad=0 regressions=0
+REGRESSION GATE: PASS
