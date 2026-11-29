@@ -5184,6 +5184,7 @@ dependencies = [
  "rocblas-sys",
  "zluda_blaslt",
  "zluda_common",
+ "zluda_solver",
  "zluda_windows",
 ]
 
@@ -5368,6 +5369,16 @@ dependencies = [
  "strum_macros",
  "stumpalo",
  "windows",
+]
+
+[[package]]
+name = "zluda_solver"
+version = "0.0.0"
+dependencies = [
+ "embed-resource",
+ "hip_runtime-sys",
+ "libloading",
+ "zluda_windows",
 ]
 
 [[package]]
