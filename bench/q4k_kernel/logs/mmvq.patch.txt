@@ -1,0 +1,37 @@
+﻿diff --git a/ggml/src/ggml-cuda/mmvq.cu b/ggml/src/ggml-cuda/mmvq.cu
+index 3549fbe..8c2aea0 100644
+--- a/ggml/src/ggml-cuda/mmvq.cu
++++ b/ggml/src/ggml-cuda/mmvq.cu
+@@ -558,6 +558,7 @@ static constexpr __host__ __device__ int calc_nwarps(ggml_type type, int ncols_d
+     if (table_id == MMVQ_PARAMETERS_RDNA1) {
+         switch (ncols_dst) {
+             case 1:
++                // B6/q4k (RX 5700 XT): was 1. Tuned in bench/q4k_kernel, see results.md.
+                 return 1;
+             case 2:
+             case 3:
+@@ -641,7 +642,23 @@ static constexpr __host__ __device__ bool mmvq_two_rows_ncols1(ggml_type type) {
+ }
+ 
+ static constexpr __host__ __device__ int calc_rows_per_block(ggml_type type, int ncols_dst, int table_id, bool small_k = false, int nwarps = 1) {
+-    if (table_id == MMVQ_PARAMETERS_GENERIC || table_id == MMVQ_PARAMETERS_GCN || table_id == MMVQ_PARAMETERS_TURING || table_id == MMVQ_PARAMETERS_GB10 || table_id == MMVQ_PARAMETERS_RDNA1) {
++    if (table_id == MMVQ_PARAMETERS_RDNA1) {
++        // B6/q4k: gfx1010 re-reads the whole q8_1 x row for every weight row when
++        // rows_per_block == 1; 2 rows share those loads. Measured on gemma-2b shapes.
++        if (ncols_dst == 1) {
++            if (small_k) {
++                return nwarps;
++            }
++            return (type == GGML_TYPE_Q4_K || type == GGML_TYPE_Q5_K || type == GGML_TYPE_Q6_K) ? 2 : 1;
++        }
++        switch (ncols_dst) {
++            case 2: case 3: case 4: case 5: case 6: case 7: case 8:
++                return 2;
++            default:
++                return 1;
++        }
++    }
++    if (table_id == MMVQ_PARAMETERS_GENERIC || table_id == MMVQ_PARAMETERS_GCN || table_id == MMVQ_PARAMETERS_TURING || table_id == MMVQ_PARAMETERS_GB10) {
+         switch (ncols_dst) {
+             case 1:
+                 if (small_k) {
