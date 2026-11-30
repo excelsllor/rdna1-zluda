@@ -80,3 +80,8 @@ bench/qb/*.npz
 bench/qb/_*.out
 bench/qb/__pycache__/
 bench/qb/logs/
+bench/qb_implicit/*.exe
+bench/qb_implicit/*.asm
+bench/qb_implicit/*.json
+bench/qb_implicit/*.log
+bench/qb_implicit/__pycache__/
