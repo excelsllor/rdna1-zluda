@@ -75,3 +75,8 @@ bench/h_adaptive/*.exe
 bench/h_adaptive/*.json
 bench/h_adaptive/__pycache__/
 bench/h_adaptive/*.log
+bench/qb/*.exe
+bench/qb/*.npz
+bench/qb/_*.out
+bench/qb/__pycache__/
+bench/qb/logs/
