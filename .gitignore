@@ -52,3 +52,7 @@ bench/rq4/analysis/*.safetensors
 bench/rq4/*.safetensors
 bench/rq4/*.gguf
 bench/rq4/__pycache__/
+bench/rq4/analysis/out/
+bench/rq4/analysis/*.safetensors
+bench/rq4/analysis/*.gguf
+bench/rq4/analysis/__pycache__/
