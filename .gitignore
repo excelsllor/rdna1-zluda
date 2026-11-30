@@ -56,3 +56,8 @@ bench/rq4/analysis/out/
 bench/rq4/analysis/*.safetensors
 bench/rq4/analysis/*.gguf
 bench/rq4/analysis/__pycache__/
+bench/rga_study/rga/
+bench/rga_study/*.zip
+bench/rga_study/out/
+bench/rga_study/*.csv
+bench/rga_study/*.o

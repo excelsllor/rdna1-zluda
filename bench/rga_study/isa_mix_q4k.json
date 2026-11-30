@@ -1,0 +1,13 @@
+[
+  {
+    "kernel": "_ZL18mul_mat_vec_q4_K_1ILi2ELi4EEvPKvS1_Pfjjj",
+    "total": 693,
+    "VALU": 418,
+    "LDS": 26,
+    "VMEM": 35,
+    "SMEM": 3,
+    "SALU": 211,
+    "BRANCH": 0,
+    "OTHER": 0
+  }
+]
