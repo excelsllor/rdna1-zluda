@@ -85,3 +85,8 @@ bench/qb_implicit/*.asm
 bench/qb_implicit/*.json
 bench/qb_implicit/*.log
 bench/qb_implicit/__pycache__/
+bench/isa_qb66/*.hsaco
+bench/isa_qb66/*.o
+bench/isa_qb66/*.s
+bench/isa_qb66/*.json
+bench/isa_qb66/__pycache__/
