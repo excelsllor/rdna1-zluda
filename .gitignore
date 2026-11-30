@@ -45,3 +45,10 @@ b1/donor_mac.csv
 b1/transfer_diff.csv
 b1/donor_scan.txt
 bench/graph_decode.py.mine
+bench/rq4/kernel/*.exe
+bench/rq4/kernel/*.s
+bench/rq4/analysis/out/
+bench/rq4/analysis/*.safetensors
+bench/rq4/*.safetensors
+bench/rq4/*.gguf
+bench/rq4/__pycache__/
