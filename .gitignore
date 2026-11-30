@@ -64,3 +64,10 @@ bench/rga_study/*.o
 bench/rq4/variants/*.exe
 bench/rq4/variants/logs/
 bench/rq4/variants/__pycache__/
+bench/q4kt/*.gguf
+bench/q4kt/*.bin
+bench/q4kt/*.npy
+bench/q4kt/out/
+bench/rga_study/dl/
+bench/q4kt/gputest/
+q4kt_dump.py
