@@ -61,3 +61,6 @@ bench/rga_study/*.zip
 bench/rga_study/out/
 bench/rga_study/*.csv
 bench/rga_study/*.o
+bench/rq4/variants/*.exe
+bench/rq4/variants/logs/
+bench/rq4/variants/__pycache__/
