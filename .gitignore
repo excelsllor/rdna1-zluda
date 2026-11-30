@@ -71,3 +71,7 @@ bench/q4kt/out/
 bench/rga_study/dl/
 bench/q4kt/gputest/
 q4kt_dump.py
+bench/h_adaptive/*.exe
+bench/h_adaptive/*.json
+bench/h_adaptive/__pycache__/
+bench/h_adaptive/*.log
