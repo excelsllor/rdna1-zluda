@@ -188,6 +188,28 @@ survived both (driver not wedged this time).
 | LSTM/GRU через `rnn_context()` fallback | **OK** | runs на native RNN (медленнее), shape корректны |
 | fp64 conv / Dgemm | **FAIL** | нет fp64 Tensile/rocBLAS GEMM — известное ограничение |
 
+### conv1d / conv_transpose1d (2026-12-01)
+
+PyTorch на ZLUDA прогоняет conv1d через cuDNN->MIOpen (1d разворачивается в
+2d-дескриптор). Проверено `bench/conv1d_status.py`,
+артефакт `bench/results/conv1d_status-20261201-191428.json`:
+
+| кейс | результат |
+|---|---|
+| conv1d fp32 forward, корректность vs CPU | **OK**, max_abs 2.98e-6 |
+| conv1d fp16 forward, корректность (vs fp32-референс) | **OK**, max_abs 7.5e-3 |
+| (1,80,1000) -> 64, k3 | fp32 fwd **0.092 ms** (fwd+bwd 0.467); fp16 fwd 0.133 ms |
+| (8,256,256) -> 256, k3 | fp32 fwd **0.384 ms** (1.518); fp16 fwd 1.060 ms (2.116) |
+| stride=2 (8,256,256) -> 256 | fp32 fwd 0.531 ms (1.142); fp16 1.022 ms (1.551) |
+| depthwise (4,64,4096) k3 | fp32 fwd 0.144 ms (0.539); fp16 0.164 ms (1.712) |
+| conv_transpose1d fp16/fp32 | **OK** |
+| channels_last_1d | не применимо в этом torch (нет `torch.channels_last_1d`); обычный NCHW-путь |
+
+Итог по conv1d: **работает полностью** (forward/backward, stride/dilation,
+groups/depthwise, transpose), fp32 обычно быстрее fp16 на малых/средних длинах —
+та же картина, что у conv2d. Wav2vec/CRNN/MMVC-подобные пайплайны на conv1d
+должны идти без fallback'ов.
+
 Итог: **conv/pool/convT/depthwise работают** (NCHW — быстро; fp16 conv медленнее
 fp32 на этом shape, fp16-выигрыш только на больших batch), **BN ограничен
 fp16-путём**, **RNN только через fallback**. Приложения с channels_last

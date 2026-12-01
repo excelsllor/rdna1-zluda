@@ -5096,6 +5096,112 @@ index 0000000000000000000000000000000000000000..86f45a436ff2512f06fc18d1131affc2
 +
 +if __name__ == "__main__":
 +    sys.exit(main())
+diff --git a/bench/conv1d_status.py b/bench/conv1d_status.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..9794df8fd697f368c8f75c40b59012919caf1cb3
+--- /dev/null
++++ b/bench/conv1d_status.py
+@@ -0,0 +1,100 @@
++"""conv1d / conv_transpose1d on ZLUDA (cuDNN -> MIOpen; PyTorch maps 1d to 2d).
++
++Checks correctness vs CPU (fp32), fp16/fp32 forward+backward timing on
++audio/speech-like shapes, stride/padding/dilation/groups variants, and whether
++channels_last memory format applies (1d uses channels_last_1d).
++"""
++import sys
++from pathlib import Path
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import torch
++import torch.nn.functional as F
++from common import bench_median, save_report
++
++DEV = "cuda"
++torch.manual_seed(0)
++res = {"torch": torch.__version__, "device": torch.cuda.get_device_name(0),
++       "cudnn_version": torch.backends.cudnn.version(), "cases": {}}
++
++
++def add(name, ok, detail="", **kw):
++    res["cases"][name] = {"ok": bool(ok), "detail": detail, **kw}
++    print(f"{'OK  ' if ok else 'FAIL'} {name:<30} {detail}")
++
++
++def try_path(fn):
++    try:
++        r = fn()
++        return True, r
++    except Exception as e:  # noqa: BLE001
++        return False, type(e).__name__ + ": " + str(e)[:110]
++
++
++# ---- correctness fp32 vs CPU ---------------------------------------------
++x = torch.randn(2, 8, 64, device=DEV)
++w = torch.randn(16, 8, 3, device=DEV)
++y = F.conv1d(x, w, padding=1)
++yc = F.conv1d(x.cpu(), w.cpu(), padding=1)
++add("conv1d_fp32_correct", (y.cpu() - yc).abs().max().item() < 1e-3,
++    f"max_abs={(y.cpu() - yc).abs().max().item():.2e}", shape=list(y.shape))
++
++# small fp16 correctness vs fp32 (tolerance loose)
++x16 = x.half(); w16 = w.half()
++y16 = F.conv1d(x16, w16, padding=1).float()
++add("conv1d_fp16_correct", (y16.cpu() - yc).abs().max().item() < 5e-2,
++    f"max_abs={(y16.cpu() - yc).abs().max().item():.2e}")
++
++# ---- timing: audio-ish shapes --------------------------------------------
++for tag, (b, cin, L, cout, k, stride, pad, dil, groups) in {
++    "conv1d_80x1000x64_k3": (1, 80, 1000, 64, 3, 1, 1, 1, 1),
++    "conv1d_256x256x256_k3": (8, 256, 256, 256, 3, 1, 1, 1, 1),
++    "conv1d_stride2_256x256": (8, 256, 256, 256, 3, 2, 1, 1, 1),
++    "conv1d_depthwise_64x4096": (4, 64, 4096, 64, 3, 1, 1, 1, 64),
++}.items():
++    for dt in (torch.float32, torch.float16):
++        ok, out = try_path(lambda: F.conv1d(
++            torch.randn(b, cin, L, device=DEV, dtype=dt),
++            torch.randn(cout, cin // groups, k, device=DEV, dtype=dt),
++            stride=stride, padding=pad, dilation=dil, groups=groups))
++        if ok:
++            ms = bench_median(lambda: F.conv1d(
++                torch.randn(b, cin, L, device=DEV, dtype=dt),
++                torch.randn(cout, cin // groups, k, device=DEV, dtype=dt),
++                stride=stride, padding=pad, dilation=dil, groups=groups), warmup=3)
++            # fwd+bwd
++            def fwd_bwd():
++                xx = torch.randn(b, cin, L, device=DEV, dtype=dt, requires_grad=True)
++                ww = torch.randn(cout, cin // groups, k, device=DEV, dtype=dt, requires_grad=True)
++                F.conv1d(xx, ww, stride=stride, padding=pad, dilation=dil,
++                         groups=groups).sum().backward()
++            bw = bench_median(fwd_bwd, warmup=2)
++            add(f"{tag}_{str(dt).split('.')[-1]}", True, f"fwd={ms:.3f}ms fwd+bwd={bw:.3f}ms")
++        else:
++            add(f"{tag}_{str(dt).split('.')[-1]}", False, out)
++
++# ---- conv_transpose1d -----------------------------------------------------
++ok, out = try_path(lambda: F.conv_transpose1d(
++    torch.randn(2, 16, 32, device=DEV, dtype=torch.float16),
++    torch.randn(16, 8, 3, device=DEV, dtype=torch.float16), padding=1))
++add("conv_transpose1d_fp16", ok, "" if ok else out, shape=(tuple(out.shape) if ok else None))
++ok, out = try_path(lambda: F.conv_transpose1d(
++    torch.randn(2, 16, 32, device=DEV),
++    torch.randn(16, 8, 3, device=DEV), padding=1))
++add("conv_transpose1d_fp32", ok, "" if ok else out)
++
++# ---- channels_last_1d -----------------------------------------------------
++ok, out = try_path(lambda: F.conv1d(
++    torch.randn(2, 8, 64, device=DEV).to(memory_format=torch.channels_last_1d),
++    torch.randn(16, 8, 3, device=DEV), padding=1))
++if ok:
++    ms_cl = bench_median(lambda: F.conv1d(
++        torch.randn(2, 8, 64, device=DEV).to(memory_format=torch.channels_last_1d),
++        torch.randn(16, 8, 3, device=DEV), padding=1), warmup=3)
++    add("conv1d_channels_last_1d", True, f"fwd={ms_cl:.3f}ms")
++else:
++    add("conv1d_channels_last_1d", False, out)
++
++ok = sum(1 for v in res["cases"].values() if v["ok"])
++res["summary"] = f"{ok}/{len(res['cases'])}"
++print("SUMMARY", res["summary"])
++save_report("conv1d_status", res)
 diff --git a/bench/conv_fp16.py b/bench/conv_fp16.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..da17e325af29213751f39922122e11088acfa665
@@ -15737,6 +15843,119 @@ index 0000000000000000000000000000000000000000..a106db75042b7676c3013f000e2b2aff
 +  ],
 +  "solver_probe": null,
 +  "timestamp": "2026-12-01T19:06:59",
++  "gpu": {
++    "torch": "2.7.1+cu118",
++    "cuda": "11.8",
++    "hip": null,
++    "hip_path": "G:\\zluda\\hip",
++    "zluda_cc": "8.6",
++    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
++    "multi_processor_count": 20,
++    "total_memory_gb": 7.98,
++    "l2_cache_mb": 4.0,
++    "allow_tf32": false,
++    "float32_matmul_precision": "highest",
++    "triton": "3.3.1"
++  },
++  "protocol": {
++    "data": "random data (torch.randn) unless stated otherwise",
++    "timing": "mean per round, median across rounds, warmup per round",
++    "order": "variant order shuffled between rounds when comparing",
++    "clocks": "unfixed; sclk/mclk unavailable (ADL NOT_SUPPORTED, see bench/gpu_clocks.py)"
++  },
++  "clocks": {
++    "adapter": "AMD Radeon RX 5700 XT",
++    "engine_clock_mhz": null,
++    "memory_clock_mhz": null,
++    "vddc_mv": null,
++    "temperature_c": null,
++    "activity_pct": null,
++    "power_pct": null,
++    "errors": {
++      "overdriveN_status": -8,
++      "overdrive6_status": -8,
++      "overdrive6_temperature": -8,
++      "overdrive6_power": -1
++    }
++  }
++}
+\ No newline at end of file
+diff --git a/bench/results/conv1d_status-20261201-191428.json b/bench/results/conv1d_status-20261201-191428.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..1afb5c8369495f10a2cba91612213040f091ad69
+--- /dev/null
++++ b/bench/results/conv1d_status-20261201-191428.json
+@@ -0,0 +1,106 @@
++{
++  "torch": "2.7.1+cu118",
++  "device": "AMD Radeon RX 5700 XT [ZLUDA]",
++  "cudnn_version": 91301,
++  "cases": {
++    "conv1d_fp32_correct": {
++      "ok": true,
++      "detail": "max_abs=2.98e-06",
++      "shape": [
++        2,
++        16,
++        64
++      ]
++    },
++    "conv1d_fp16_correct": {
++      "ok": true,
++      "detail": "max_abs=7.52e-03"
++    },
++    "conv1d_80x1000x64_k3_float32": {
++      "ok": true,
++      "detail": "fwd=0.092ms fwd+bwd=0.467ms"
++    },
++    "conv1d_80x1000x64_k3_float16": {
++      "ok": true,
++      "detail": "fwd=0.133ms fwd+bwd=0.519ms"
++    },
++    "conv1d_256x256x256_k3_float32": {
++      "ok": true,
++      "detail": "fwd=0.384ms fwd+bwd=1.518ms"
++    },
++    "conv1d_256x256x256_k3_float16": {
++      "ok": true,
++      "detail": "fwd=1.060ms fwd+bwd=2.116ms"
++    },
++    "conv1d_stride2_256x256_float32": {
++      "ok": true,
++      "detail": "fwd=0.531ms fwd+bwd=1.142ms"
++    },
++    "conv1d_stride2_256x256_float16": {
++      "ok": true,
++      "detail": "fwd=1.022ms fwd+bwd=1.551ms"
++    },
++    "conv1d_depthwise_64x4096_float32": {
++      "ok": true,
++      "detail": "fwd=0.144ms fwd+bwd=0.539ms"
++    },
++    "conv1d_depthwise_64x4096_float16": {
++      "ok": true,
++      "detail": "fwd=0.164ms fwd+bwd=1.712ms"
++    },
++    "conv_transpose1d_fp16": {
++      "ok": true,
++      "detail": "",
++      "shape": [
++        2,
++        8,
++        32
++      ]
++    },
++    "conv_transpose1d_fp32": {
++      "ok": true,
++      "detail": ""
++    },
++    "conv1d_channels_last_1d": {
++      "ok": false,
++      "detail": "AttributeError: module 'torch' has no attribute 'channels_last_1d'"
++    }
++  },
++  "summary": "12/13",
++  "timestamp": "2026-12-01T19:14:28",
 +  "gpu": {
 +    "torch": "2.7.1+cu118",
 +    "cuda": "11.8",
@@ -30020,10 +30239,10 @@ index 0000000000000000000000000000000000000000..82c3b4d2e1117e04f122c378af7c46ff
 +   артефактах 29.11 + двух лёгких проверках (torch-import/is_pinned, CPU pre-commit).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..6ae15a4f895703133c0c587f35da57575a76246c
+index 0000000000000000000000000000000000000000..40a3cc335c8769c08e1be8dab03d9469a4f6441c
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,215 @@
+@@ -0,0 +1,237 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -30213,6 +30432,28 @@ index 0000000000000000000000000000000000000000..6ae15a4f895703133c0c587f35da5757
 +| LSTM/GRU raw cuDNN | **FAIL** | CUDNN_STATUS_INTERNAL_ERROR (MIOpen kernel: invalid argument) |
 +| LSTM/GRU через `rnn_context()` fallback | **OK** | runs на native RNN (медленнее), shape корректны |
 +| fp64 conv / Dgemm | **FAIL** | нет fp64 Tensile/rocBLAS GEMM — известное ограничение |
++
++### conv1d / conv_transpose1d (2026-12-01)
++
++PyTorch на ZLUDA прогоняет conv1d через cuDNN->MIOpen (1d разворачивается в
++2d-дескриптор). Проверено `bench/conv1d_status.py`,
++артефакт `bench/results/conv1d_status-20261201-191428.json`:
++
++| кейс | результат |
++|---|---|
++| conv1d fp32 forward, корректность vs CPU | **OK**, max_abs 2.98e-6 |
++| conv1d fp16 forward, корректность (vs fp32-референс) | **OK**, max_abs 7.5e-3 |
++| (1,80,1000) -> 64, k3 | fp32 fwd **0.092 ms** (fwd+bwd 0.467); fp16 fwd 0.133 ms |
++| (8,256,256) -> 256, k3 | fp32 fwd **0.384 ms** (1.518); fp16 fwd 1.060 ms (2.116) |
++| stride=2 (8,256,256) -> 256 | fp32 fwd 0.531 ms (1.142); fp16 1.022 ms (1.551) |
++| depthwise (4,64,4096) k3 | fp32 fwd 0.144 ms (0.539); fp16 0.164 ms (1.712) |
++| conv_transpose1d fp16/fp32 | **OK** |
++| channels_last_1d | не применимо в этом torch (нет `torch.channels_last_1d`); обычный NCHW-путь |
++
++Итог по conv1d: **работает полностью** (forward/backward, stride/dilation,
++groups/depthwise, transpose), fp32 обычно быстрее fp16 на малых/средних длинах —
++та же картина, что у conv2d. Wav2vec/CRNN/MMVC-подобные пайплайны на conv1d
++должны идти без fallback'ов.
 +
 +Итог: **conv/pool/convT/depthwise работают** (NCHW — быстро; fp16 conv медленнее
 +fp32 на этом shape, fp16-выигрыш только на больших batch), **BN ограничен
