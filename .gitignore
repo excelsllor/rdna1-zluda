@@ -113,3 +113,8 @@ bench/mmv_vgpr/*.o
 bench/mmv_vgpr/*.hsaco
 bench/mmv_vgpr/__pycache__/
 .rocmlibs/dlls/
+bench/q4kt_mmq_impl/*.o
+bench/q4kt_mmq_impl/*.hsaco
+bench/q4kt_mmq_impl/*.s
+bench/q4kt_mmq_impl/*.exe
+bench/q4kt_mmq_impl/__pycache__/
