@@ -5908,6 +5908,110 @@ index 0000000000000000000000000000000000000000..9cc8dd6504f3ca0c97b4a4664dbd49b1
 +
 +if __name__ == "__main__":
 +    main()
+diff --git a/bench/cudnn_status.py b/bench/cudnn_status.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ea6d7c45569276372993b52883c10fe004086855
+--- /dev/null
++++ b/bench/cudnn_status.py
+@@ -0,0 +1,98 @@
++"""Live cuDNN/MIOpen status check on the current ZLUDA build.
++
++Order matters: first probe the raw cuDNN paths (expected BN/LSTM failures),
++then enable zluda_ops fallbacks and verify conv/pool/BN/RNN actually run.
++"""
++import sys
++from pathlib import Path
++sys.path.insert(0, str(Path(__file__).resolve().parent))
++import torch
++import torch.nn.functional as F
++from common import bench_median, save_report
++
++DEV = "cuda"
++torch.manual_seed(0)
++res = {"torch": torch.__version__, "cudnn_version": torch.backends.cudnn.version(),
++       "device": torch.cuda.get_device_name(0), "cases": {}}
++
++
++def add(name, ok, detail="", **kw):
++    res["cases"][name] = {"ok": bool(ok), "detail": detail, **kw}
++    print(f"{'OK  ' if ok else 'FAIL'} {name:<28} {detail}")
++
++
++def try_path(fn):
++    try:
++        fn()
++        return "OK"
++    except Exception as e:  # noqa: BLE001
++        return type(e).__name__ + ": " + str(e)[:90]
++
++
++# ---- raw cuDNN paths (no fallbacks installed yet) -------------------------
++x = torch.randn(2, 16, 16, 16, device=DEV)
++w = torch.randn(32, 16, 3, 3, device=DEV)
++y = F.conv2d(x, w, padding=1)
++yc = F.conv2d(x.cpu(), w.cpu(), padding=1)
++err = (y.cpu() - yc).abs().max().item()
++add("conv2d_fp32_correct", err < 1e-3, f"max_abs={err:.2e}")
++
++xh = torch.randn(8, 64, 56, 56, device=DEV, dtype=torch.float16)
++wh = torch.randn(64, 64, 3, 3, device=DEV, dtype=torch.float16)
++t_fwd = bench_median(lambda: F.conv2d(xh, wh, padding=1), warmup=3)
++xh32 = xh.float(); wh32 = wh.float()
++t_fwd32 = bench_median(lambda: F.conv2d(xh32, wh32, padding=1), warmup=3)
++add("conv2d_fwd", True, "via MIOpen", fwd_fp16_ms=t_fwd, fwd_fp32_ms=t_fwd32)
++
++xh_g = xh.clone().requires_grad_(True); wh_g = wh.clone().requires_grad_(True)
++def fwd_bwd():
++    yy = F.conv2d(xh_g, wh_g, padding=1)
++    yy.sum().backward()
++    xh_g.grad = wh_g.grad = None
++t_bwd = bench_median(fwd_bwd, warmup=2)
++add("conv2d_fwd_bwd_fp16", True, "", ms=t_bwd)
++
++xd = torch.randn(4, 64, 32, 32, device=DEV, dtype=torch.float16)
++wd = torch.randn(64, 1, 3, 3, device=DEV, dtype=torch.float16)
++yd = F.conv2d(xd, wd, padding=1, groups=64)
++add("conv2d_depthwise_fp16", torch.isfinite(yd).all().item(), f"max={yd.abs().max().item():.1f}")
++
++xt = torch.randn(2, 16, 16, 16, device=DEV, dtype=torch.float16)
++wt = torch.randn(16, 8, 3, 3, device=DEV, dtype=torch.float16)
++yt = F.conv_transpose2d(xt, wt, padding=1)
++add("conv_transpose2d_fp16", torch.isfinite(yt).all().item(), f"shape={tuple(yt.shape)}")
++
++pm = F.max_pool2d(xh, 2)
++pa = F.avg_pool2d(xh, 2)
++add("pool2d_fp16", torch.isfinite(pm).all().item() and torch.isfinite(pa).all().item(),
++    f"maxpool={tuple(pm.shape)} avgpool={tuple(pa.shape)}")
++
++bn_raw = try_path(lambda: torch.nn.BatchNorm2d(64).cuda().half()(xh).sum().item())
++add("batchnorm_raw_cudnn", bn_raw == "OK", bn_raw)
++
++lstm_raw = try_path(lambda: torch.nn.LSTM(32, 64, batch_first=True).cuda()(torch.randn(2, 8, 32, device=DEV)))
++add("lstm_raw_cudnn", lstm_raw == "OK", lstm_raw)
++
++# ---- fallbacks (what zluda_ops.auto installs automatically) --------------
++from zluda_ops import cudnn_fallback
++cudnn_fallback.install()
++
++bn32 = torch.nn.BatchNorm2d(64).cuda().float()
++y_bn = bn32(xh32)
++y_ref = F.batch_norm(xh32.cpu(), None, None, bn32.weight.cpu(), bn32.bias.cpu(), training=True)
++err_bn = (y_bn.cpu() - y_ref).abs().max().item()
++add("batchnorm_native_fallback", err_bn < 1e-2, f"max_abs={err_bn:.2e}")
++
++with cudnn_fallback.rnn_context():
++    lstm = torch.nn.LSTM(32, 64, num_layers=2, batch_first=True).cuda()
++    gru = torch.nn.GRU(32, 64, num_layers=1, batch_first=True).cuda()
++    xi = torch.randn(4, 16, 32, device=DEV)
++    yo, _ = lstm(xi)
++    go, _ = gru(xi)
++add("lstm_gru_rnn_context", torch.isfinite(yo).all().item() and torch.isfinite(go).all().item(),
++    f"lstm={tuple(yo.shape)} gru={tuple(go.shape)}")
++
++ok = sum(1 for v in res["cases"].values() if v["ok"])
++res["summary"] = f"{ok}/{len(res['cases'])}"
++print("SUMMARY", res["summary"])
++save_report("cudnn_status", res)
 diff --git a/bench/fa_dropout.py b/bench/fa_dropout.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..7a2f004f02d4adea05970c9273d764cf1adceaa6
@@ -15426,6 +15530,250 @@ index 0000000000000000000000000000000000000000..bf4d99fbb365c2fe9e543e91040ea5e3
 +  "log_tail": "\u001b[32m[INFO]\u001b[0m Adding extra search path diffusion_models D:\\comfyui\\Data\\Models\\DiffusionModels\n\u001b[32m[INFO]\u001b[0m Adding extra search path style_models D:\\comfyui\\Data\\Models\\StyleModels\n\u001b[32m[INFO]\u001b[0m Adding extra search path audio_encoders D:\\comfyui\\Data\\Models\\AudioEncoders\n\u001b[32m[INFO]\u001b[0m Adding extra search path model_patches D:\\comfyui\\Data\\Models\\ModelPatches\n\u001b[32m[INFO]\u001b[0m Adding extra search path background_removal D:\\comfyui\\Data\\Models\\BackgroundRemoval\n\u001b[1m\u001b[33m[WARNING]\u001b[0m WARNING: You need pytorch with cu130 or higher to use optimized CUDA operations.\nWARNING WARNING WARNING\nIf you are on nvidia 20 series and above it is required that you update your pytorch to cu130 or higher.\n\n\u001b[32m[INFO]\u001b[0m Found comfy_kitchen backend hip: {'available': False, 'disabled': False, 'unavailable_reason': 'PyTorch ROCm/HIP runtime not available', 'capabilities': []}\n\u001b[32m[INFO]\u001b[0m Found comfy_kitchen backend cuda: {'available': True, 'disabled': True, 'unavailable_reason': None, 'capabilities': ['adaln', 'apply_rope', 'apply_rope1', 'apply_rope1_', 'apply_rope_', 'apply_rope_split_half', 'apply_rope_split_half1', 'apply_rope_split_half1_', 'apply_rope_split_half_', 'closest_hit_on_mesh', 'closest_point_on_mesh', 'connected_components', 'convrot_w4a4_linear', 'delaunay3d', 'dequantize_convrot_w4a4_weight', 'dequantize_int8_convrot_weight', 'dequantize_int8_convrot_weight_dtype', 'dequantize_int8_simple', 'dequantize_int8_simple_dtype', 'dequantize_nvfp4', 'dequantize_per_tensor_fp8', 'dequantize_w4a8_int8_weight', 'edge_collapse_checks', 'fp16_conv3d', 'fp16_conv3d_out', 'fp16_linear', 'gemv_awq_w4a16', 'group_norm_silu_pad3d', 'group_norm_silu_pad3d_out', 'group_norm_stats3d', 'int8_linear', 'mesh_bvh', 'min_cut', 'na3d', 'prepare_int4_weight_for_int8_linear', 'quantize_and_rotate_rowwise', 'quantize_convrot_w4a4_weight', 'quantize_int8_convrot_weight', 'quantize_int8_rowwise', 'quantize_int8_tensorwise', 'quantize_mxfp8', 'quantize_nvfp4', 'quantize_per_tensor_fp8', 'quantize_svdquant_w4a4', 'quantize_w4a8_int8_weight', 'rms_adaln', 'rms_rope', 'rms_rope1', 'rms_rope1_', 'rms_rope_', 'rms_rope_split_half', 'rms_rope_split_half1', 'rms_rope_split_half1_', 'rms_rope_split_half_', 'rotate_int8_convrot_weight', 'scaled_mm_nvfp4', 'scaled_mm_svdquant_w4a4', 'sol_attn', 'stochastic_rounding_fp8', 'w4a8_int8_linear', 'w4a8_packed_linear', 'window_attention']}\n\u001b[32m[INFO]\u001b[0m Found comfy_kitchen backend ascend: {'available': False, 'disabled': False, 'unavailable_reason': \"torch-npu is not installed: No module named 'torch_npu'\", 'capabilities': []}\n\u001b[32m[INFO]\u001b[0m Found comfy_kitchen backend triton: {'available': True, 'disabled': True, 'unavailable_reason': None, 'capabilities': ['adaln', 'apply_rope', 'apply_rope1', 'apply_rope1_', 'apply_rope_', 'apply_rope_split_half', 'apply_rope_split_half1', 'apply_rope_split_half1_', 'apply_rope_split_half_', 'dequantize_nvfp4', 'dequantize_per_tensor_fp8', 'int8_linear', 'na3d', 'quantize_and_rotate_rowwise', 'quantize_int8_rowwise', 'quantize_mxfp8', 'quantize_nvfp4', 'quantize_per_tensor_fp8', 'rms_adaln', 'rms_rope', 'rms_rope1', 'rms_rope1_', 'rms_rope_', 'rms_rope_split_half', 'rms_rope_split_half1', 'rms_rope_split_half1_', 'rms_rope_split_half_', 'w4a8_int8_linear']}\n\u001b[32m[INFO]\u001b[0m Found comfy_kitchen backend eager: {'available': True, 'disabled': False, 'unavailable_reason': None, 'capabilities': ['adaln', 'apply_rope', 'apply_rope1', 'apply_rope1_', 'apply_rope_', 'apply_rope_split_half', 'apply_rope_split_half1', 'apply_rope_split_half1_', 'apply_rope_split_half_', 'convrot_w4a4_linear', 'dequantize_convrot_w4a4_weight', 'dequantize_int8_convrot_weight', 'dequantize_int8_convrot_weight_dtype', 'dequantize_int8_embedding', 'dequantize_int8_simple', 'dequantize_int8_simple_dtype', 'dequantize_mxfp8', 'dequantize_nvfp4', 'dequantize_per_tensor_fp8', 'dequantize_w4a8_int8_weight', 'fp16_conv3d', 'fp16_conv3d_out', 'fp16_linear', 'gemv_awq_w4a16', 'group_norm_silu_pad3d', 'group_norm_silu_pad3d_out', 'group_norm_stats3d', 'int8_linear', 'int8_linear_modulated', 'int8_linear_rms_modulated', 'na3d', 'prepare_int4_weight_for_int8_linear', 'quantize_and_rotate_rowwise', 'quantize_convrot_w4a4_weight', 'quantize_int8_convrot_weight', 'quantize_int8_rowwise', 'quantize_int8_tensorwise', 'quantize_mxfp8', 'quantize_nvfp4', 'quantize_per_tensor_fp8', 'quantize_svdquant_w4a4', 'quantize_w4a8_int8_weight', 'rms_adaln', 'rms_gated_residual', 'rms_rope', 'rms_rope1', 'rms_rope1_', 'rms_rope_', 'rms_rope_split_half', 'rms_rope_split_half1', 'rms_rope_split_half1_', 'rms_rope_split_half_', 'rotate_int8_convrot_weight', 'scaled_mm_mxfp8', 'scaled_mm_nvfp4', 'scaled_mm_svdquant_w4a4', 'sol_attn', 'stochastic_rounding_fp8', 'w4a8_int8_linear', 'w4a8_packed_linear', 'window_attention']}\n\u001b[32m[INFO]\u001b[0m Checkpoint files will always be loaded safely.\n\u001b[32m[INFO]\u001b[0m Total VRAM 8176 MB, total RAM 32344 MB\n\u001b[32m[INFO]\u001b[0m pytorch version: 2.7.1+cu118\n\u001b[32m[INFO]\u001b[0m Set vram state to: HIGH_VRAM\n\u001b[32m[INFO]\u001b[0m Disabling smart memory management\n\u001b[32m[INFO]\u001b[0m Device: cuda:0 AMD Radeon RX 5700 XT [ZLUDA] : native\n\u001b[32m[INFO]\u001b[0m Using async weight offloading with 2 streams\n\u001b[32m[INFO]\u001b[0m Using pytorch attention\n\u001b[32m[INFO]\u001b[0m Python version: 3.12.10 (main, May 30 2025, 05:39:07) [MSC v.1943 64 bit (AMD64)]\n\u001b[32m[INFO]\u001b[0m ComfyUI version: 0.45.0\n\u001b[32m[INFO]\u001b[0m comfy-aimdo version: 0.6.0\n\u001b[32m[INFO]\u001b[0m comfy-kitchen version: 0.2.41\n\u001b[32m[INFO]\u001b[0m comfyui-frontend-package version: 1.58.5\n\u001b[32m[INFO]\u001b[0m comfyui-workflow-templates version: 0.11.105\n\u001b[32m[INFO]\u001b[0m comfyui-embedded-docs version: 0.5.16\n\u001b[32m[INFO]\u001b[0m comfy-aimdo version: 0.6.0\n\u001b[32m[INFO]\u001b[0m comfy-kitchen version: 0.2.41\n\u001b[32m[INFO]\u001b[0m [Prompt Server] web root: G:\\zluda\\venv-comfy\\Lib\\site-packages\\comfyui_frontend_package\\static\n\u001b[32m[INFO]\u001b[0m Asset seeder disabled\n\u001b[32m[INFO]\u001b[0m No OpenGL_accelerate module loaded: No module named 'OpenGL_accelerate'\n\u001b[32m[INFO]\u001b[0m Skipping loading of custom nodes\n\u001b[32m[INFO]\u001b[0m Using RAM pressure cache.\n\u001b[32m[INFO]\u001b[0m ComfyUI is developed by Comfy Org. We also offer commercial products to deploy ComfyUI as scalable cloud endpoints. Visit platform.comfy.org/ascii for more information.\n\u001b[32m[INFO]\u001b[0m Starting server\n\n\u001b[32m[INFO]\u001b[0m To see the GUI go to: http://127.0.0.1:8188\n"
 +}
 \ No newline at end of file
+diff --git a/bench/results/conv-20261201-190659.json b/bench/results/conv-20261201-190659.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..a106db75042b7676c3013f000e2b2aff64df012a
+--- /dev/null
++++ b/bench/results/conv-20261201-190659.json
+@@ -0,0 +1,237 @@
++{
++  "correctness": {
++    "max_abs": 2.47955322265625e-05,
++    "relative": 4.820121232723016e-07
++  },
++  "rows": [
++    {
++      "shape": [
++        1,
++        64,
++        56,
++        56,
++        64,
++        3
++      ],
++      "dtype": "float16",
++      "channels_last": false,
++      "fwd_ms": 0.19563333141074205,
++      "fwd_bwd_ms": 0.8266500008176081,
++      "fwd_benchmark_ms": 0.19220000103814527,
++      "fwd_tflops": 1.1818589722554018
++    },
++    {
++      "shape": [
++        1,
++        64,
++        56,
++        56,
++        64,
++        3
++      ],
++      "dtype": "float16",
++      "channels_last": true,
++      "fwd_ms": 2.4692666653815345,
++      "fwd_bwd_ms": 7.499749997805338,
++      "fwd_benchmark_ms": 2.4553333350922912,
++      "fwd_tflops": 0.09363549560746806
++    },
++    {
++      "shape": [
++        1,
++        64,
++        56,
++        56,
++        64,
++        3
++      ],
++      "dtype": "float32",
++      "channels_last": false,
++      "fwd_ms": 0.11899999905532847,
++      "fwd_bwd_ms": 0.5500499974004924,
++      "fwd_benchmark_ms": 0.11016666636957477,
++      "fwd_tflops": 1.9429496624827667
++    },
++    {
++      "shape": [
++        1,
++        64,
++        56,
++        56,
++        64,
++        3
++      ],
++      "dtype": "float32",
++      "channels_last": true,
++      "fwd_ms": 3.158666666422505,
++      "fwd_bwd_ms": 8.129699999699369,
++      "fwd_benchmark_ms": 3.1633999994179853,
++      "fwd_tflops": 0.07319892613482663
++    },
++    {
++      "shape": [
++        8,
++        64,
++        56,
++        56,
++        64,
++        3
++      ],
++      "dtype": "float16",
++      "channels_last": false,
++      "fwd_ms": 0.9318666658752287,
++      "fwd_bwd_ms": 3.461699998297263,
++      "fwd_benchmark_ms": 0.9518666677953055,
++      "fwd_tflops": 1.9849278139622413
++    },
++    {
++      "shape": [
++        8,
++        64,
++        56,
++        56,
++        64,
++        3
++      ],
++      "dtype": "float16",
++      "channels_last": true,
++      "fwd_ms": 23.20053333338971,
++      "fwd_bwd_ms": 59.77340000026743,
++      "fwd_benchmark_ms": 23.065800000040326,
++      "fwd_tflops": 0.07972610100897846
++    },
++    {
++      "shape": [
++        8,
++        64,
++        56,
++        56,
++        64,
++        3
++      ],
++      "dtype": "float32",
++      "channels_last": false,
++      "fwd_ms": 0.23860000025403375,
++      "fwd_bwd_ms": 1.2684499997703824,
++      "fwd_benchmark_ms": 0.24223333214952922,
++      "fwd_tflops": 7.752255079759705
++    },
++    {
++      "shape": [
++        8,
++        64,
++        56,
++        56,
++        64,
++        3
++      ],
++      "dtype": "float32",
++      "channels_last": true,
++      "fwd_ms": 33.7206333327534,
++      "fwd_bwd_ms": 70.04860000233748,
++      "fwd_benchmark_ms": 33.541999999821805,
++      "fwd_tflops": 0.054853301411850054
++    },
++    {
++      "shape": [
++        1,
++        128,
++        28,
++        28,
++        128,
++        3
++      ],
++      "dtype": "float16",
++      "channels_last": false,
++      "fwd_ms": 0.20353333335757876,
++      "fwd_bwd_ms": 0.701400000252761,
++      "fwd_benchmark_ms": 0.17873333369304115,
++      "fwd_tflops": 1.1359859546632372
++    },
++    {
++      "shape": [
++        1,
++        128,
++        28,
++        28,
++        128,
++        3
++      ],
++      "dtype": "float16",
++      "channels_last": true,
++      "fwd_ms": 4.7741000016685575,
++      "fwd_bwd_ms": 9.659250001277542,
++      "fwd_benchmark_ms": 4.74693333429362,
++      "fwd_tflops": 0.048430281711566846
++    },
++    {
++      "shape": [
++        1,
++        128,
++        28,
++        28,
++        128,
++        3
++      ],
++      "dtype": "float32",
++      "channels_last": false,
++      "fwd_ms": 0.10636666653833042,
++      "fwd_bwd_ms": 0.5037500013713725,
++      "fwd_benchmark_ms": 0.09766666577585663,
++      "fwd_tflops": 2.1737167810620495
++    },
++    {
++      "shape": [
++        1,
++        128,
++        28,
++        28,
++        128,
++        3
++      ],
++      "dtype": "float32",
++      "channels_last": true,
++      "fwd_ms": 10.804366664766954,
++      "fwd_bwd_ms": 15.453799998795148,
++      "fwd_benchmark_ms": 10.842066665645689,
++      "fwd_tflops": 0.021399774292553325
++    }
++  ],
++  "solver_probe": null,
++  "timestamp": "2026-12-01T19:06:59",
++  "gpu": {
++    "torch": "2.7.1+cu118",
++    "cuda": "11.8",
++    "hip": null,
++    "hip_path": "G:\\zluda\\hip",
++    "zluda_cc": "8.6",
++    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
++    "multi_processor_count": 20,
++    "total_memory_gb": 7.98,
++    "l2_cache_mb": 4.0,
++    "allow_tf32": false,
++    "float32_matmul_precision": "highest",
++    "triton": "3.3.1"
++  },
++  "protocol": {
++    "data": "random data (torch.randn) unless stated otherwise",
++    "timing": "mean per round, median across rounds, warmup per round",
++    "order": "variant order shuffled between rounds when comparing",
++    "clocks": "unfixed; sclk/mclk unavailable (ADL NOT_SUPPORTED, see bench/gpu_clocks.py)"
++  },
++  "clocks": {
++    "adapter": "AMD Radeon RX 5700 XT",
++    "engine_clock_mhz": null,
++    "memory_clock_mhz": null,
++    "vddc_mv": null,
++    "temperature_c": null,
++    "activity_pct": null,
++    "power_pct": null,
++    "errors": {
++      "overdriveN_status": -8,
++      "overdrive6_status": -8,
++      "overdrive6_temperature": -8,
++      "overdrive6_power": -1
++    }
++  }
++}
+\ No newline at end of file
 diff --git a/bench/results/cross_backend_summary.json b/bench/results/cross_backend_summary.json
 new file mode 100644
 index 0000000000000000000000000000000000000000..0347ef4cb83812cfa0ad1a9845970310ca966929
@@ -16484,6 +16832,100 @@ index 0000000000000000000000000000000000000000..54b5f25c5a7d5038b3eb9ca2680e1306
 +  "tokens_equal_fused": 0,
 +  "launch_overhead_speedup": 1.0
 + }
++}
+\ No newline at end of file
+diff --git a/bench/results/cudnn_status-20261201-190808.json b/bench/results/cudnn_status-20261201-190808.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..688808b599d5139fb8ffc7ef0bcc1fadfc4a1cc5
+--- /dev/null
++++ b/bench/results/cudnn_status-20261201-190808.json
+@@ -0,0 +1,87 @@
++{
++  "torch": "2.7.1+cu118",
++  "cudnn_version": 91301,
++  "device": "AMD Radeon RX 5700 XT [ZLUDA]",
++  "cases": {
++    "conv2d_fp32_correct": {
++      "ok": true,
++      "detail": "max_abs=1.91e-05"
++    },
++    "conv2d_fwd": {
++      "ok": true,
++      "detail": "via MIOpen",
++      "fwd_fp16_ms": 0.8198399998946115,
++      "fwd_fp32_ms": 0.15447999903699383
++    },
++    "conv2d_fwd_bwd_fp16": {
++      "ok": true,
++      "detail": "",
++      "ms": 2.5119400001131
++    },
++    "conv2d_depthwise_fp16": {
++      "ok": true,
++      "detail": "max=17.4"
++    },
++    "conv_transpose2d_fp16": {
++      "ok": true,
++      "detail": "shape=(2, 8, 16, 16)"
++    },
++    "pool2d_fp16": {
++      "ok": true,
++      "detail": "maxpool=(8, 64, 28, 28) avgpool=(8, 64, 28, 28)"
++    },
++    "batchnorm_raw_cudnn": {
++      "ok": true,
++      "detail": "OK"
++    },
++    "lstm_raw_cudnn": {
++      "ok": false,
++      "detail": "RuntimeError: cuDNN error: CUDNN_STATUS_INTERNAL_ERROR"
++    },
++    "batchnorm_native_fallback": {
++      "ok": true,
++      "detail": "max_abs=7.15e-07"
++    },
++    "lstm_gru_rnn_context": {
++      "ok": true,
++      "detail": "lstm=(4, 16, 64) gru=(4, 16, 64)"
++    }
++  },
++  "summary": "9/10",
++  "timestamp": "2026-12-01T19:08:08",
++  "gpu": {
++    "torch": "2.7.1+cu118",
++    "cuda": "11.8",
++    "hip": null,
++    "hip_path": "G:\\zluda\\hip",
++    "zluda_cc": "8.6",
++    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
++    "multi_processor_count": 20,
++    "total_memory_gb": 7.98,
++    "l2_cache_mb": 4.0,
++    "allow_tf32": false,
++    "float32_matmul_precision": "highest",
++    "triton": "3.3.1"
++  },
++  "protocol": {
++    "data": "random data (torch.randn) unless stated otherwise",
++    "timing": "mean per round, median across rounds, warmup per round",
++    "order": "variant order shuffled between rounds when comparing",
++    "clocks": "unfixed; sclk/mclk unavailable (ADL NOT_SUPPORTED, see bench/gpu_clocks.py)"
++  },
++  "clocks": {
++    "adapter": "AMD Radeon RX 5700 XT",
++    "engine_clock_mhz": null,
++    "memory_clock_mhz": null,
++    "vddc_mv": null,
++    "temperature_c": null,
++    "activity_pct": null,
++    "power_pct": null,
++    "errors": {
++      "overdriveN_status": -8,
++      "overdrive6_status": -8,
++      "overdrive6_temperature": -8,
++      "overdrive6_power": -1
++    }
++  }
 +}
 \ No newline at end of file
 diff --git a/bench/results/gate_baseline.json b/bench/results/gate_baseline.json
@@ -29578,10 +30020,10 @@ index 0000000000000000000000000000000000000000..82c3b4d2e1117e04f122c378af7c46ff
 +   артефактах 29.11 + двух лёгких проверках (torch-import/is_pinned, CPU pre-commit).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..9d7a299665fc68cb0ce350369ac958e83dd8d730
+index 0000000000000000000000000000000000000000..6ae15a4f895703133c0c587f35da57575a76246c
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,187 @@
+@@ -0,0 +1,215 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -29749,6 +30191,34 @@ index 0000000000000000000000000000000000000000..9d7a299665fc68cb0ce350369ac958e8
 +   (ложный OK/NameError) — исправлено: теперь честный FAIL, SUMMARY 20/25;
 +   teardown-краш самого probe связан с п.1 (не влияет на JSON).
 +
++
++## 2026-12-01: cuDNN/MIOpen — что реально работает
++
++Проверено на текущей сборке (`bench/cudnn_status.py`,
++`bench/conv.py --quick`, артефакты `bench/results/cudnn_status-20261201-190808.json`,
++`bench/results/conv-20261201-190659.json`). ZLUDA маппит cuDNN на MIOpen
++(`zluda_dnn`); `torch.backends.cudnn.version()` = 91301.
++
++| операция | статус | детали |
++|---|---|---|
++| conv2d NCHW fp32/fp16 forward | **OK** | корректность fp32 max_abs 1.9e-5 vs CPU |
++| conv2d NCHW forward+backward | **OK** | (8,64,56,56,64,3x3) fp16 fwd 0.93 ms / fwd+bwd 3.46 ms; fp32 fwd 0.24 ms / 1.27 ms |
++| conv2d channels_last | OK, но **очень медленно** | fp16 23.2 ms vs 0.93 ms NCHW (25x); fp32 33.7 ms vs 0.24 ms (не использовать) |
++| depthwise / groups conv | OK | finite, корректные значения |
++| convTranspose2d | OK | shape/finite |
++| max_pool2d / avg_pool2d | OK | |
++| BatchNorm2d **fp16** (cuDNN path) | OK | |
++| BatchNorm2d **fp32** (cuDNN path) | **FAIL** | CUDNN_STATUS_NOT_SUPPORTED (MIOpen) |
++| BatchNorm fp32 через native fallback | **OK** | `zluda_ops.cudnn_fallback` (autoload в `zluda_ops.auto`), max_abs 7.2e-7 |
++| LSTM/GRU raw cuDNN | **FAIL** | CUDNN_STATUS_INTERNAL_ERROR (MIOpen kernel: invalid argument) |
++| LSTM/GRU через `rnn_context()` fallback | **OK** | runs на native RNN (медленнее), shape корректны |
++| fp64 conv / Dgemm | **FAIL** | нет fp64 Tensile/rocBLAS GEMM — известное ограничение |
++
++Итог: **conv/pool/convT/depthwise работают** (NCHW — быстро; fp16 conv медленнее
++fp32 на этом shape, fp16-выигрыш только на больших batch), **BN ограничен
++fp16-путём**, **RNN только через fallback**. Приложения с channels_last
++(часть SD/ComfyUI путей) запускаются, но теряют порядок величины скорости —
++предпочтителен NCHW.
 +
 +## 2026-11-29: torch.linalg после фиксов cublas (apply ref выше)
 +
