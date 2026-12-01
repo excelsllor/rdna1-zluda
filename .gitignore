@@ -118,3 +118,7 @@ bench/q4kt_mmq_impl/*.hsaco
 bench/q4kt_mmq_impl/*.s
 bench/q4kt_mmq_impl/*.exe
 bench/q4kt_mmq_impl/__pycache__/
+bench/h_adaptive/cache/
+bench/isa_qb66/model_out.txt
+bench/isa_qb66/q4kt_rebuild/
+bench/isa_qb66/qb_var.cpp
