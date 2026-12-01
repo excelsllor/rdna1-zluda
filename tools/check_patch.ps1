@@ -51,7 +51,8 @@ try {
     # 2. Up to date with HEAD.
     $generated = Join-Path $tmp 'generated.patch'
     $exclude = ':(exclude)' + ($Patch -replace '\\', '/')
-    git -C $repo diff --binary --full-index "--output=$generated" "$Base..HEAD" -- . $exclude
+    $bcExclude = ':(exclude)ptx/lib/*.bc'
+    git -C $repo diff --binary --full-index "--output=$generated" "$Base..HEAD" -- . $exclude $bcExclude
     if ($LASTEXITCODE -ne 0) {
         throw 'git diff failed'
     }

@@ -165,8 +165,9 @@ Engines / integrations:
   vLLM/paged-attention port, ExLlamaV2/AWQ, xformers/flash-attn PTX
   compatibility, ComfyUI/SD/Flux real-workload measurements (conv fp16 ->
   fp32 Winograd workaround is available), llama.cpp HIP/ROCm build for a
-  native-ROCm baseline on this machine (ROCm 6.4 has no gfx1010 support, so a
-  TheRock-based build is needed), ONNX Runtime/TensorRT-like paths are out of
+  native-ROCm baseline on this machine (our ROCm 10.1/TheRock stack does
+  support gfx1010 — it is Release Ready in TheRock — so a TheRock-based
+  HIP build is viable; do not use the legacy ROCm 6.4 SDK path), ONNX Runtime/TensorRT-like paths are out of
   scope.
 
 Tooling / methodology:

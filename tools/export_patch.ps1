@@ -35,7 +35,10 @@ if (-not (Test-Path -LiteralPath $outDir)) {
 }
 
 $exclude = ':(exclude)' + ($Output -replace '\\', '/')
-git -C $repo diff --binary --full-index "--output=$outPath" "$Base..HEAD" -- . $exclude
+# LFS-tracked bitcode (ptx/lib/*.bc) is delivered via git-lfs from the branch;
+# a text patch cannot carry it reliably (LFS pointer vs smudged content).
+$bcExclude = ':(exclude)ptx/lib/*.bc'
+git -C $repo diff --binary --full-index "--output=$outPath" "$Base..HEAD" -- . $exclude $bcExclude
 if ($LASTEXITCODE -ne 0) {
     throw 'git diff failed'
 }
