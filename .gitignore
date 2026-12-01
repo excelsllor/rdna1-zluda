@@ -112,3 +112,4 @@ bench/mmv_vgpr/*.s
 bench/mmv_vgpr/*.o
 bench/mmv_vgpr/*.hsaco
 bench/mmv_vgpr/__pycache__/
+.rocmlibs/dlls/

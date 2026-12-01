@@ -288,18 +288,21 @@ static __device__ __forceinline__ float q4kt_dot_h2(float acc, uint32_t w, uint3
     return acc;
 }
 
-// scale/min of subblock J of the 16-byte meta entry (J is a constant)
-template <int J>
-static __device__ __forceinline__ void q4kt_sm(const uint4 h, float & a, float & b) {
+// scale/min of subblock J of the 16-byte meta entry.  J may be a compile-time
+// constant (unrolled chunk loop, folds to immediate shifts) or a runtime loop
+// variable (rolled chunk loop).  dm = {d, dmin} of the k-block is passed in so
+// the rolled loop does not redo the half2 conversion of h.x every iteration.
+static __device__ __forceinline__ void q4kt_sm_rt(const uint4 h, const float2 dm, const int J,
+                                                  float & a, float & b) {
+    const int i = J & 3;
     int sc, mn;
     if (J < 4) {
-        sc = (int) ((h.y >> (8*J)) & 0x3f);
-        mn = (int) ((h.z >> (8*J)) & 0x3f);
+        sc = (int) ((h.y >> (8*i)) & 0x3f);
+        mn = (int) ((h.z >> (8*i)) & 0x3f);
     } else {
-        sc = (int) (((h.w >> (8*(J - 4))) & 0x0f) | (((h.y >> (8*(J - 4) + 6)) & 0x03) << 4));
-        mn = (int) (((h.w >> (8*(J - 4) + 4)) & 0x0f) | (((h.z >> (8*(J - 4) + 6)) & 0x03) << 4));
+        sc = (int) (((h.w >> (8*i)) & 0x0f) | (((h.y >> (8*i + 6)) & 0x03) << 4));
+        mn = (int) (((h.w >> (8*i + 4)) & 0x0f) | (((h.z >> (8*i + 6)) & 0x03) << 4));
     }
-    const float2 dm = q4kt_dm(h.x);
     a =   dm.x * (float) sc;
     b = - dm.y * (float) mn;
 }
@@ -307,11 +310,17 @@ static __device__ __forceinline__ void q4kt_sm(const uint4 h, float & a, float &
 // One 64-value chunk C of a k-block: its two granules carry the low halves of
 // subblock 2C and the high halves of subblock 2C+1, so both accumulators are
 // finished (scaled by a_s / b_s and added to y) inside this call.
-template <int C, int T, int R>
-static __device__ __forceinline__ void q4kt_mmv_c(
-        const uint4 * __restrict__ qsT, const uint4 (&h)[R],
+//
+// C is a *runtime* argument on purpose: with C inline (four copies of this body)
+// the scheduler overlaps chunk k's scaling tail with chunk k+1's loads and ends
+// up holding two chunks' Alo/Ahi sets live at once, which is what pushed T=8 to
+// 128-168 VGPR / 6-8 waves.  Called from a `#pragma unroll 1` loop it costs ~3%
+// more instructions and halves the live set.
+template <int T, int R, int STEP>
+static __device__ __forceinline__ void q4kt_mmv_c_rt(
+        const uint4 * __restrict__ qsT, const uint4 (&h)[R], const float2 (&dm)[R],
         const half * __restrict__ X, const float * __restrict__ S,
-        const int kb, const int nrows, const int (&row)[R], float (&acc)[R][T]) {
+        const int C, const int kb, const int nrows, const int (&row)[R], float (&acc)[R][T]) {
     float Alo[R][T], Ahi[R][T];
 #pragma unroll
     for (int r = 0; r < R; ++r) {
@@ -343,41 +352,33 @@ static __device__ __forceinline__ void q4kt_mmv_c(
             }
             const int lo = base + 8*wp;
             const int hi = lo + 32;
-            // Two tokens per step: four 128-bit LDS reads issued together, then
-            // 32 FMAs. One s_waitcnt per four reads instead of per two, which is
-            // what the LDS latency of the inner loop is bound by.
+            // STEP tokens per step: STEP 128-bit LDS reads issued together, then
+            // 8*STEP FMAs.  One s_waitcnt per STEP reads instead of per two.
 #pragma unroll
-            for (int t = 0; t < T; t += 2) {
-                const uint4 xl0 = *(const uint4 *) (X + (t + 0)*QK_K + lo);
-                const uint4 xh0 = *(const uint4 *) (X + (t + 0)*QK_K + hi);
-                const uint4 xl1 = *(const uint4 *) (X + (t + 1)*QK_K + lo);
-                const uint4 xh1 = *(const uint4 *) (X + (t + 1)*QK_K + hi);
+            for (int t = 0; t < T; t += STEP) {
+                uint4 xl[STEP], xh[STEP];
 #pragma unroll
-                for (int r = 0; r < R; ++r) {
-                    float al = Alo[r][t + 0];
-                    al = q4kt_dot_h2(al, l0[r], xl0.x);
-                    al = q4kt_dot_h2(al, l1[r], xl0.y);
-                    al = q4kt_dot_h2(al, l2[r], xl0.z);
-                    al = q4kt_dot_h2(al, l3[r], xl0.w);
-                    Alo[r][t + 0] = al;
-                    float ah = Ahi[r][t + 0];
-                    ah = q4kt_dot_h2(ah, e0[r], xh0.x);
-                    ah = q4kt_dot_h2(ah, e1[r], xh0.y);
-                    ah = q4kt_dot_h2(ah, e2[r], xh0.z);
-                    ah = q4kt_dot_h2(ah, e3[r], xh0.w);
-                    Ahi[r][t + 0] = ah;
-                    float bl = Alo[r][t + 1];
-                    bl = q4kt_dot_h2(bl, l0[r], xl1.x);
-                    bl = q4kt_dot_h2(bl, l1[r], xl1.y);
-                    bl = q4kt_dot_h2(bl, l2[r], xl1.z);
-                    bl = q4kt_dot_h2(bl, l3[r], xl1.w);
-                    Alo[r][t + 1] = bl;
-                    float bh = Ahi[r][t + 1];
-                    bh = q4kt_dot_h2(bh, e0[r], xh1.x);
-                    bh = q4kt_dot_h2(bh, e1[r], xh1.y);
-                    bh = q4kt_dot_h2(bh, e2[r], xh1.z);
-                    bh = q4kt_dot_h2(bh, e3[r], xh1.w);
-                    Ahi[r][t + 1] = bh;
+                for (int s = 0; s < STEP; ++s) {
+                    xl[s] = *(const uint4 *) (X + (t + s)*QK_K + lo);
+                    xh[s] = *(const uint4 *) (X + (t + s)*QK_K + hi);
+                }
+#pragma unroll
+                for (int s = 0; s < STEP; ++s) {
+#pragma unroll
+                    for (int r = 0; r < R; ++r) {
+                        float al = Alo[r][t + s];
+                        al = q4kt_dot_h2(al, l0[r], xl[s].x);
+                        al = q4kt_dot_h2(al, l1[r], xl[s].y);
+                        al = q4kt_dot_h2(al, l2[r], xl[s].z);
+                        al = q4kt_dot_h2(al, l3[r], xl[s].w);
+                        Alo[r][t + s] = al;
+                        float ah = Ahi[r][t + s];
+                        ah = q4kt_dot_h2(ah, e0[r], xh[s].x);
+                        ah = q4kt_dot_h2(ah, e1[r], xh[s].y);
+                        ah = q4kt_dot_h2(ah, e2[r], xh[s].z);
+                        ah = q4kt_dot_h2(ah, e3[r], xh[s].w);
+                        Ahi[r][t + s] = ah;
+                    }
                 }
             }
         }
@@ -385,14 +386,24 @@ static __device__ __forceinline__ void q4kt_mmv_c(
 #pragma unroll
     for (int r = 0; r < R; ++r) {
         float alo, blo, ahi, bhi;
-        q4kt_sm<2*C + 0>(h[r], alo, blo);
-        q4kt_sm<2*C + 1>(h[r], ahi, bhi);
+        q4kt_sm_rt(h[r], dm[r], 2*C + 0, alo, blo);
+        q4kt_sm_rt(h[r], dm[r], 2*C + 1, ahi, bhi);
 #pragma unroll
         for (int t = 0; t < T; ++t) {
             acc[r][t] += alo*Alo[r][t] + blo*S[t*8 + 2*C + 0];
             acc[r][t] += ahi*Ahi[r][t] + bhi*S[t*8 + 2*C + 1];
         }
     }
+}
+
+// Compile-time C: the four calls below fold g / base / the scale shifts back to
+// immediates.  Kept for T <= 4 and T = 16, whose register pressure is fine.
+template <int C, int T, int R>
+static __device__ __forceinline__ void q4kt_mmv_c(
+        const uint4 * __restrict__ qsT, const uint4 (&h)[R], const float2 (&dm)[R],
+        const half * __restrict__ X, const float * __restrict__ S,
+        const int kb, const int nrows, const int (&row)[R], float (&acc)[R][T]) {
+    q4kt_mmv_c_rt<T, R, 2>(qsT, h, dm, X, S, C, kb, nrows, row, acc);
 }
 
 // Stage T x 256 activations of one k-block into LDS: every aligned 8-value
@@ -439,7 +450,11 @@ static __device__ __forceinline__ void q4kt_fill(
 // MINW = waves per SIMD requested from the register allocator.  Few tokens keep
 // the grid small, so they want occupancy (more waves); a long ncols has enough
 // blocks to fill the machine and prefers the ILP of a bigger register budget.
-template <int T, int R, int NW, int MINW>
+//
+// CSTEP = how many of the four 64-value chunks are inlined.  4 keeps the scale
+// shifts immediate but needs two chunks' accumulators live at once; 1 keeps only
+// one chunk's (T x 2 floats) live, which is what lets T=8 fit in 64 VGPR.
+template <int T, int R, int NW, int MINW, int CSTEP>
 __launch_bounds__(32*NW, MINW)
 static __global__ void mul_mat_vec_q4kt_multi_kernel(
         const uint4 * __restrict__ qsT, const uint4 * __restrict__ metaT,
@@ -486,16 +501,28 @@ static __global__ void mul_mat_vec_q4kt_multi_kernel(
         __syncthreads();
 
         // ---- compute ----
-        uint4 h[R];
+        uint4   h[R];
+        float2 dm[R];
 #pragma unroll
         for (int r = 0; r < R; ++r) {
-            h[r] = metaT[(int64_t) kb*nrows + row[r]];
+            h[r]  = metaT[(int64_t) kb*nrows + row[r]];
+            dm[r] = q4kt_dm(h[r].x);
         }
 
-        q4kt_mmv_c<0, T, R>(qsT, h, X, S, kb, nrows, row, acc);
-        q4kt_mmv_c<1, T, R>(qsT, h, X, S, kb, nrows, row, acc);
-        q4kt_mmv_c<2, T, R>(qsT, h, X, S, kb, nrows, row, acc);
-        q4kt_mmv_c<3, T, R>(qsT, h, X, S, kb, nrows, row, acc);
+        if (CSTEP == 4) {
+            q4kt_mmv_c<0, T, R>(qsT, h, dm, X, S, kb, nrows, row, acc);
+            q4kt_mmv_c<1, T, R>(qsT, h, dm, X, S, kb, nrows, row, acc);
+            q4kt_mmv_c<2, T, R>(qsT, h, dm, X, S, kb, nrows, row, acc);
+            q4kt_mmv_c<3, T, R>(qsT, h, dm, X, S, kb, nrows, row, acc);
+        } else {
+#pragma unroll 1
+            for (int C = 0; C < 4; C += CSTEP) {
+#pragma unroll
+                for (int c = 0; c < CSTEP; ++c) {
+                    q4kt_mmv_c_rt<T, R, 2>(qsT, h, dm, X, S, C + c, kb, nrows, row, acc);
+                }
+            }
+        }
     }
     if (ksplit == 1) {
 #pragma unroll
@@ -773,11 +800,11 @@ int ggml_cuda_q4kt_mmv_r() {
     return v;
 }
 
-#define Q4KT_LAUNCH_MULTI(T_, R_, W_)                                                      \
+#define Q4KT_LAUNCH_MULTI(T_, R_, W_, CS_)                                                 \
     do {                                                                                   \
         const dim3 block(32*Q4KT_NWARPS, 1, 1);                                            \
         const size_t shmem = (size_t) (T_)*QK_K*sizeof(half) + (size_t) (T_)*8*sizeof(float); \
-        mul_mat_vec_q4kt_multi_kernel<T_, R_, Q4KT_NWARPS, W_><<<grid, block, shmem, stream>>>( \
+        mul_mat_vec_q4kt_multi_kernel<T_, R_, Q4KT_NWARPS, W_, CS_><<<grid, block, shmem, stream>>>( \
                 (const uint4 *) qsT, (const uint4 *) metaT, (const float *) src1->data,    \
                 (float *) dst->data, ks > 1 ? partials.get() : nullptr,                    \
                 (int) nrows, (int) nkb, x_s1, dst_stride, kb_per_split, ks, (int) ncols, ncols_pad); \
@@ -803,7 +830,7 @@ void ggml_cuda_mul_mat_vec_q_q4kt_multi(ggml_backend_cuda_context & ctx,
     const int64_t dst_stride = dst->nb[1] / sizeof(float);
 
     const int Tsel = ggml_cuda_q4kt_mmv_t();
-    const int T = Tsel > 0 ? Tsel : (ncols <= 16 ? 2 : 8);
+    const int T = Tsel > 0 ? Tsel : (ncols <= 4 ? 2 : 8);
     const int R = ggml_cuda_q4kt_mmv_r();
     const int nchunks = (int) ((ncols + T - 1) / T);
     const int ncols_pad = nchunks * T;
@@ -845,20 +872,25 @@ void ggml_cuda_mul_mat_vec_q_q4kt_multi(ggml_backend_cuda_context & ctx,
     // nchunks*bx*ks blocks instead of bx, which is what keeps the SMs fed.
     const dim3 grid((unsigned) bx, (unsigned) ks, (unsigned) nchunks);
     const bool wide = ncols > T;     // more than one token chunk: prefer ILP over occupancy
+    // CSTEP: 4 = the four 64-value chunks inlined (lowest instruction count, but
+    // two chunks' accumulators end up live at once); 1 = rolled chunk loop.
+    // T=8 is where that difference decides the wave count: 128-168 VGPR / 6-8
+    // waves at CSTEP 4 versus 64 VGPR / 16 waves at CSTEP 1 (kd_parse on the
+    // gfx1010 code object).  T<=4 and T=16 keep the inlined body.
     if (R == 1) {
         switch (T) {
-            case  2: if (wide) { Q4KT_LAUNCH_MULTI( 2, 1, 16); } else { Q4KT_LAUNCH_MULTI( 2, 1, 16); } break;
-            case  4: if (wide) { Q4KT_LAUNCH_MULTI( 4, 1, 12); } else { Q4KT_LAUNCH_MULTI( 4, 1, 12); } break;
-            case  8: if (wide) { Q4KT_LAUNCH_MULTI( 8, 1,  6); } else { Q4KT_LAUNCH_MULTI( 8, 1,  8); } break;
-            case 16: if (wide) { Q4KT_LAUNCH_MULTI(16, 1,  5); } else { Q4KT_LAUNCH_MULTI(16, 1,  6); } break;
+            case  2: if (wide) { Q4KT_LAUNCH_MULTI( 2, 1, 16, 4); } else { Q4KT_LAUNCH_MULTI( 2, 1, 16, 4); } break;
+            case  4: if (wide) { Q4KT_LAUNCH_MULTI( 4, 1, 12, 4); } else { Q4KT_LAUNCH_MULTI( 4, 1, 12, 4); } break;
+            case  8: if (wide) { Q4KT_LAUNCH_MULTI( 8, 1, 16, 1); } else { Q4KT_LAUNCH_MULTI( 8, 1, 16, 1); } break;
+            case 16: if (wide) { Q4KT_LAUNCH_MULTI(16, 1,  5, 4); } else { Q4KT_LAUNCH_MULTI(16, 1,  6, 4); } break;
             default: GGML_ABORT("q4_K_T MMV: bad T");
         }
     } else {
         switch (T) {
-            case  2: Q4KT_LAUNCH_MULTI( 2, 2, 16); break;
-            case  4: Q4KT_LAUNCH_MULTI( 4, 2, 12); break;
-            case  8: Q4KT_LAUNCH_MULTI( 8, 2,  6); break;
-            case 16: Q4KT_LAUNCH_MULTI(16, 2,  5); break;
+            case  2: Q4KT_LAUNCH_MULTI( 2, 2, 16, 4); break;
+            case  4: Q4KT_LAUNCH_MULTI( 4, 2, 12, 4); break;
+            case  8: Q4KT_LAUNCH_MULTI( 8, 2,  6, 4); break;
+            case 16: Q4KT_LAUNCH_MULTI(16, 2,  5, 4); break;
             default: GGML_ABORT("q4_K_T MMV: bad T");
         }
     }
