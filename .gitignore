@@ -104,3 +104,7 @@ bench/q4kt_mmq/__pycache__/
 bench/q4kt/regs/
 bench/q4kt/msweep.txt
 bench/q4kt/ppl.txt
+bench/q4kt_cuda/*.ptx
+bench/q4kt_cuda/*.cubin
+bench/q4kt_cuda/*.o
+bench/q4kt_cuda/__pycache__/
