@@ -1,0 +1,106 @@
+{
+  "torch": "2.7.1+cu118",
+  "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+  "cudnn_version": 91301,
+  "cases": {
+    "conv1d_fp32_correct": {
+      "ok": true,
+      "detail": "max_abs=2.98e-06",
+      "shape": [
+        2,
+        16,
+        64
+      ]
+    },
+    "conv1d_fp16_correct": {
+      "ok": true,
+      "detail": "max_abs=7.52e-03"
+    },
+    "conv1d_80x1000x64_k3_float32": {
+      "ok": true,
+      "detail": "fwd=0.092ms fwd+bwd=0.467ms"
+    },
+    "conv1d_80x1000x64_k3_float16": {
+      "ok": true,
+      "detail": "fwd=0.133ms fwd+bwd=0.519ms"
+    },
+    "conv1d_256x256x256_k3_float32": {
+      "ok": true,
+      "detail": "fwd=0.384ms fwd+bwd=1.518ms"
+    },
+    "conv1d_256x256x256_k3_float16": {
+      "ok": true,
+      "detail": "fwd=1.060ms fwd+bwd=2.116ms"
+    },
+    "conv1d_stride2_256x256_float32": {
+      "ok": true,
+      "detail": "fwd=0.531ms fwd+bwd=1.142ms"
+    },
+    "conv1d_stride2_256x256_float16": {
+      "ok": true,
+      "detail": "fwd=1.022ms fwd+bwd=1.551ms"
+    },
+    "conv1d_depthwise_64x4096_float32": {
+      "ok": true,
+      "detail": "fwd=0.144ms fwd+bwd=0.539ms"
+    },
+    "conv1d_depthwise_64x4096_float16": {
+      "ok": true,
+      "detail": "fwd=0.164ms fwd+bwd=1.712ms"
+    },
+    "conv_transpose1d_fp16": {
+      "ok": true,
+      "detail": "",
+      "shape": [
+        2,
+        8,
+        32
+      ]
+    },
+    "conv_transpose1d_fp32": {
+      "ok": true,
+      "detail": ""
+    },
+    "conv1d_channels_last_1d": {
+      "ok": false,
+      "detail": "AttributeError: module 'torch' has no attribute 'channels_last_1d'"
+    }
+  },
+  "summary": "12/13",
+  "timestamp": "2026-12-01T19:14:28",
+  "gpu": {
+    "torch": "2.7.1+cu118",
+    "cuda": "11.8",
+    "hip": null,
+    "hip_path": "G:\\zluda\\hip",
+    "zluda_cc": "8.6",
+    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+    "multi_processor_count": 20,
+    "total_memory_gb": 7.98,
+    "l2_cache_mb": 4.0,
+    "allow_tf32": false,
+    "float32_matmul_precision": "highest",
+    "triton": "3.3.1"
+  },
+  "protocol": {
+    "data": "random data (torch.randn) unless stated otherwise",
+    "timing": "mean per round, median across rounds, warmup per round",
+    "order": "variant order shuffled between rounds when comparing",
+    "clocks": "unfixed; sclk/mclk unavailable (ADL NOT_SUPPORTED, see bench/gpu_clocks.py)"
+  },
+  "clocks": {
+    "adapter": "AMD Radeon RX 5700 XT",
+    "engine_clock_mhz": null,
+    "memory_clock_mhz": null,
+    "vddc_mv": null,
+    "temperature_c": null,
+    "activity_pct": null,
+    "power_pct": null,
+    "errors": {
+      "overdriveN_status": -8,
+      "overdrive6_status": -8,
+      "overdrive6_temperature": -8,
+      "overdrive6_power": -1
+    }
+  }
+}
