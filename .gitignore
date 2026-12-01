@@ -108,3 +108,7 @@ bench/q4kt_cuda/*.ptx
 bench/q4kt_cuda/*.cubin
 bench/q4kt_cuda/*.o
 bench/q4kt_cuda/__pycache__/
+bench/mmv_vgpr/*.s
+bench/mmv_vgpr/*.o
+bench/mmv_vgpr/*.hsaco
+bench/mmv_vgpr/__pycache__/
