@@ -92,3 +92,7 @@ bench/isa_qb66/*.json
 bench/isa_qb66/__pycache__/
 bench/quiet_gate/reports/
 bench/quiet_gate/__pycache__/
+bench/zluda_cost/*.cubin
+bench/zluda_cost/*.sass
+bench/zluda_cost/*.o
+bench/zluda_cost/__pycache__/
