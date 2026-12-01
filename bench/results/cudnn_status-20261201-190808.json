@@ -1,0 +1,87 @@
+{
+  "torch": "2.7.1+cu118",
+  "cudnn_version": 91301,
+  "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+  "cases": {
+    "conv2d_fp32_correct": {
+      "ok": true,
+      "detail": "max_abs=1.91e-05"
+    },
+    "conv2d_fwd": {
+      "ok": true,
+      "detail": "via MIOpen",
+      "fwd_fp16_ms": 0.8198399998946115,
+      "fwd_fp32_ms": 0.15447999903699383
+    },
+    "conv2d_fwd_bwd_fp16": {
+      "ok": true,
+      "detail": "",
+      "ms": 2.5119400001131
+    },
+    "conv2d_depthwise_fp16": {
+      "ok": true,
+      "detail": "max=17.4"
+    },
+    "conv_transpose2d_fp16": {
+      "ok": true,
+      "detail": "shape=(2, 8, 16, 16)"
+    },
+    "pool2d_fp16": {
+      "ok": true,
+      "detail": "maxpool=(8, 64, 28, 28) avgpool=(8, 64, 28, 28)"
+    },
+    "batchnorm_raw_cudnn": {
+      "ok": true,
+      "detail": "OK"
+    },
+    "lstm_raw_cudnn": {
+      "ok": false,
+      "detail": "RuntimeError: cuDNN error: CUDNN_STATUS_INTERNAL_ERROR"
+    },
+    "batchnorm_native_fallback": {
+      "ok": true,
+      "detail": "max_abs=7.15e-07"
+    },
+    "lstm_gru_rnn_context": {
+      "ok": true,
+      "detail": "lstm=(4, 16, 64) gru=(4, 16, 64)"
+    }
+  },
+  "summary": "9/10",
+  "timestamp": "2026-12-01T19:08:08",
+  "gpu": {
+    "torch": "2.7.1+cu118",
+    "cuda": "11.8",
+    "hip": null,
+    "hip_path": "G:\\zluda\\hip",
+    "zluda_cc": "8.6",
+    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+    "multi_processor_count": 20,
+    "total_memory_gb": 7.98,
+    "l2_cache_mb": 4.0,
+    "allow_tf32": false,
+    "float32_matmul_precision": "highest",
+    "triton": "3.3.1"
+  },
+  "protocol": {
+    "data": "random data (torch.randn) unless stated otherwise",
+    "timing": "mean per round, median across rounds, warmup per round",
+    "order": "variant order shuffled between rounds when comparing",
+    "clocks": "unfixed; sclk/mclk unavailable (ADL NOT_SUPPORTED, see bench/gpu_clocks.py)"
+  },
+  "clocks": {
+    "adapter": "AMD Radeon RX 5700 XT",
+    "engine_clock_mhz": null,
+    "memory_clock_mhz": null,
+    "vddc_mv": null,
+    "temperature_c": null,
+    "activity_pct": null,
+    "power_pct": null,
+    "errors": {
+      "overdriveN_status": -8,
+      "overdrive6_status": -8,
+      "overdrive6_temperature": -8,
+      "overdrive6_power": -1
+    }
+  }
+}

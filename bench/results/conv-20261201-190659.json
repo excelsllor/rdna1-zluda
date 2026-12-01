@@ -1,0 +1,237 @@
+{
+  "correctness": {
+    "max_abs": 2.47955322265625e-05,
+    "relative": 4.820121232723016e-07
+  },
+  "rows": [
+    {
+      "shape": [
+        1,
+        64,
+        56,
+        56,
+        64,
+        3
+      ],
+      "dtype": "float16",
+      "channels_last": false,
+      "fwd_ms": 0.19563333141074205,
+      "fwd_bwd_ms": 0.8266500008176081,
+      "fwd_benchmark_ms": 0.19220000103814527,
+      "fwd_tflops": 1.1818589722554018
+    },
+    {
+      "shape": [
+        1,
+        64,
+        56,
+        56,
+        64,
+        3
+      ],
+      "dtype": "float16",
+      "channels_last": true,
+      "fwd_ms": 2.4692666653815345,
+      "fwd_bwd_ms": 7.499749997805338,
+      "fwd_benchmark_ms": 2.4553333350922912,
+      "fwd_tflops": 0.09363549560746806
+    },
+    {
+      "shape": [
+        1,
+        64,
+        56,
+        56,
+        64,
+        3
+      ],
+      "dtype": "float32",
+      "channels_last": false,
+      "fwd_ms": 0.11899999905532847,
+      "fwd_bwd_ms": 0.5500499974004924,
+      "fwd_benchmark_ms": 0.11016666636957477,
+      "fwd_tflops": 1.9429496624827667
+    },
+    {
+      "shape": [
+        1,
+        64,
+        56,
+        56,
+        64,
+        3
+      ],
+      "dtype": "float32",
+      "channels_last": true,
+      "fwd_ms": 3.158666666422505,
+      "fwd_bwd_ms": 8.129699999699369,
+      "fwd_benchmark_ms": 3.1633999994179853,
+      "fwd_tflops": 0.07319892613482663
+    },
+    {
+      "shape": [
+        8,
+        64,
+        56,
+        56,
+        64,
+        3
+      ],
+      "dtype": "float16",
+      "channels_last": false,
+      "fwd_ms": 0.9318666658752287,
+      "fwd_bwd_ms": 3.461699998297263,
+      "fwd_benchmark_ms": 0.9518666677953055,
+      "fwd_tflops": 1.9849278139622413
+    },
+    {
+      "shape": [
+        8,
+        64,
+        56,
+        56,
+        64,
+        3
+      ],
+      "dtype": "float16",
+      "channels_last": true,
+      "fwd_ms": 23.20053333338971,
+      "fwd_bwd_ms": 59.77340000026743,
+      "fwd_benchmark_ms": 23.065800000040326,
+      "fwd_tflops": 0.07972610100897846
+    },
+    {
+      "shape": [
+        8,
+        64,
+        56,
+        56,
+        64,
+        3
+      ],
+      "dtype": "float32",
+      "channels_last": false,
+      "fwd_ms": 0.23860000025403375,
+      "fwd_bwd_ms": 1.2684499997703824,
+      "fwd_benchmark_ms": 0.24223333214952922,
+      "fwd_tflops": 7.752255079759705
+    },
+    {
+      "shape": [
+        8,
+        64,
+        56,
+        56,
+        64,
+        3
+      ],
+      "dtype": "float32",
+      "channels_last": true,
+      "fwd_ms": 33.7206333327534,
+      "fwd_bwd_ms": 70.04860000233748,
+      "fwd_benchmark_ms": 33.541999999821805,
+      "fwd_tflops": 0.054853301411850054
+    },
+    {
+      "shape": [
+        1,
+        128,
+        28,
+        28,
+        128,
+        3
+      ],
+      "dtype": "float16",
+      "channels_last": false,
+      "fwd_ms": 0.20353333335757876,
+      "fwd_bwd_ms": 0.701400000252761,
+      "fwd_benchmark_ms": 0.17873333369304115,
+      "fwd_tflops": 1.1359859546632372
+    },
+    {
+      "shape": [
+        1,
+        128,
+        28,
+        28,
+        128,
+        3
+      ],
+      "dtype": "float16",
+      "channels_last": true,
+      "fwd_ms": 4.7741000016685575,
+      "fwd_bwd_ms": 9.659250001277542,
+      "fwd_benchmark_ms": 4.74693333429362,
+      "fwd_tflops": 0.048430281711566846
+    },
+    {
+      "shape": [
+        1,
+        128,
+        28,
+        28,
+        128,
+        3
+      ],
+      "dtype": "float32",
+      "channels_last": false,
+      "fwd_ms": 0.10636666653833042,
+      "fwd_bwd_ms": 0.5037500013713725,
+      "fwd_benchmark_ms": 0.09766666577585663,
+      "fwd_tflops": 2.1737167810620495
+    },
+    {
+      "shape": [
+        1,
+        128,
+        28,
+        28,
+        128,
+        3
+      ],
+      "dtype": "float32",
+      "channels_last": true,
+      "fwd_ms": 10.804366664766954,
+      "fwd_bwd_ms": 15.453799998795148,
+      "fwd_benchmark_ms": 10.842066665645689,
+      "fwd_tflops": 0.021399774292553325
+    }
+  ],
+  "solver_probe": null,
+  "timestamp": "2026-12-01T19:06:59",
+  "gpu": {
+    "torch": "2.7.1+cu118",
+    "cuda": "11.8",
+    "hip": null,
+    "hip_path": "G:\\zluda\\hip",
+    "zluda_cc": "8.6",
+    "device": "AMD Radeon RX 5700 XT [ZLUDA]",
+    "multi_processor_count": 20,
+    "total_memory_gb": 7.98,
+    "l2_cache_mb": 4.0,
+    "allow_tf32": false,
+    "float32_matmul_precision": "highest",
+    "triton": "3.3.1"
+  },
+  "protocol": {
+    "data": "random data (torch.randn) unless stated otherwise",
+    "timing": "mean per round, median across rounds, warmup per round",
+    "order": "variant order shuffled between rounds when comparing",
+    "clocks": "unfixed; sclk/mclk unavailable (ADL NOT_SUPPORTED, see bench/gpu_clocks.py)"
+  },
+  "clocks": {
+    "adapter": "AMD Radeon RX 5700 XT",
+    "engine_clock_mhz": null,
+    "memory_clock_mhz": null,
+    "vddc_mv": null,
+    "temperature_c": null,
+    "activity_pct": null,
+    "power_pct": null,
+    "errors": {
+      "overdriveN_status": -8,
+      "overdrive6_status": -8,
+      "overdrive6_temperature": -8,
+      "overdrive6_power": -1
+    }
+  }
+}
