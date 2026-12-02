@@ -549,6 +549,7 @@ static __global__ void mul_mat_vec_q4kt_multi_kernel(
     }
 }
 
+// --------------------------------------------------------------------------
 static __global__ void reduce_q4kt_multi_kernel(
         float * __restrict__ dst, const float * __restrict__ partials,
         const int nrows, const int ncols, const int ncols_pad, const int ksplit,
