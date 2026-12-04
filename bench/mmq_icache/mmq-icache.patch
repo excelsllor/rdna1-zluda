@@ -1,0 +1,46 @@
+diff --git a/ggml/src/ggml-cuda/mmq-q4kt-common.h b/ggml/src/ggml-cuda/mmq-q4kt-common.h
+--- a/ggml/src/ggml-cuda/mmq-q4kt-common.h
++++ b/ggml/src/ggml-cuda/mmq-q4kt-common.h
+@@ -507,23 +507,22 @@
+     const int NS = K_TILE/32;
+     constexpr int TS = (M_TILE % MMQ_TOKSTEP == 0) ? MMQ_TOKSTEP : 1;
+ 
+-    float a[2][R], b[2][R];
+-    for (int r = 0; r < R; ++r) {
+-        mmq_sm(2*CABS + 0, h[r], a[0][r], b[0][r]);   // low nibbles  (plane p = 0)
+-        mmq_sm(2*CABS + 1, h[r], a[1][r], b[1][r]);   // high nibbles (plane p = 1)
+-    }
+-
+     // One plane at a time: a single M_TILE-sized temporary stays alive, so the
+-    // live set is 2*R*M_TILE (acc + A) and not 3*R*M_TILE.
+-#pragma unroll
++    // live set is 2*R*M_TILE (acc + A) and not 3*R*M_TILE.  The plane loop is
++    // rolled as well: the two planes differ only in a nibble shift and an LDS
++    // offset, and unrolling them would put a second copy of the whole token
++    // body in the instruction stream (the body has to fit in the 32 KB L1I).
++#pragma unroll 1
+     for (int p = 0; p < 2; ++p) {
+         float A[R][M_TILE];
++        float a[R], b[R];
+         for (int r = 0; r < R; ++r) {
++            mmq_sm(2*CABS + p, h[r], a[r], b[r]);       // low nibbles p=0, high p=1
+             for (int t = 0; t < M_TILE; ++t) {
+                 A[r][t] = 0.0f;
+             }
+         }
+-#pragma unroll
++#pragma unroll 1
+         for (int hh = 0; hh < 2; ++hh) {
+             mmq_uint4 qv[R];
+             for (int r = 0; r < R; ++r) {
+@@ -567,8 +566,8 @@
+         for (int r = 0; r < R; ++r) {
+             for (int t = 0; t < M_TILE; ++t) {
+                 float v = acc[r][t];
+-                v = fmaf(a[p][r], A[r][t], v);
+-                v = fmaf(b[p][r], S[t*NS + si], v);
++                v = fmaf(a[r], A[r][t], v);
++                v = fmaf(b[r], S[t*NS + si], v);
+                 acc[r][t] = v;
+             }
+         }

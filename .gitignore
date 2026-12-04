@@ -136,3 +136,7 @@ bench/q4kt_accept/__pycache__/
 bench/q4kt_accept/*.json
 bench/mmq_hookup/*.txt
 bench/cublas_split/*.csv
+.rocmlibs/llama-tree-snapshot-*.patch
+bench/mmq_icache/static/*.s
+bench/mmq_icache/*.exe
+bench/mmq_icache/*.log
