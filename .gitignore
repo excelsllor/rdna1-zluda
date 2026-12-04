@@ -126,3 +126,4 @@ bench/cuda_port_fix/*.ptx
 bench/cuda_port_fix/*.txt
 bench/cublas_split/*.csv
 bench/cublas_split/*.txt
+bench/tensile_hunt/__pycache__/
