@@ -132,3 +132,5 @@ bench/q4kt_moe/*.hsaco
 bench/q4kt_moe/*.s
 bench/q4kt_moe/__pycache__/
 bench/tensile_hunt/__pycache__/
+bench/q4kt_accept/__pycache__/
+bench/q4kt_accept/*.json
