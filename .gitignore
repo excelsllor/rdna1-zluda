@@ -124,3 +124,5 @@ bench/isa_qb66/q4kt_rebuild/
 bench/isa_qb66/qb_var.cpp
 bench/cuda_port_fix/*.ptx
 bench/cuda_port_fix/*.txt
+bench/cublas_split/*.csv
+bench/cublas_split/*.txt

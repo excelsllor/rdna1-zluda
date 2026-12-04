@@ -1,0 +1,239 @@
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+index f0ffaad..7092fb8 100644
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -1909,6 +1909,44 @@ struct batched_mul_mat_traits<GGML_TYPE_F16> {
+     static inline auto convert_nc(ggml_type src_type) { return ggml_get_to_fp16_nc_cuda(src_type); }
+ };
+ 
++// ---- helpers for the fine-grained MMDBG instrumentation (see ggml_cuda_mul_mat_cublas_impl) ----
++static const char * mm_dbg_compute_name(cublasComputeType_t t) {
++    if ((int) t == (int) CUBLAS_COMPUTE_16F) return "16F";
++    if ((int) t == (int) CUBLAS_COMPUTE_32F) return "32F";
++    return "?";
++}
++
++static const char * mm_dbg_dtype_name(cudaDataType_t t) {
++    if ((int) t == (int) CUDA_R_32F)  return "R32F";
++    if ((int) t == (int) CUDA_R_16F)  return "R16F";
++    if ((int) t == (int) CUDA_R_16BF) return "R16BF";
++    return "?";
++}
++
++// Synchronizing is illegal while a stream is being captured (CUDA/HIP graphs),
++// so the MMDBG instrumentation is silently disabled in that case.
++static bool mm_dbg_stream_capturing(cudaStream_t stream) {
++#if defined(GGML_USE_HIP)
++    hipStreamCaptureStatus status = hipStreamCaptureStatusNone;
++    if (hipStreamIsCapturing(stream, &status) != hipSuccess) {
++        return true;
++    }
++    return status != hipStreamCaptureStatusNone;
++#elif defined(GGML_USE_MUSA)
++    musaStreamCaptureStatus status = musaStreamCaptureStatusNone;
++    if (musaStreamIsCapturing(stream, &status) != musaSuccess) {
++        return true;
++    }
++    return status != musaStreamCaptureStatusNone;
++#else
++    cudaStreamCaptureStatus status = cudaStreamCaptureStatusNone;
++    if (cudaStreamIsCapturing(stream, &status) != cudaSuccess) {
++        return true;
++    }
++    return status != cudaStreamCaptureStatusNone;
++#endif
++}
++
+ template<ggml_type compute_type>
+ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+     using traits = batched_mul_mat_traits<compute_type>;
+@@ -1925,6 +1963,45 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+     cudaStream_t main_stream = ctx.stream();
+     cublasHandle_t cublas_h = ctx.cublas_handle();
+ 
++    // ---- fine-grained MMDBG instrumentation: inert unless GGML_CUDA_MMDEBUG=1 ----
++    // Every checkpoint below synchronizes the stream ONLY when the env flag is set
++    // (and never during graph capture), so the production path is unchanged.
++    static const int mmdbg_fine = []() {
++        const char * e = getenv("GGML_CUDA_MMDEBUG");
++        return (e != nullptr && atoi(e) != 0) ? 1 : 0;
++    }();
++    const bool mm_dbg = mmdbg_fine != 0 && !mm_dbg_stream_capturing(main_stream);
++
++    int64_t mm_t_start = 0;
++    int64_t mm_t_last  = 0;
++    long long mm_pre    = 0; // waiting for work queued before this call
++    long long mm_alloc0 = 0; // src0_alloc.alloc (pool, may hit cudaMalloc)
++    long long mm_cvt0   = 0; // src0 f16/f32 -> compute type
++    long long mm_alloc1 = 0;
++    long long mm_cvt1   = 0;
++    long long mm_dst    = 0; // dst_temp alloc / dst_ptr setup
++    long long mm_gemm   = 0; // the cublas*Gemm* call itself
++    long long mm_out    = 0; // convert output back to f32
++    const char * mm_branch = "none";
++    int64_t mm_sma = 0;
++    int64_t mm_smb = 0;
++
++    if (mm_dbg) {
++        mm_t_start = ggml_time_us();
++        CUDA_CHECK(cudaStreamSynchronize(main_stream));
++        mm_pre    = ggml_time_us() - mm_t_start;
++        mm_t_last = ggml_time_us();
++    }
++    auto mm_ping = [&](long long & slot) {
++        if (!mm_dbg) {
++            return;
++        }
++        CUDA_CHECK(cudaStreamSynchronize(main_stream));
++        const int64_t t = ggml_time_us();
++        slot = t - mm_t_last;
++        mm_t_last = t;
++    };
++
+     const size_t src0_ts = ggml_type_size(src0->type);
+     GGML_ASSERT(nb00 == src0_ts);
+     int64_t s01 = nb01 / src0_ts;
+@@ -1952,6 +2029,7 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+         src0_ptr = (const cuda_t *) src0->data;
+     } else {
+         src0_alloc.alloc(ggml_nelements(src0));
++        mm_ping(mm_alloc0);
+ 
+         if (ggml_is_contiguously_allocated(src0)) {
+             const auto convert_func = traits::convert(src0->type);
+@@ -1970,6 +2048,7 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+             s03 = ne02*s02;
+             is_src0_cont_2 = true;
+         }
++        mm_ping(mm_cvt0);
+         src0_ptr = src0_alloc.get();
+     }
+ 
+@@ -1977,6 +2056,7 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+         src1_ptr = (const cuda_t *) src1->data;
+     } else {
+         src1_alloc.alloc(ggml_nelements(src1));
++        mm_ping(mm_alloc1);
+ 
+         if (ggml_is_contiguously_allocated(src1)) {
+             const auto convert_func = traits::convert(src1->type);
+@@ -1995,6 +2075,7 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+             s13 = ne12*s12;
+             is_src1_cont_2 = true;
+         }
++        mm_ping(mm_cvt1);
+         src1_ptr = src1_alloc.get();
+     }
+ 
+@@ -2034,6 +2115,8 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+         }
+     }
+ 
++    mm_ping(mm_dst);
++
+     GGML_ASSERT(ne12 % ne02 == 0);
+     GGML_ASSERT(ne13 % ne03 == 0);
+ 
+@@ -2045,6 +2128,7 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+     // However, for some old NVIDIA and AMD GPUs the strided/Ex GEMM is much slower,
+     //     probably because the internal kernel selection logic is suboptimal.
+     if (compute_type == GGML_TYPE_F32 && ne12 == 1 && ne13 == 1) {
++        mm_branch = "Sgemm";
+         CUBLAS_CHECK(
+             cublasSgemm(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
+                     ne01, ne11, ne10,
+@@ -2052,6 +2136,7 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+                                            (const float *) src1_ptr, s11,
+                     (const float *) beta,  (float       *)  dst_ptr, ldc));
+     } else if (ne12 == 1 && ne13 == 1) {
++        mm_branch = "GemmEx";
+         CUBLAS_CHECK(
+             cublasGemmEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
+                     ne01, ne11, ne10,
+@@ -2062,22 +2147,24 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+                     CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+     } else if (r2 == 1 && r3 == 1 && is_src0_cont_2 && is_src1_cont_2) {
+         // with a [0, 2, 1, 3] perm. and ne02==1 the matrix strides need to be determined from dim 3:
+-        const int64_t sma = ne02 == 1 ? s03 : s02;
+-        const int64_t smb = ne12 == 1 ? s13 : s12;
++        mm_branch = "StridedBatched";
++        mm_sma = ne02 == 1 ? s03 : s02;
++        mm_smb = ne12 == 1 ? s13 : s12;
+ 
+         // there is no broadcast and src0, src1 are contiguous across dims 2, 3
+         // use cublasGemmStridedBatchedEx
+         CUBLAS_CHECK(
+         cublasGemmStridedBatchedEx(cublas_h, CUBLAS_OP_T, CUBLAS_OP_N,
+                 ne01, ne11, ne10,
+-                alpha, src0_ptr, cu_data_type_a, s01, sma,     // strideA
+-                       src1_ptr, cu_data_type_b, s11, smb,     // strideB
++                alpha, src0_ptr, cu_data_type_a, s01, mm_sma, // strideA
++                       src1_ptr, cu_data_type_b, s11, mm_smb, // strideB
+                 beta,   dst_ptr, cu_data_type,   ldc, ne1*ldc, // strideC
+                 ne12*ne13,
+                 cu_compute_type,
+                 CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+     } else {
+         // use cublasGemmBatchedEx
++        mm_branch = "BatchedEx";
+         const int64_t ne23 = ne12*ne13;
+ 
+         ggml_cuda_pool_alloc<const void *> ptrs_src(ctx.pool(), 2*ne23);
+@@ -2115,12 +2202,35 @@ static void ggml_cuda_mul_mat_cublas_impl(ggml_backend_cuda_context & ctx, const
+                 cu_compute_type,
+                 CUBLAS_GEMM_DEFAULT_TENSOR_OP));
+     }
++    mm_ping(mm_gemm);
+ 
+     // Convert output back to F32 if needed
+     if (cu_data_type != CUDA_R_32F) {
+         const to_fp32_cuda_t to_fp32_cuda = ggml_get_to_fp32_cuda(traits::ggml_type_val);
+         to_fp32_cuda(dst_temp.get(), dst_ddf, ne_dst, main_stream);
+     }
++    mm_ping(mm_out);
++
++    if (mm_dbg) {
++        CUDA_CHECK(cudaStreamSynchronize(main_stream));
++        const int64_t t_end = ggml_time_us();
++        fprintf(stderr,
++                "MMDBGF br=%-14s t0=%-5s t1=%-5s dt=%-2s cu_ct=%s cu_dt=%s pf32=%d cc=0x%x"
++                " ne0=[%lld,%lld,%lld,%lld] ne1=[%lld,%lld,%lld,%lld]"
++                " s01=%lld s11=%lld ldc=%lld sma=%lld smb=%lld c2a=%d c2b=%d src0=%.2fMB"
++                " | pre=%lld a0=%lld c0=%lld a1=%lld c1=%lld dstA=%lld gemm=%lld out=%lld total=%lld us\n",
++                mm_branch, ggml_type_name(src0->type), ggml_type_name(src1->type), ggml_type_name(dst->type),
++                mm_dbg_compute_name(cu_compute_type), mm_dbg_dtype_name(cu_data_type),
++                (int) prefer_f32_output, cc,
++                (long long) ne00, (long long) ne01, (long long) ne02, (long long) ne03,
++                (long long) ne10, (long long) ne11, (long long) ne12, (long long) ne13,
++                (long long) s01, (long long) s11, (long long) ldc,
++                (long long) mm_sma, (long long) mm_smb,
++                (int) is_src0_cont_2, (int) is_src1_cont_2,
++                (double) ggml_nbytes(src0) / 1048576.0,
++                mm_pre, mm_alloc0, mm_cvt0, mm_alloc1, mm_cvt1, mm_dst, mm_gemm, mm_out,
++                (long long) (t_end - mm_t_start));
++    }
+ }
+ 
+ static void ggml_cuda_mul_mat_cublas(ggml_backend_cuda_context & ctx, const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst) {
+@@ -2213,12 +2323,15 @@ static void ggml_cuda_mul_mat_cublas(ggml_backend_cuda_context & ctx, const ggml
+             GGML_ABORT("fatal error");
+     }
+     if (mmdbg) {
+-        CUDA_CHECK(cudaStreamSynchronize(ctx.stream()));
+-        fprintf(stderr, "MMDBG type0=%-6s cc=0x%x compute=%s K=%5lld nrows=%6lld ncols=%5lld ne02=%lld ne12=%lld ne13=%lld c2a=%d c2b=%d src0=%.1f MB -> %8.1f us\n",
+-                ggml_type_name(src0->type), cc, ggml_type_name(compute_type),
+-                (long long) src0->ne[0], (long long) src0->ne[1], (long long) src1->ne[1], (long long) src0->ne[2], (long long) src1->ne[2], (long long) src1->ne[3], (int) ggml_is_contiguous_2(src0), (int) ggml_is_contiguous_2(src1),
+-                (double) ggml_nbytes(src0)/1048576.0,
+-                (double) (ggml_time_us() - t_dbg0));
++        // never synchronize while the stream is being captured (CUDA/HIP graphs)
++        if (!mm_dbg_stream_capturing(ctx.stream())) {
++            CUDA_CHECK(cudaStreamSynchronize(ctx.stream()));
++            fprintf(stderr, "MMDBG type0=%-6s cc=0x%x compute=%s K=%5lld nrows=%6lld ncols=%5lld ne02=%lld ne12=%lld ne13=%lld c2a=%d c2b=%d src0=%.1f MB -> %8.1f us\n",
++                    ggml_type_name(src0->type), cc, ggml_type_name(compute_type),
++                    (long long) src0->ne[0], (long long) src0->ne[1], (long long) src1->ne[1], (long long) src0->ne[2], (long long) src1->ne[2], (long long) src1->ne[3], (int) ggml_is_contiguous_2(src0), (int) ggml_is_contiguous_2(src1),
++                    (double) ggml_nbytes(src0)/1048576.0,
++                    (double) (ggml_time_us() - t_dbg0));
++        }
+     }
+ }
+ 
