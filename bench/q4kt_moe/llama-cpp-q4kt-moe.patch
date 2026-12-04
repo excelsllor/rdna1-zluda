@@ -1,0 +1,540 @@
+--- a/ggml/src/ggml-cuda/mmvq-q4kt.cu
++++ b/ggml/src/ggml-cuda/mmvq-q4kt.cu
+@@ -149,6 +149,227 @@
+         partials[((int64_t) blockIdx.y * gridDim.z + j) * nrows + row] = acc;
+     }
+ }
++
++// --------------------------------------------------------------------------
++// MUL_MAT_ID (MoE): one CUDA block per (token, expert-slot) column
++//
++// The MMV kernel above is reused verbatim; the only differences are
++//   * the expert is looked up in `ids` instead of being fixed by the launch,
++//   * the weight pointers get that expert's base offset (layout "variant A":
++//     every expert is an independent 2D Q4_K_T matrix, expert stride = nb[2]),
++//   * the activation column is it*ne11 + iex % ne11 (src1 may broadcast the
++//     expert slots, ids->ne[0] % src1->ne[1] == 0),
++//   * the output column is dst[.., iex, it], i.e. flat it*nb2 + iex*nb1.
++//
++// grid = (row blocks, ncols = n_tokens*n_eu, ksplit); one expert per block, as
++// in mul_mat_vec_q_moe().  An id of -1 writes zeros (ggml_mul_mat_id contract).
++// --------------------------------------------------------------------------
++
++template <int NWARPS>
++__launch_bounds__(32*NWARPS, 1)
++static __global__ void mul_mat_vec_q4kt_moe_kernel(
++        const uint4 * __restrict__ qsT, const uint4 * __restrict__ metaT,
++        const block_q8_1 * __restrict__ y, const int32_t * __restrict__ ids,
++        float * __restrict__ dst, float * __restrict__ partials,
++        const int nrows, const int nkb, const int n_eu, const int ne11,
++        const int64_t ids_s1, const int64_t expert_u4, const int64_t y_stride,
++        const int64_t dst_tok_stride, const int64_t dst_eu_stride,
++        const int kb_per_split, const int ksplit, const int ncols) {
++    const int lane = threadIdx.x & 31;
++    const int row  = (int) (blockIdx.x*(32*NWARPS) + threadIdx.y*32 + lane);
++    const int col  = (int) blockIdx.y;              // it*n_eu + iex
++    const int kb0  = (int) blockIdx.z * kb_per_split;
++    if (row >= nrows || col >= ncols || kb0 >= nkb) {
++        return;
++    }
++    const int kb1 = min(kb0 + kb_per_split, nkb);
++
++    const int it  = col / n_eu;
++    const int iex = col - it*n_eu;
++    // uniform per block: keep the expert index in a scalar register so all the
++    // address arithmetic below is scalar, not one copy per lane
++    const int e   = __builtin_amdgcn_readfirstlane(ids[it*(int) ids_s1 + iex]);
++
++    if (e < 0) {                                    // skipped slot: zero output
++        if (ksplit == 1) {
++            dst[it*dst_tok_stride + iex*dst_eu_stride + row] = 0.0f;
++        } else {
++            partials[((int64_t) blockIdx.z*ncols + col)*nrows + row] = 0.0f;
++        }
++        return;
++    }
++
++    const uint4 * qsE   = qsT   + (int64_t) e*expert_u4;
++    const uint4 * metaE = metaT + (int64_t) e*expert_u4;
++    const int ycol = it*ne11 + iex % ne11;
++    const block_q8_1 * yj = y + (int64_t) ycol * y_stride;
++
++    float acc = 0.0f;
++    for (int kb = kb0; kb < kb1; ++kb) {
++        uint4 qg[8];
++        qg[0] = qsE[(int64_t) (kb*8 + 0) * nrows + row];
++        qg[1] = qsE[(int64_t) (kb*8 + 1) * nrows + row];
++        qg[2] = qsE[(int64_t) (kb*8 + 2) * nrows + row];
++        qg[3] = qsE[(int64_t) (kb*8 + 3) * nrows + row];
++        qg[4] = qsE[(int64_t) (kb*8 + 4) * nrows + row];
++        qg[5] = qsE[(int64_t) (kb*8 + 5) * nrows + row];
++        qg[6] = qsE[(int64_t) (kb*8 + 6) * nrows + row];
++        qg[7] = qsE[(int64_t) (kb*8 + 7) * nrows + row];
++
++        const uint4 h = metaE[(int64_t) kb * nrows + row];
++        const float2 dm = q4kt_dm(h.x);
++        uint8_t sc[12];
++        q4kt_scales(h, sc);
++
++#pragma unroll
++        for (int g = 0; g < 8; ++g) {
++            const int c    = g >> 1;
++            const int off4 = (g & 1) * 4;
++            const block_q8_1 * yA = yj + kb*8 + 2*c;
++            const block_q8_1 * yB = yA + 1;
++            const uint32_t * yqA = (const uint32_t *) yA->qs;
++            const uint32_t * yqB = (const uint32_t *) yB->qs;
++
++            const uint4 qv = qg[g];
++            const uint32_t qw[4] = { qv.x, qv.y, qv.z, qv.w };
++            int dotA = 0;
++            int dotB = 0;
++#pragma unroll
++            for (int i = 0; i < 4; ++i) {
++                dotA = ggml_cuda_dp4a(qw[i] & 0x0f0f0f0f,        yqA[off4 + i], dotA);
++                dotB = ggml_cuda_dp4a((qw[i] >> 4) & 0x0f0f0f0f, yqB[off4 + i], dotB);
++            }
++
++            int scA, mA, scB, mB;
++            q4kt_scale_min(2*c + 0, sc, scA, mA);
++            q4kt_scale_min(2*c + 1, sc, scB, mB);
++
++            const float2 dsA = __half22float2(yA->ds);
++            const float2 dsB = __half22float2(yB->ds);
++
++            acc += (dm.x * scA * dsA.x) * (float) dotA;
++            acc += (dm.x * scB * dsB.x) * (float) dotB;
++            if ((g & 1) == 0) {
++                acc -= (dm.y * mA) * dsA.y;
++                acc -= (dm.y * mB) * dsB.y;
++            }
++        }
++    }
++
++    if (ksplit == 1) {
++        dst[it*dst_tok_stride + iex*dst_eu_stride + row] = acc;
++    } else {
++        partials[((int64_t) blockIdx.z*ncols + col)*nrows + row] = acc;
++    }
++}
++
++static __global__ void reduce_q4kt_moe_kernel(
++        float * __restrict__ dst, const float * __restrict__ partials,
++        const int nrows, const int ncols, const int ks, const int n_eu,
++        const int64_t dst_tok_stride, const int64_t dst_eu_stride) {
++    const int row = blockIdx.x*blockDim.x + threadIdx.x;
++    const int col = blockIdx.y;
++    if (row >= nrows || col >= ncols) {
++        return;
++    }
++    float v = 0.0f;
++    for (int s = 0; s < ks; ++s) {
++        v += partials[((int64_t) s*ncols + col)*nrows + row];
++    }
++    const int it  = col / n_eu;
++    const int iex = col - it*n_eu;
++    dst[it*dst_tok_stride + iex*dst_eu_stride + row] = v;
++}
++
++// Same MoE contract as mul_mat_vec_q4kt_moe_kernel, but through the MMV body
++// (fp32 activations staged in LDS, deferred dequantisation) instead of the
++// q8_1 GEMV body.  One column per block, i.e. T = R = 1: the deferred-dequant
++// inner loop is the one that fits 64 VGPR / 16 waves, twice the occupancy of
++// the q8_1 GEMV body (48 VGPR / 9 waves, SGPR-file limited).  Select with
++// GGML_Q4KT_MOE_MMV=1; the GEMV variant is the default because it is the
++// measured winner for a single output column.
++template <int NW>
++__launch_bounds__(32*NW, 16)
++static __global__ void mul_mat_vec_q4kt_moe_mmv_kernel(
++        const uint4 * __restrict__ qsT, const uint4 * __restrict__ metaT,
++        const float * __restrict__ x, const int32_t * __restrict__ ids,
++        float * __restrict__ dst, float * __restrict__ partials,
++        const int nrows, const int nkb, const int n_eu, const int ne11,
++        const int64_t x_s1, const int64_t ids_s1, const int64_t expert_u4,
++        const int64_t dst_tok_stride, const int64_t dst_eu_stride,
++        const int kb_per_split, const int ksplit, const int ncols) {
++    // the launcher uses the same 2D block as the GEMV kernel: x = lane, y = warp
++    const int lane = threadIdx.x & 31;
++    const int row  = (int) (blockIdx.x*(32*NW) + threadIdx.y*32 + lane);
++    const int tid  = (int) (threadIdx.y*32 + lane);   // 0 .. 32*NW-1
++    const int col  = (int) blockIdx.y;
++    const int kb0  = (int) blockIdx.z * kb_per_split;
++    if (col >= ncols || kb0 >= nkb) {               // block-uniform, no barrier yet
++        return;
++    }
++    // The excess rows of the last block must NOT return: they have to reach the
++    // __syncthreads() of the k-block loop.  Clamp them to a valid row for the
++    // loads and skip only the store (same trick as the 2D MMV kernel's act[]).
++    const bool row_ok = row < nrows;
++    const int  r      = row_ok ? row : (nrows - 1);
++    const int kb1 = min(kb0 + kb_per_split, nkb);
++
++    const int it  = col / n_eu;
++    const int iex = col - it*n_eu;
++    const int e   = __builtin_amdgcn_readfirstlane(ids[it*(int) ids_s1 + iex]);
++
++    if (e < 0) {                                    // block-uniform, no barrier yet
++        if (row_ok) {
++            if (ksplit == 1) {
++                dst[it*dst_tok_stride + iex*dst_eu_stride + r] = 0.0f;
++            } else {
++                partials[((int64_t) blockIdx.z*ncols + col)*nrows + r] = 0.0f;
++            }
++        }
++        return;
++    }
++
++    extern __shared__ __align__(16) char q4kt_moe_smem[];
++    half  * const X = (half *) q4kt_moe_smem;       // [1][QK_K], permuted 8-value blocks
++    float * const S = (float *) (X + QK_K);         // [1][8]
++
++    const int ycol = it*ne11 + iex % ne11;
++    const float * xcol = x + (int64_t) ycol * x_s1;
++
++    const uint4 * qsE   = qsT   + (int64_t) e*expert_u4;
++    const uint4 * metaE = metaT + (int64_t) e*expert_u4;
++
++    float acc[1][1] = {{0.0f}};
++    int rowv[1] = {r};
++
++    for (int kb = kb0; kb < kb1; ++kb) {
++        __syncthreads();
++        q4kt_fill<1, NW>(xcol, X, S, kb, 0, 1, x_s1, tid);
++        __syncthreads();
++
++        uint4  h[1];
++        float2 dm[1];
++        h[0]  = metaE[(int64_t) kb*nrows + r];
++        dm[0] = q4kt_dm(h[0].x);
++
++#pragma unroll
++        for (int C = 0; C < 4; ++C) {
++            // T = 1, so STEP = 1: q4kt_mmv_c_rt's STEP-wide activation batch
++            // would read the next token's LDS slot and index acc[t+1] out of bounds.
++            q4kt_mmv_c_rt<1, 1, 1>(qsE, h, dm, X, S, C, kb, nrows, rowv, acc);
++        }
++    }
++
++    if (!row_ok) {
++        return;
++    }
++    if (ksplit == 1) {
++        dst[it*dst_tok_stride + iex*dst_eu_stride + r] = acc[0][0];
++    } else {
++        partials[((int64_t) blockIdx.z*ncols + col)*nrows + r] = acc[0][0];
++    }
++}
++
+ 
+ static __global__ void reduce_q4kt_kernel(
+         float * __restrict__ dst, const float * __restrict__ partials,
+@@ -703,19 +924,25 @@
+ void ggml_cuda_dequant_q4kt_f16(ggml_backend_cuda_context & ctx,
+         const ggml_tensor * src0, void * dst) {
+     GGML_ASSERT(src0->type == GGML_TYPE_Q4_K_T);
+-    GGML_ASSERT(src0->ne[2] == 1 && src0->ne[3] == 1);
+ 
+     cudaStream_t stream = ctx.stream();
+     const int64_t nrows = src0->ne[1];
+     const int64_t nkb   = src0->ne[0] / QK_K;
+ 
+-    const uint8_t * qsT   = (const uint8_t *) src0->data;
+-    const uint8_t * metaT = qsT + 8 * nkb * nrows * 16;
+-
+     const dim3 dblock(32, 8, 1);
+     const dim3 dgrid((unsigned) ((nrows + 31) / 32), 1, 1);
+-    dequant_q4kt_kernel<half, 8><<<dgrid, dblock, 0, stream>>>(
+-            qsT, metaT, (half *) dst, (int) nrows, (int) nkb);
++    // 3D [K,N,E] experts are independent 2D matrices (layout variant A), so the
++    // whole-tensor dequant is one launch per expert and dst stays [E][N][K].
++    for (int64_t i3 = 0; i3 < src0->ne[3]; ++i3) {
++        for (int64_t i2 = 0; i2 < src0->ne[2]; ++i2) {
++            const int64_t ich = i2 + src0->ne[2]*i3;
++            const uint8_t * qsT   = (const uint8_t *) src0->data + i2*src0->nb[2] + i3*src0->nb[3];
++            const uint8_t * metaT = qsT + 8 * nkb * nrows * 16;
++            half * out = (half *) dst + ich * nrows * nkb * QK_K;
++            dequant_q4kt_kernel<half, 8><<<dgrid, dblock, 0, stream>>>(
++                    qsT, metaT, out, (int) nrows, (int) nkb);
++        }
++    }
+     CUDA_CHECK(cudaGetLastError());
+ }
+ 
+@@ -763,6 +990,188 @@
+     }
+ }
+ 
++// --------------------------------------------------------------------------
++// MUL_MAT_ID (MoE) launcher
++//
++// Dispatch contract (also used by ggml_cuda_mul_mat_id_needs_sync, so both
++// must agree bit for bit):
++//   * src0 is a 3D Q4_K_T expert tensor in layout "variant A": each expert is
++//     an independent 2D Q4_K_T matrix and src0->nb[2] is its byte stride;
++//   * at most Q4KT_MOE_MAX_TOKENS prompt tokens -- longer prompts keep the
++//     sorted per-expert fallback, which reads each expert once instead of once
++//     per (token, slot);
++//   * F32 activations/output, I32 ids, no broadcast of ids->ne[2].
++// --------------------------------------------------------------------------
++
++#define Q4KT_MOE_MAX_TOKENS 16
++
++bool ggml_cuda_q4kt_moe_can_run(const ggml_tensor * src0, const ggml_tensor * src1,
++        const ggml_tensor * ids, const ggml_tensor * dst) {
++    if (src0->type != GGML_TYPE_Q4_K_T || !ids || ids->type != GGML_TYPE_I32) {
++        return false;
++    }
++    if (src1->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32) {
++        return false;
++    }
++    if (src0->ne[2] <= 1 || src0->ne[3] != 1 || src1->ne[3] != 1) {
++        return false;
++    }
++    if (src0->ne[0] % QK_K != 0 || src0->nb[0] != ggml_type_size(GGML_TYPE_Q4_K_T)) {
++        return false;
++    }
++    if (src1->nb[0] != sizeof(float) || dst->nb[0] != sizeof(float) ||
++        ids->nb[0] != sizeof(int32_t) || ids->ne[2] != 1 || ids->ne[3] != 1) {
++        return false;
++    }
++    // layout variant A: per-expert self-contained 2D matrices, back to back
++    const int64_t nkb = src0->ne[0] / QK_K;
++    if (src0->nb[1] != (size_t) (nkb*144)) {
++        return false;
++    }
++    if (src0->nb[2] != src0->nb[1]*src0->ne[1]) {
++        return false;
++    }
++    // ggml_mul_mat_id contract: dst = [N, ids->ne[0], ids->ne[1]]
++    if (ids->ne[0] != dst->ne[1] || ids->ne[1] != dst->ne[2] || ids->ne[0] <= 0) {
++        return false;
++    }
++    if (src1->ne[0] != src0->ne[0] || src1->ne[2] != ids->ne[1] || src1->ne[1] <= 0) {
++        return false;
++    }
++    if (ids->ne[0] % src1->ne[1] != 0) {
++        return false;
++    }
++    // columns are addressed by it*ne11 + iex%ne11 in the kernels
++    if (src1->nb[2] != src1->nb[1]*src1->ne[1]) {
++        return false;
++    }
++    const int64_t n_tokens = ids->ne[1];
++    const int64_t ncols    = n_tokens * ids->ne[0];
++    return n_tokens <= Q4KT_MOE_MAX_TOKENS && ncols <= 65535 && n_tokens > 0;
++}
++
++void ggml_cuda_mul_mat_vec_q_q4kt_moe(ggml_backend_cuda_context & ctx,
++        const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids,
++        ggml_tensor * dst) {
++    GGML_ASSERT(ggml_cuda_q4kt_moe_can_run(src0, src1, ids, dst));
++
++    cudaStream_t stream = ctx.stream();
++
++    const int64_t ne00    = src0->ne[0];
++    const int64_t nrows   = src0->ne[1];
++    const int64_t nkb     = ne00 / QK_K;
++    const int64_t n_eu    = ids->ne[0];
++    const int64_t n_tokens = ids->ne[1];
++    const int64_t ne11    = src1->ne[1];
++    const int64_t ncols   = n_tokens * n_eu;
++
++    const int64_t ids_s1          = ids->nb[1] / sizeof(int32_t);
++    const int64_t expert_u4       = src0->nb[2] / 16;   // 144 B per row-block -> uint4 units
++    const int64_t dst_tok_stride  = dst->nb[2] / sizeof(float);
++    const int64_t dst_eu_stride   = dst->nb[1] / sizeof(float);
++
++    // MMV (default) stages fp32 activations itself; the GEMV variant needs the
++    // activations quantized to q8_1, once per (token, slot) column.
++    static int use_mmv = -1;
++    if (use_mmv < 0) {
++        const char * e = getenv("GGML_Q4KT_MOE_MMV");
++        use_mmv = e && atoi(e) == 0 ? 0 : 1;
++    }
++
++    const int64_t ne10_padded = GGML_PAD(ne00, MATRIX_ROW_PADDING);
++    ggml_cuda_pool_alloc<char> src1_q8_1;
++    int64_t y_stride = 0;
++    if (!use_mmv) {
++        src1_q8_1.alloc(ctx.pool(), n_tokens*ne11 * ne10_padded * sizeof(block_q8_1)/QK8_1);
++        const int64_t s11 = src1->nb[1] / sizeof(float);
++        const int64_t s12 = src1->nb[2] / sizeof(float);
++        const int64_t s13 = src1->nb[3] / sizeof(float);
++        quantize_row_q8_1_cuda((const float *) src1->data, src1_q8_1.get(), ne00, s11, s12, s13,
++                ne10_padded, ne11, n_tokens, 1, stream);
++        y_stride = ne10_padded / QK8_1;
++    }
++
++    const uint8_t * qsT   = (const uint8_t *) src0->data;
++    const uint8_t * metaT = qsT + 8 * nkb * nrows * 16;
++
++    // Split-K only to fill an under-occupied grid, as in the 2D MMV launcher.
++    // A MoE column is a full expert matrix, and for the small expert shapes
++    // (Qwen4-35B-A3B: N=512 rows, K=2048) nrows/128 * ncols = 4*8 = 32 blocks
++    // would leave the 40 CUs of this card half idle, so unlike the 2D GEMV the
++    // split must count the ncols that are actually launched.
++    const int64_t nsm = ggml_cuda_info().devices[ggml_cuda_get_device()].nsm;
++    const int64_t bx = (nrows + 32*Q4KT_NWARPS - 1) / (32*Q4KT_NWARPS);
++    int ks = (int) MIN((int64_t) Q4KT_MAX_KSPLIT,
++                       MAX((int64_t) 1, (4*nsm + bx*ncols - 1) / (bx*ncols)));
++    ks = MIN(ks, (int) nkb);
++    if (ks > 1 && bx*ncols > 2*nsm) {
++        ks = 1;
++    }
++    const int kb_per_split = (int) ((nkb + ks - 1) / ks);
++    ks = (int) ((nkb + kb_per_split - 1) / kb_per_split);
++
++    ggml_cuda_pool_alloc<float> partials;
++    if (ks > 1) {
++        partials.alloc(ctx.pool(), (size_t) ks * ncols * nrows);
++    }
++
++    const dim3 block(32, Q4KT_NWARPS, 1);
++    const dim3 grid((unsigned) ((nrows + 32*Q4KT_NWARPS - 1) / (32*Q4KT_NWARPS)),
++                    (unsigned) ncols, (unsigned) ks);
++
++    static int dbg2 = -1;
++    if (dbg2 < 0) {
++        const char * e = getenv("GGML_Q4KT_DEBUG");
++        dbg2 = e && atoi(e) >= 2 ? 1 : 0;
++    }
++    int64_t t_start_us = 0;
++    if (dbg2) { CUDA_CHECK(cudaStreamSynchronize(stream)); t_start_us = ggml_time_us(); }
++
++    if (use_mmv) {
++        const size_t shmem = (size_t) QK_K*sizeof(half) + 8*sizeof(float);
++        mul_mat_vec_q4kt_moe_mmv_kernel<Q4KT_NWARPS><<<grid, block, shmem, stream>>>(
++                (const uint4 *) qsT, (const uint4 *) metaT,
++                (const float *) src1->data, (const int32_t *) ids->data,
++                (float *) dst->data, ks > 1 ? partials.get() : nullptr,
++                (int) nrows, (int) nkb, (int) n_eu, (int) ne11,
++                src1->nb[1] / sizeof(float), ids_s1, expert_u4,
++                dst_tok_stride, dst_eu_stride, kb_per_split, ks, (int) ncols);
++    } else {
++        mul_mat_vec_q4kt_moe_kernel<Q4KT_NWARPS><<<grid, block, 0, stream>>>(
++                (const uint4 *) qsT, (const uint4 *) metaT,
++                (const block_q8_1 *) src1_q8_1.get(), (const int32_t *) ids->data,
++                (float *) dst->data, ks > 1 ? partials.get() : nullptr,
++                (int) nrows, (int) nkb, (int) n_eu, (int) ne11,
++                ids_s1, expert_u4, y_stride, dst_tok_stride, dst_eu_stride,
++                kb_per_split, ks, (int) ncols);
++    }
++    CUDA_CHECK(cudaGetLastError());
++    if (ks > 1) {
++        const int threads = 256;
++        const dim3 rblock(threads, 1, 1);
++        const dim3 rgrid((unsigned) ((nrows + threads - 1) / threads), (unsigned) ncols, 1);
++        reduce_q4kt_moe_kernel<<<rgrid, rblock, 0, stream>>>(
++                (float *) dst->data, partials.get(), (int) nrows, (int) ncols, ks,
++                (int) n_eu, dst_tok_stride, dst_eu_stride);
++        CUDA_CHECK(cudaGetLastError());
++    }
++
++    if (dbg2) {
++        static double acc_us = 0.0;
++        static int n = 0;
++        CUDA_CHECK(cudaStreamSynchronize(stream));
++        const double us = (double) (ggml_time_us() - t_start_us);
++        acc_us += us;
++        n++;
++        fprintf(stderr, "q4kt MoE: nrows=%7d nkb=%2d ks=%d tokens=%3d n_eu=%2d cols=%4d  %8.1f us  %6.1f GB/s | ops=%d sum=%.1f us\n",
++                (int) nrows, (int) nkb, ks, (int) n_tokens, (int) n_eu, (int) ncols, us,
++                (double) nrows*nkb*144*ncols/(us*1e3), n, acc_us);
++        if (n % 109 == 0) {
++            acc_us = 0.0;
++            n = 0;
++        }
++    }
++}
+ // --------------------------------------------------------------------------
+ // MMV launcher
+ // --------------------------------------------------------------------------
+--- a/ggml/src/ggml-cuda/mmvq-q4kt.cuh
++++ b/ggml/src/ggml-cuda/mmvq-q4kt.cuh
+@@ -11,6 +11,7 @@
+         const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst);
+ 
+ // Dequantize the whole tensor to f16 (used for the prompt-processing path).
++// 3D [K,N,E] expert tensors are handled one expert at a time (variant A).
+ void ggml_cuda_dequant_q4kt_f16(ggml_backend_cuda_context & ctx,
+         const ggml_tensor * src0, void * dst);
+ 
+@@ -18,6 +19,18 @@
+ // used for 2 <= ncols <= 16 and, when it wins, for prompt processing too).
+ void ggml_cuda_mul_mat_vec_q_q4kt_multi(ggml_backend_cuda_context & ctx,
+         const ggml_tensor * src0, const ggml_tensor * src1, ggml_tensor * dst);
++
++// dst = src0 * src1 for GGML_OP_MUL_MAT_ID (MoE): one block per (token, expert
++// slot) column, the expert chosen from ids; up to Q4KT_MOE_MAX_TOKENS tokens.
++void ggml_cuda_mul_mat_vec_q_q4kt_moe(ggml_backend_cuda_context & ctx,
++        const ggml_tensor * src0, const ggml_tensor * src1, const ggml_tensor * ids,
++        ggml_tensor * dst);
++
++// Whether the MoE entry point above can handle this op.  Also used by
++// ggml_cuda_mul_mat_id_needs_sync(), so the dispatch and the "no host sync"
++// promise for CUDA graphs come from the same predicate.
++bool ggml_cuda_q4kt_moe_can_run(const ggml_tensor * src0, const ggml_tensor * src1,
++        const ggml_tensor * ids, const ggml_tensor * dst);
+ 
+ // Selected MMV token count / rows-per-lane (env GGML_Q4KT_MMV_T / _R).
+ int ggml_cuda_q4kt_mmv_t();
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -2604,6 +2604,27 @@
+         // kernel, which reads the weights once per T tokens.  Setting
+         // GGML_Q4KT_MMV_MAX_M restricts MMV to small ncols, in which case the
+         // rest falls back to dequant-to-F16 (the old prompt path).
++        //
++        // [TAG_Q4KT_MOE] The kernels above are 2D only.  A 3D [K,N,E] expert
++        // tensor is a stack of independent 2D matrices in this layout, so the
++        // batched case dequantizes the whole tensor once (one launch per
++        // expert) and lets the F16 path handle the batch dimensions.  Before
++        // this, a 3D MUL_MAT silently used expert 0 only.
++        if (src0->ne[2] > 1 || src0->ne[3] > 1) {
++            const int64_t n = ggml_nelements(src0);
++            ggml_cuda_pool_alloc<half> src0_f16(ctx.pool(), n);
++            ggml_cuda_dequant_q4kt_f16(ctx, src0, src0_f16.get());
++
++            ggml_tensor src0_dq = *src0;
++            src0_dq.type  = GGML_TYPE_F16;
++            src0_dq.data  = src0_f16.get();
++            src0_dq.nb[0] = sizeof(half);
++            src0_dq.nb[1] = src0_dq.nb[0]*src0_dq.ne[0];
++            src0_dq.nb[2] = src0_dq.nb[1]*src0_dq.ne[1];
++            src0_dq.nb[3] = src0_dq.nb[2]*src0_dq.ne[2];
++            ggml_cuda_mul_mat(ctx, &src0_dq, src1, dst);
++            return;
++        }
+         const bool mmv_ok = src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32
+                          && src1->nb[0] == sizeof(float)
+                          && src1->ne[2] == 1 && src1->ne[3] == 1
+@@ -2657,6 +2678,13 @@
+     const ggml_tensor * src1 = dst->src[1];
+     const int warp_size = ggml_cuda_info().devices[ggml_cuda_get_device()].warp_size;
+ 
++    // [TAG_Q4KT_MOE] Q4_K_T has its own MoE kernel that reads the ids on the
++    // device.  Everything it cannot take (long prompts, non-f32 activations)
++    // goes to the sorted per-expert fallback below, which does need the sync.
++    if (src0->type == GGML_TYPE_Q4_K_T) {
++        return !ggml_cuda_q4kt_moe_can_run(src0, src1, dst->src[2], dst);
++    }
++
+     if (src1->type != GGML_TYPE_F32 || dst->type != GGML_TYPE_F32) {
+         return true;
+     }
+@@ -2704,6 +2732,15 @@
+ 
+     // [TAG_MUL_MAT_ID_CUDA_GRAPHS]
+     if (src1->type == GGML_TYPE_F32 && dst->type == GGML_TYPE_F32) {
++        // [TAG_Q4KT_MOE] Transposed Q4_K experts: dedicated kernel, one block
++        // per (token, expert slot) column, expert selected from ids.  Runs
++        // before the generic MMVQ/MMQ selection because none of those kernels
++        // has a Q4_K_T instantiation (the MMVQ type switch would abort).
++        if (ggml_cuda_q4kt_moe_can_run(src0, src1, ids, dst)) {
++            ggml_cuda_mul_mat_vec_q_q4kt_moe(ctx, src0, src1, ids, dst);
++            return;
++        }
++
+         // up to 24 tokens few-row MMQ is faster than MMQ, on DGX Spark also faster than MMVQ
+         const bool use_mmq_few = ggml_cuda_should_use_mmq_few(src0, src1, ids, cc);
+ 

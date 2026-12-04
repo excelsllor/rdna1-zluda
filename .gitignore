@@ -127,3 +127,8 @@ bench/cuda_port_fix/*.txt
 bench/cublas_split/*.csv
 bench/cublas_split/*.txt
 bench/tensile_hunt/__pycache__/
+bench/q4kt_moe/*.o
+bench/q4kt_moe/*.hsaco
+bench/q4kt_moe/*.s
+bench/q4kt_moe/__pycache__/
+bench/tensile_hunt/__pycache__/
