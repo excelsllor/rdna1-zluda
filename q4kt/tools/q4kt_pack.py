@@ -151,6 +151,8 @@ def main():
     ap.add_argument("--exclude", default=None, help="drop tensors whose name contains this")
     ap.add_argument("--reverse", action="store_true")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument("--max-dims", type=int, default=2,
+                    help="skip tensors with more than N dims (the Q4_K_T kernels are 2D-only; MoE expert tensors are 3D)")
     args = ap.parse_args()
 
     g = Gguf(args.src)
@@ -171,7 +173,12 @@ def main():
     if args.reverse:
         targets = [t for t in g.infos if t["type"] == Q4_K_T]
     else:
-        targets = [by_name[n] for n in picks if by_name[n]["type"] == src_type]
+        targets = [by_name[n] for n in picks if by_name[n]["type"] == src_type
+                   and len(by_name[n]["dims"]) <= args.max_dims]
+        skipped = [by_name[n]["name"] for n in picks if by_name[n]["type"] == src_type
+                   and len(by_name[n]["dims"]) > args.max_dims]
+        if skipped:
+            print(f"skip {len(skipped)} tensor(s) with >{args.max_dims} dims, e.g. {skipped[:3]}")
     if not targets:
         sys.exit("no tensors selected")
 

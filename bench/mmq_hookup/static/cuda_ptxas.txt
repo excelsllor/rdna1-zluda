@@ -1,0 +1,23 @@
+﻿CUDA-плечо патча (nvcc 13.2, compute_86, команда из ninja build-cuda)
+=====================================================================
+obj        : mmq-q4kt.cuda.obj (288 717 B), exit 0
+PTX        : mmq-q4kt.clean.ptx (из cuobjdump -ptx), 5 entry-точек:
+             4 x mmq_q4kt_kernel<...> (WAVES=4 -> MMQ_MINW зажал 16/20 в 4)
+             1 x mmq_q4kt_reduce
+.maxntid 128,1,1 / .minnctapersm 4  -- зажим подсказки применился
+
+ptxas -arch=sm_86 -v:
+  <128,16,128,SPLIT=0>  128 regs, 0 spill stores, 0 spill loads
+  <128,16,128,SPLIT=1>  128 regs, 0 spill
+  <128,16,256,SPLIT=0>  128 regs, 0 spill
+  <128, 8,128,SPLIT=0>  102 regs, 0 spill
+  mmq_q4kt_reduce        39 regs, 0 spill
+
+инструкции в PTX (тот же счёт, что в bench/cuda_port_fix/README.md):
+  cvt.f32.f16   28736      fma.rn.f32   15232
+  fma.rn.f16        0      fma.rn.f16x2      0     <- fp16-аккумулятора нет
+  add.f16x2       512      shfl.sync          14
+
+Т.е. CUDA-плечо пишет ту же математику интринсиками (cvt+fma), и ZLUDA-шный
+AMDGPU-бэкенд складывает пару (fpext,fma) обратно в v_fma_mix_f32 — это надо
+проверить дампом ISA уже на живой сборке (ZLUDA_DUMP), как в cuda_port_fix.

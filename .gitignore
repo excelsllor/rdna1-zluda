@@ -134,3 +134,5 @@ bench/q4kt_moe/__pycache__/
 bench/tensile_hunt/__pycache__/
 bench/q4kt_accept/__pycache__/
 bench/q4kt_accept/*.json
+bench/mmq_hookup/*.txt
+bench/cublas_split/*.csv
