@@ -285,9 +285,8 @@ static __global__ void reduce_q4kt_moe_kernel(
 // (fp32 activations staged in LDS, deferred dequantisation) instead of the
 // q8_1 GEMV body.  One column per block, i.e. T = R = 1: the deferred-dequant
 // inner loop is the one that fits 64 VGPR / 16 waves, twice the occupancy of
-// the q8_1 GEMV body (48 VGPR / 9 waves, SGPR-file limited).  Select with
-// GGML_Q4KT_MOE_MMV=1; the GEMV variant is the default because it is the
-// measured winner for a single output column.
+// the q8_1 GEMV body (48 VGPR / 9 waves, SGPR-file limited).  This variant is
+// the default; GGML_Q4KT_MOE_MMV=0 selects the q8_1 GEMV variant instead.
 template <int NW>
 __launch_bounds__(32*NW, 16)
 static __global__ void mul_mat_vec_q4kt_moe_mmv_kernel(

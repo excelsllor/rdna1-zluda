@@ -240,6 +240,19 @@ The CPU model checks *layout and routing*; the numerical equivalence of the
 q8_1/MMV arithmetic is the one already established for the 2D kernels (the
 inner body is the same source text).
 
+Two contract details worth pinning down (an independent CPU acceptance set in
+`bench/q4kt_accept/` cross-checks them against this file, read-only):
+
+* **Default kernel variant**: the launcher defaults to the **MMV** variant
+  (`GGML_Q4KT_MOE_MMV` unset → `use_mmv = 1`); `GGML_Q4KT_MOE_MMV=0` selects the
+  q8_1 GEMV variant.  Both compute the same thing, but a benchmark must record
+  which one it measured — the A/B in section 6 is exactly that.
+* **`src1` broadcast for `ne11 > 1`**: this kernel follows the *CUDA* rule
+  `b[:, iex % ne11, t]` (same as `ggml_cuda_mul_mat_id` and
+  `mul_mat_vec_q_moe`), not the CPU rule `expert_id % ne11` (`ggml-cpu.c`).  The
+  two agree at `ne11 == 1`, which is what the gate/up expert matmuls use; do not
+  "fix" the kernel to the CPU rule.
+
 `ggml-cuda.cu` with the dispatch was additionally compiled device-only
 (`hipcc -fsyntax-only --cuda-device-only`, exit 0).
 
