@@ -253,6 +253,13 @@ Two contract details worth pinning down (an independent CPU acceptance set in
   two agree at `ne11 == 1`, which is what the gate/up expert matmuls use; do not
   "fix" the kernel to the CPU rule.
 
+The same suite pins the file statically (`S17–S24`: `it*ne11 + iex%ne11`,
+`ids[it*ids_s1+iex]`, `e<0` → zero, `qsT/metaT + e*expert_u4`, the
+`ks = ceil(nkb/kb_per_split)` re-derivation, the `ids->ne[0] % src1->ne[1]`
+guard, and both points above) and re-checks the real Qwen expert tensor
+`ffn_gate_exps [2048,512,256]` (D8).  Latest run: **110/110 PASS**,
+`py -3.11 bench\q4kt_accept\run_accept.py --moe-kernel bench\q4kt_moe\mmvq-q4kt.cu`.
+
 `ggml-cuda.cu` with the dispatch was additionally compiled device-only
 (`hipcc -fsyntax-only --cuda-device-only`, exit 0).
 

@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+﻿#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """run_accept.py -- Q4_K_T acceptance set, CPU only (numpy), no GPU.
 
@@ -896,8 +896,11 @@ def sec_S(su, args):
     su.check("S16", ok, "packer qs page is [kb][g][row][16] and meta is [kb][row][16] "
                         "(row fastest inside a 16-byte page)")
 
-    if os.path.exists(MOE_KERNEL):
-        m = open(MOE_KERNEL, encoding="utf-8", errors="replace").read()
+    if os.path.exists(args.moe_kernel or MOE_KERNEL):
+        moe_path = args.moe_kernel or MOE_KERNEL
+        if args.verbose:
+            print(f"  moe     {moe_path}")
+        m = open(moe_path, encoding="utf-8", errors="replace").read()
         checks = [
             ("S17", "MoE kernel: activation column is it*ne11 + iex % ne11",
              r"it\s*\*\s*ne11\s*\+\s*iex\s*%\s*ne11", 1),
@@ -915,6 +918,18 @@ def sec_S(su, args):
         for cid, why, pat, nmin in checks:
             n = len(re.findall(pat, m))
             su.check(cid, n >= nmin, f"{why}: {n} match(es), need >= {nmin}")
+
+        # The MMV/GEMV default was once documented the wrong way round: pin both
+        # the wording and the env-var semantics so the drift cannot come back.
+        stale = re.search(r"GEMV\s+variant\s+is\s+the\s+default", m) is not None
+        doc = re.search(r"MMV=0\s+selects\s+the\s+q8_1\s+GEMV\s+variant", m) is not None
+        code = re.search(r"use_mmv\s*=\s*e\s*&&\s*atoi\(e\)\s*==\s*0\s*\?\s*0\s*:\s*1", m)
+        su.check("S23", doc and not stale,
+                 f"MoE default documented as MMV (GGML_Q4KT_MOE_MMV=0 -> GEMV), "
+                 f"stale 'GEMV is the default' claim absent={not stale}")
+        su.check("S24", code is not None,
+                 "MoE launcher implements it: use_mmv = e && atoi(e)==0 ? 0 : 1 "
+                 "(unset -> MMV)")
     else:
         su.check("S17", True, f"MoE kernel not present yet ({MOE_KERNEL}); contract reference in D")
 
@@ -1025,6 +1040,7 @@ def main(argv=None):
     ap.add_argument("--gguf", default=GGUF, help="model to check (Q4_K_M)")
     ap.add_argument("--tfile", default=GGUF_T, help="packed .T model to compare against")
     ap.add_argument("--kernel", default=KERNEL, help="mmvq-q4kt.cu to scan (S section)")
+    ap.add_argument("--moe-kernel", default=MOE_KERNEL, help="mmvq-q4kt.cu of the MoE tree")
     ap.add_argument("-v", "--verbose", action="store_true")
     ap.add_argument("--list", action="store_true", help="list the checks and exit")
     args = ap.parse_args(argv)
@@ -1078,3 +1094,4 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
