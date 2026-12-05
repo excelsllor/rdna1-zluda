@@ -167,3 +167,4 @@ bench/mmq_cfg/bin-w4/
 bench/*/bin-*/
 bench/*/*.dll
 bench/*/*.exe
+bench/*/bin/
