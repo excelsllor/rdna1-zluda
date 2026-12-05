@@ -1,0 +1,256 @@
+{
+ "block": "b13",
+ "plan": "D:\\Ai_Progs\\Zluda\\bench\\tensile_regress\\plans\\b13.py",
+ "owner": "tensile-regress",
+ "started": "2026-12-05 22:08:39",
+ "block_seconds": 171.8,
+ "lock": "acquired (free) | released",
+ "gate": {
+  "ok": true,
+  "waited_s": 6.0,
+  "samples": 4,
+  "cpu_pct": 13.5,
+  "foreign_gpu_pct": 6.4,
+  "vram_mb": 1117,
+  "notes": ""
+ },
+ "cpu_max": 25.0,
+ "gpu_max": 85.0,
+ "jobs": [
+  {
+   "label": "b13_ppl_fallback",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\llama-perplexity.exe",
+    "-m",
+    "F:\\models_llm\\gemma-2b-it\\gemma-2b-it.Q4_K_M.gguf",
+    "-f",
+    "D:\\Ai_Progs\\Zluda\\bench\\q4k_kernel\\ppl_text.txt",
+    "-b",
+    "512",
+    "--chunks",
+    "16",
+    "-ngl",
+    "99"
+   ],
+   "env": {
+    "ROCBLAS_LAYER": "1"
+   },
+   "note": "PPL, fallback pack, -b 512 (ctx 512 default)",
+   "timeout_s": 180.0,
+   "started": "2026-12-05 22:05:47",
+   "rc": 0,
+   "duration_s": 5.0,
+   "n_ok": 0,
+   "n_fail": 0,
+   "n_ns": 0,
+   "tests_passed": null,
+   "backend_ok": null,
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [
+    "0.04.559.098 I Final estimate: PPL = 8.3105 +/- 1.00873"
+   ],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b13_ppl_tuned",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\llama-perplexity.exe",
+    "-m",
+    "F:\\models_llm\\gemma-2b-it\\gemma-2b-it.Q4_K_M.gguf",
+    "-f",
+    "D:\\Ai_Progs\\Zluda\\bench\\q4k_kernel\\ppl_text.txt",
+    "-b",
+    "512",
+    "--chunks",
+    "16",
+    "-ngl",
+    "99"
+   ],
+   "env": {
+    "ROCBLAS_LAYER": "1",
+    "ROCBLAS_TENSILE_LIBPATH": "F:\\rocm\\tensile-tuned"
+   },
+   "note": "PPL, tuned pack (K-quants > batch 128 -> hipBLAS)",
+   "timeout_s": 180.0,
+   "started": "2026-12-05 22:05:52",
+   "rc": 0,
+   "duration_s": 5.5,
+   "n_ok": 0,
+   "n_fail": 0,
+   "n_ns": 0,
+   "tests_passed": null,
+   "backend_ok": null,
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [
+    "0.03.740.153 I Final estimate: PPL = 8.3537 +/- 1.01627"
+   ],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b13_ppl_fallback_again",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\llama-perplexity.exe",
+    "-m",
+    "F:\\models_llm\\gemma-2b-it\\gemma-2b-it.Q4_K_M.gguf",
+    "-f",
+    "D:\\Ai_Progs\\Zluda\\bench\\q4k_kernel\\ppl_text.txt",
+    "-b",
+    "512",
+    "--chunks",
+    "16",
+    "-ngl",
+    "99"
+   ],
+   "env": {
+    "ROCBLAS_LAYER": "1"
+   },
+   "note": "rollback: variable unset, must reproduce b13_ppl_fallback exactly",
+   "timeout_s": 180.0,
+   "started": "2026-12-05 22:05:58",
+   "rc": 0,
+   "duration_s": 5.0,
+   "n_ok": 0,
+   "n_fail": 0,
+   "n_ns": 0,
+   "tests_passed": null,
+   "backend_ok": null,
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [
+    "0.04.512.489 I Final estimate: PPL = 8.3105 +/- 1.00873"
+   ],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b13_gen_fallback",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\llama-completion.exe",
+    "-m",
+    "F:\\models_llm\\gemma-2b-it\\gemma-2b-it.Q4_K_M.gguf",
+    "-ngl",
+    "99",
+    "-p",
+    "Once upon a time, in a small village by the sea,",
+    "-n",
+    "64",
+    "--temp",
+    "0",
+    "-s",
+    "1234",
+    "--no-display-prompt",
+    "-st",
+    "-c",
+    "512"
+   ],
+   "env": {},
+   "note": "greedy 64 tokens, fallback pack",
+   "timeout_s": 180.0,
+   "started": "2026-12-05 22:06:03",
+   "rc": 0,
+   "duration_s": 2.5,
+   "n_ok": 0,
+   "n_fail": 0,
+   "n_ns": 0,
+   "tests_passed": null,
+   "backend_ok": null,
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b13_gen_tuned",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\llama-completion.exe",
+    "-m",
+    "F:\\models_llm\\gemma-2b-it\\gemma-2b-it.Q4_K_M.gguf",
+    "-ngl",
+    "99",
+    "-p",
+    "Once upon a time, in a small village by the sea,",
+    "-n",
+    "64",
+    "--temp",
+    "0",
+    "-s",
+    "1234",
+    "--no-display-prompt",
+    "-st",
+    "-c",
+    "512"
+   ],
+   "env": {
+    "ROCBLAS_TENSILE_LIBPATH": "F:\\rocm\\tensile-tuned"
+   },
+   "note": "greedy 64 tokens, tuned pack",
+   "timeout_s": 180.0,
+   "started": "2026-12-05 22:06:05",
+   "rc": 0,
+   "duration_s": 2.5,
+   "n_ok": 0,
+   "n_fail": 0,
+   "n_ns": 0,
+   "tests_passed": null,
+   "backend_ok": null,
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b13_mulmat_conv2d_fallback",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\test-backend-ops.exe",
+    "test",
+    "-o",
+    "MUL_MAT,CONV_2D"
+   ],
+   "env": {
+    "ROCBLAS_LAYER": "1"
+   },
+   "note": "MUL_MAT then CONV_2D in one process: does the documented abort reproduce?",
+   "timeout_s": 300.0,
+   "started": "2026-12-05 22:06:08",
+   "rc": 0,
+   "duration_s": 76.1,
+   "n_ok": 4731,
+   "n_fail": 0,
+   "n_ns": 1659,
+   "tests_passed": "4730/4730",
+   "backend_ok": "OK",
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b13_mulmat_conv2d_tuned",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\test-backend-ops.exe",
+    "test",
+    "-o",
+    "MUL_MAT,CONV_2D"
+   ],
+   "env": {
+    "ROCBLAS_LAYER": "1",
+    "ROCBLAS_TENSILE_LIBPATH": "F:\\rocm\\tensile-tuned"
+   },
+   "note": "same, tuned pack",
+   "timeout_s": 300.0,
+   "started": "2026-12-05 22:07:24",
+   "rc": 0,
+   "duration_s": 75.1,
+   "n_ok": 4731,
+   "n_fail": 0,
+   "n_ns": 1659,
+   "tests_passed": "4730/4730",
+   "backend_ok": "OK",
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  }
+ ]
+}

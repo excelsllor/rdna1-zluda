@@ -1,0 +1,73 @@
+{
+ "block": "b2",
+ "plan": "D:\\Ai_Progs\\Zluda\\bench\\tensile_regress\\plans\\b2.py",
+ "owner": "tensile-regress",
+ "started": "2026-12-05 20:18:17",
+ "block_seconds": 63.5,
+ "lock": "acquired (free) | released",
+ "gate": {
+  "ok": true,
+  "waited_s": 6.0,
+  "samples": 4,
+  "cpu_pct": 7.6,
+  "foreign_gpu_pct": 7.8,
+  "vram_mb": 1199,
+  "notes": ""
+ },
+ "cpu_max": 25.0,
+ "gpu_max": 85.0,
+ "jobs": [
+  {
+   "label": "b2_add_j2_sanity",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\test-backend-ops.exe",
+    "test",
+    "-o",
+    "ADD",
+    "-j",
+    "2"
+   ],
+   "env": {},
+   "note": "-j 2 works at all on this build/ROCm",
+   "timeout_s": 120.0,
+   "started": "2026-12-05 20:17:20",
+   "rc": 0,
+   "duration_s": 5.0,
+   "n_ok": 174,
+   "n_fail": 0,
+   "n_ns": 6,
+   "tests_passed": "173/173",
+   "backend_ok": "OK",
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b2_mulmat_fallback_j2",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\test-backend-ops.exe",
+    "test",
+    "-o",
+    "MUL_MAT",
+    "-j",
+    "2"
+   ],
+   "env": {},
+   "note": "canonical 2724-case MUL_MAT, fallback pack, 2 workers",
+   "timeout_s": 560.0,
+   "started": "2026-12-05 20:17:25",
+   "rc": 0,
+   "duration_s": 51.7,
+   "n_ok": 2725,
+   "n_fail": 0,
+   "n_ns": 521,
+   "tests_passed": "2724/2724",
+   "backend_ok": "OK",
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  }
+ ]
+}

@@ -1,0 +1,148 @@
+{
+ "block": "b3",
+ "plan": "D:\\Ai_Progs\\Zluda\\bench\\tensile_regress\\plans\\b3.py",
+ "owner": "tensile-regress",
+ "started": "2026-12-05 20:30:15",
+ "block_seconds": 667.5,
+ "lock": "acquired (free) | released",
+ "gate": {
+  "ok": true,
+  "waited_s": 6.0,
+  "samples": 4,
+  "cpu_pct": 3.6,
+  "foreign_gpu_pct": 8.0,
+  "vram_mb": 1212,
+  "notes": ""
+ },
+ "cpu_max": 25.0,
+ "gpu_max": 85.0,
+ "jobs": [
+  {
+   "label": "b3_mulmat_tuned",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\test-backend-ops.exe",
+    "test",
+    "-o",
+    "MUL_MAT",
+    "-j",
+    "2"
+   ],
+   "env": {
+    "ROCBLAS_TENSILE_LIBPATH": "F:\\rocm\\tensile-tuned"
+   },
+   "note": "canonical 2724-case MUL_MAT, tuned pack, 2 workers (pairs with b2)",
+   "timeout_s": 240.0,
+   "started": "2026-12-05 20:23:14",
+   "rc": 0,
+   "duration_s": 44.6,
+   "n_ok": 2725,
+   "n_fail": 0,
+   "n_ns": 521,
+   "tests_passed": "2724/2724",
+   "backend_ok": "OK",
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b3_mulmatid_fallback",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\test-backend-ops.exe",
+    "test",
+    "-o",
+    "MUL_MAT_ID",
+    "-j",
+    "2"
+   ],
+   "env": {
+    "ROCBLAS_LAYER": "1"
+   },
+   "note": "Mixture-of-experts path, fallback pack",
+   "timeout_s": 240.0,
+   "started": "2026-12-05 20:23:59",
+   "timed_out": true,
+   "rc": 1,
+   "duration_s": 240.5,
+   "n_ok": 1092,
+   "n_fail": 0,
+   "n_ns": 193,
+   "tests_passed": null,
+   "backend_ok": null,
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "FAIL"
+  },
+  {
+   "label": "b3_mulmatid_tuned",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\test-backend-ops.exe",
+    "test",
+    "-o",
+    "MUL_MAT_ID",
+    "-j",
+    "2"
+   ],
+   "env": {
+    "ROCBLAS_LAYER": "1",
+    "ROCBLAS_TENSILE_LIBPATH": "F:\\rocm\\tensile-tuned"
+   },
+   "note": "Mixture-of-experts path, tuned pack",
+   "timeout_s": 133.04065442085266,
+   "started": "2026-12-05 20:27:59",
+   "timed_out": true,
+   "rc": 1,
+   "duration_s": 135.5,
+   "n_ok": 131,
+   "n_fail": 0,
+   "n_ns": 15,
+   "tests_passed": null,
+   "backend_ok": null,
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "FAIL"
+  },
+  {
+   "label": "b3_outprod_fallback",
+   "verdict": "DEFERRED",
+   "note": "outer product -> rocBLAS gemm/batched gemm"
+  },
+  {
+   "label": "b3_outprod_tuned",
+   "verdict": "DEFERRED",
+   "note": "outer product, tuned pack"
+  },
+  {
+   "label": "b3_add_fallback",
+   "verdict": "DEFERRED",
+   "note": "elementwise add: control, no BLAS expected"
+  },
+  {
+   "label": "b3_add_tuned",
+   "verdict": "DEFERRED",
+   "note": "elementwise add, tuned pack"
+  },
+  {
+   "label": "b3_mul_fallback",
+   "verdict": "DEFERRED",
+   "note": "elementwise mul: control, no BLAS expected"
+  },
+  {
+   "label": "b3_mul_tuned",
+   "verdict": "DEFERRED",
+   "note": "elementwise mul, tuned pack"
+  },
+  {
+   "label": "b3_tnum_fallback",
+   "verdict": "DEFERRED",
+   "note": "rocBLAS-level numerics (ones->K, random vs f64), fallback pack"
+  },
+  {
+   "label": "b3_tnum_tuned",
+   "verdict": "DEFERRED",
+   "note": "rocBLAS-level numerics, tuned pack"
+  }
+ ]
+}

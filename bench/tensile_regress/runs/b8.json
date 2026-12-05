@@ -1,0 +1,242 @@
+{
+ "block": "b8",
+ "plan": "D:\\Ai_Progs\\Zluda\\bench\\tensile_regress\\plans\\b8.py",
+ "owner": "tensile-regress",
+ "started": "2026-12-05 20:39:32",
+ "block_seconds": 506.2,
+ "lock": "acquired (free) | released",
+ "gate": {
+  "ok": true,
+  "waited_s": 6.0,
+  "samples": 4,
+  "cpu_pct": 9.5,
+  "foreign_gpu_pct": 7.2,
+  "vram_mb": 1225,
+  "notes": ""
+ },
+ "cpu_max": 25.0,
+ "gpu_max": 85.0,
+ "jobs": [
+  {
+   "label": "b8_mulmatid_fallback",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\test-backend-ops.exe",
+    "test",
+    "-o",
+    "MUL_MAT_ID",
+    "-j",
+    "2"
+   ],
+   "env": {
+    "ROCBLAS_LAYER": "1"
+   },
+   "note": "full Mixture-of-experts MUL_MAT_ID, fallback pack",
+   "timeout_s": 420.0,
+   "started": "2026-12-05 20:32:13",
+   "rc": 0,
+   "duration_s": 418.3,
+   "n_ok": 1099,
+   "n_fail": 0,
+   "n_ns": 193,
+   "tests_passed": "1098/1098",
+   "backend_ok": "OK",
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b8_outprod_tuned",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\test-backend-ops.exe",
+    "test",
+    "-o",
+    "OUT_PROD",
+    "-j",
+    "2"
+   ],
+   "env": {
+    "ROCBLAS_LAYER": "1",
+    "ROCBLAS_TENSILE_LIBPATH": "F:\\rocm\\tensile-tuned"
+   },
+   "note": "OUT_PROD tuned (fallback already measured in b1, 71/71)",
+   "timeout_s": 120.0,
+   "started": "2026-12-05 20:39:11",
+   "rc": 0,
+   "duration_s": 2.5,
+   "n_ok": 72,
+   "n_fail": 0,
+   "n_ns": 1470,
+   "tests_passed": "71/71",
+   "backend_ok": "OK",
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b8_add_fallback",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\test-backend-ops.exe",
+    "test",
+    "-o",
+    "ADD",
+    "-j",
+    "2"
+   ],
+   "env": {
+    "ROCBLAS_LAYER": "1"
+   },
+   "note": "elementwise add: control",
+   "timeout_s": 120.0,
+   "started": "2026-12-05 20:39:14",
+   "rc": 0,
+   "duration_s": 4.5,
+   "n_ok": 174,
+   "n_fail": 0,
+   "n_ns": 6,
+   "tests_passed": "173/173",
+   "backend_ok": "OK",
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b8_add_tuned",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\test-backend-ops.exe",
+    "test",
+    "-o",
+    "ADD",
+    "-j",
+    "2"
+   ],
+   "env": {
+    "ROCBLAS_LAYER": "1",
+    "ROCBLAS_TENSILE_LIBPATH": "F:\\rocm\\tensile-tuned"
+   },
+   "note": "elementwise add: control, tuned pack",
+   "timeout_s": 120.0,
+   "started": "2026-12-05 20:39:18",
+   "rc": 0,
+   "duration_s": 4.5,
+   "n_ok": 174,
+   "n_fail": 0,
+   "n_ns": 6,
+   "tests_passed": "173/173",
+   "backend_ok": "OK",
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b8_mul_fallback",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\test-backend-ops.exe",
+    "test",
+    "-o",
+    "MUL",
+    "-j",
+    "2"
+   ],
+   "env": {
+    "ROCBLAS_LAYER": "1"
+   },
+   "note": "elementwise mul: control",
+   "timeout_s": 120.0,
+   "started": "2026-12-05 20:39:23",
+   "rc": 0,
+   "duration_s": 3.0,
+   "n_ok": 144,
+   "n_fail": 0,
+   "n_ns": 0,
+   "tests_passed": "143/143",
+   "backend_ok": "OK",
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b8_mul_tuned",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\test-backend-ops.exe",
+    "test",
+    "-o",
+    "MUL",
+    "-j",
+    "2"
+   ],
+   "env": {
+    "ROCBLAS_LAYER": "1",
+    "ROCBLAS_TENSILE_LIBPATH": "F:\\rocm\\tensile-tuned"
+   },
+   "note": "elementwise mul: control, tuned pack",
+   "timeout_s": 120.0,
+   "started": "2026-12-05 20:39:26",
+   "rc": 0,
+   "duration_s": 3.0,
+   "n_ok": 144,
+   "n_fail": 0,
+   "n_ns": 0,
+   "tests_passed": "143/143",
+   "backend_ok": "OK",
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b8_tnum_fallback",
+   "argv": [
+    "py",
+    "-3.11",
+    "D:\\Ai_Progs\\Zluda\\bench\\tensile_gfx1010\\t_num.py",
+    "stock",
+    "default"
+   ],
+   "env": {},
+   "note": "rocBLAS-level numerics, fallback pack",
+   "timeout_s": 120.0,
+   "started": "2026-12-05 20:39:29",
+   "rc": 0,
+   "duration_s": 1.5,
+   "n_ok": 0,
+   "n_fail": 0,
+   "n_ns": 0,
+   "tests_passed": null,
+   "backend_ok": null,
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b8_tnum_tuned",
+   "argv": [
+    "py",
+    "-3.11",
+    "D:\\Ai_Progs\\Zluda\\bench\\tensile_gfx1010\\t_num.py",
+    "stock",
+    "F:\\rocm\\tensile-tuned"
+   ],
+   "env": {},
+   "note": "rocBLAS-level numerics, tuned pack",
+   "timeout_s": 120.0,
+   "started": "2026-12-05 20:39:30",
+   "rc": 0,
+   "duration_s": 2.0,
+   "n_ok": 0,
+   "n_fail": 0,
+   "n_ns": 0,
+   "tests_passed": null,
+   "backend_ok": null,
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [],
+   "verdict": "PASS"
+  }
+ ]
+}

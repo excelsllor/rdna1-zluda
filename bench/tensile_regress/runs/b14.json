@@ -1,0 +1,131 @@
+{
+ "block": "b14",
+ "plan": "D:\\Ai_Progs\\Zluda\\bench\\tensile_regress\\plans\\b14.py",
+ "owner": "tensile-regress",
+ "started": "2026-12-05 22:21:44",
+ "block_seconds": 18.1,
+ "lock": "acquired (free) | released",
+ "gate": {
+  "ok": true,
+  "waited_s": 8.0,
+  "samples": 5,
+  "cpu_pct": 14.1,
+  "foreign_gpu_pct": 6.5,
+  "vram_mb": 1117,
+  "notes": ""
+ },
+ "cpu_max": 25.0,
+ "gpu_max": 85.0,
+ "jobs": [
+  {
+   "label": "b14_ppl_tuned_forcemmq",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\llama-perplexity.exe",
+    "-m",
+    "F:\\models_llm\\gemma-2b-it\\gemma-2b-it.Q4_K_M.gguf",
+    "-f",
+    "D:\\Ai_Progs\\Zluda\\bench\\q4k_kernel\\ppl_text.txt",
+    "-b",
+    "512",
+    "--chunks",
+    "16",
+    "-ngl",
+    "99"
+   ],
+   "env": {
+    "ROCBLAS_TENSILE_LIBPATH": "F:\\rocm\\tensile-tuned",
+    "GGML_CUDA_MMQ_TYPE_OVERRIDE": "Q2_K=mmq,Q3_K=mmq,Q4_K=mmq,Q5_K=mmq,Q6_K=mmq,Q8_0=mmq",
+    "ROCBLAS_LAYER": "1"
+   },
+   "note": "tuned pack present but K-quants forced back to MMQ: expect PPL == 8.3105, 0 gemm calls",
+   "timeout_s": 180.0,
+   "started": "2026-12-05 22:21:26",
+   "rc": 0,
+   "duration_s": 5.0,
+   "n_ok": 0,
+   "n_fail": 0,
+   "n_ns": 0,
+   "tests_passed": null,
+   "backend_ok": null,
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [
+    "0.04.596.847 I Final estimate: PPL = 8.3105 +/- 1.00873"
+   ],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b14_ppl_tuned_f32acc",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\llama-perplexity.exe",
+    "-m",
+    "F:\\models_llm\\gemma-2b-it\\gemma-2b-it.Q4_K_M.gguf",
+    "-f",
+    "D:\\Ai_Progs\\Zluda\\bench\\q4k_kernel\\ppl_text.txt",
+    "-b",
+    "512",
+    "--chunks",
+    "16",
+    "-ngl",
+    "99"
+   ],
+   "env": {
+    "ROCBLAS_TENSILE_LIBPATH": "F:\\rocm\\tensile-tuned",
+    "GGML_CUDA_CUBLAS_COMPUTE_TYPE": "f32",
+    "ROCBLAS_LAYER": "1"
+   },
+   "note": "tuned pack, hipBLAS route with fp32 accumulation: third valid route",
+   "timeout_s": 180.0,
+   "started": "2026-12-05 22:21:31",
+   "rc": 0,
+   "duration_s": 7.0,
+   "n_ok": 0,
+   "n_fail": 0,
+   "n_ns": 0,
+   "tests_passed": null,
+   "backend_ok": null,
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [
+    "0.05.483.819 I Final estimate: PPL = 8.2985 +/- 1.00752"
+   ],
+   "verdict": "PASS"
+  },
+  {
+   "label": "b14_ppl_fallback_f32acc",
+   "argv": [
+    "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\llama-perplexity.exe",
+    "-m",
+    "F:\\models_llm\\gemma-2b-it\\gemma-2b-it.Q4_K_M.gguf",
+    "-f",
+    "D:\\Ai_Progs\\Zluda\\bench\\q4k_kernel\\ppl_text.txt",
+    "-b",
+    "512",
+    "--chunks",
+    "16",
+    "-ngl",
+    "99"
+   ],
+   "env": {
+    "GGML_CUDA_CUBLAS_COMPUTE_TYPE": "f32",
+    "ROCBLAS_LAYER": "1"
+   },
+   "note": "control: compute type set but no env var, still MMQ -> expect 8.3105",
+   "timeout_s": 180.0,
+   "started": "2026-12-05 22:21:38",
+   "rc": 0,
+   "duration_s": 6.0,
+   "n_ok": 0,
+   "n_fail": 0,
+   "n_ns": 0,
+   "tests_passed": null,
+   "backend_ok": null,
+   "fail_lines": [],
+   "errors": [],
+   "ppl": [
+    "0.05.256.683 I Final estimate: PPL = 8.3105 +/- 1.00873"
+   ],
+   "verdict": "PASS"
+  }
+ ]
+}
