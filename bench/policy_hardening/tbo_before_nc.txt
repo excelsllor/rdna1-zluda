@@ -1,0 +1,13 @@
+ggml_cuda_init: found 1 ROCm devices (Total VRAM: 8176 MiB):
+  Device 0: AMD Radeon RX 5700 XT, gfx1010:xnack- (0x1010), VMM: no, Wave Size: 32, VRAM: 8176 MiB
+Testing 2 devices
+
+Backend 1/2: ROCm0
+  Device description: AMD Radeon RX 5700 XT
+  Device memory: 8176 MB (8035 MB free)
+
+  MUL_MAT(type_a=q4_K,type_b=f32,m=1000,n=2,k=1024,bs=[1,1],nr=[1,1],per=[0,1,2,3],k_v=1280,o=1,src_overlap=0,m_v=0,pad=0,offset_a=0): [1;32mOK[0m
+  MUL_MAT(type_a=q4_K,type_b=f32,m=1000,n=3,k=1024,bs=[1,1],nr=[1,1],per=[0,1,2,3],k_v=1280,o=1,src_overlap=0,m_v=0,pad=0,offset_a=0): [1;32mOK[0m
+  MUL_MAT(type_a=q4_K,type_b=f32,m=1000,n=5,k=1024,bs=[1,1],nr=[1,1],per=[0,1,2,3],k_v=1280,o=1,src_overlap=0,m_v=0,pad=0,offset_a=0): [1;32mOK[0m
+  MUL_MAT(type_a=q4_K,type_b=f32,m=1000,n=8,k=1024,bs=[1,1],nr=[1,1],per=[0,1,2,3],k_v=1280,o=1,src_overlap=0,m_v=0,pad=0,offset_a=0): [1;32mOK[0m
+D:/Ai_Progs/llama.cpp/ggml/src/ggml-cuda/ggml-cuda.cu:1967: GGML_ASSERT(convert_func != nullptr) failed

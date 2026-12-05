@@ -1,0 +1,688 @@
+{
+  "schema": "quiet_gate/1",
+  "started_utc": "2026-12-05T14:56:08+00:00",
+  "finished_utc": "2026-12-05T14:56:53+00:00",
+  "dry_run": false,
+  "wall_s": 44.95,
+  "python": "3.11.9",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "config": {
+    "rounds": 2,
+    "pairs": 2,
+    "gpu_max_pct": 85.0,
+    "cpu_max_pct": 95.0,
+    "gpu_max_pct_run": 85.0,
+    "cpu_max_pct_run": 95.0,
+    "window_s": 5.0,
+    "poll_s": 0.25,
+    "wait_timeout_s": 600.0,
+    "max_attempts": 3,
+    "max_bad_frac": 0.1,
+    "spike_mult": 4.0,
+    "run_timeout_s": 1800.0,
+    "tests_filter": [],
+    "seed": 20261201
+  },
+  "sides": [
+    {
+      "tag": "old",
+      "argv": [
+        "D:\\Ai_Progs\\Zluda\\bench\\policy_hardening\\bins\\old\\llama-bench.exe",
+        "-m",
+        "F:\\models_llm\\tmp_q\\gemma-2b-pure-Q4_K.gguf",
+        "-ngl",
+        "99",
+        "-fa",
+        "0",
+        "-p",
+        "512",
+        "-n",
+        "0",
+        "-r",
+        "2"
+      ],
+      "env_overrides": {
+        "GGML_CUDA_MMQ_TYPE_OVERRIDE": "Q4_K=mmq",
+        "QUIET_GATE_SIDE": "old"
+      }
+    },
+    {
+      "tag": "new",
+      "argv": [
+        "D:\\Ai_Progs\\Zluda\\bench\\policy_hardening\\bins\\new\\llama-bench.exe",
+        "-m",
+        "F:\\models_llm\\tmp_q\\gemma-2b-pure-Q4_K.gguf",
+        "-ngl",
+        "99",
+        "-fa",
+        "0",
+        "-p",
+        "512",
+        "-n",
+        "0",
+        "-r",
+        "2"
+      ],
+      "env_overrides": {
+        "GGML_CUDA_MMQ_TYPE_OVERRIDE": "Q4_K=mmq",
+        "GGML_Q4KT_MMQ_DOT": "0",
+        "GGML_Q4KT_MMQ_TOKSTEP": "1",
+        "GGML_CUDA_DEQUANT_FAST": "0",
+        "QUIET_GATE_SIDE": "new"
+      }
+    }
+  ],
+  "plan": [
+    {
+      "round": 1,
+      "slots": [
+        {
+          "side": "old",
+          "pair": 1
+        },
+        {
+          "side": "new",
+          "pair": 1
+        },
+        {
+          "side": "old",
+          "pair": 2
+        },
+        {
+          "side": "new",
+          "pair": 2
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "slots": [
+        {
+          "side": "old",
+          "pair": 1
+        },
+        {
+          "side": "new",
+          "pair": 1
+        },
+        {
+          "side": "old",
+          "pair": 2
+        },
+        {
+          "side": "new",
+          "pair": 2
+        }
+      ]
+    }
+  ],
+  "monitor": {
+    "gpu_backend": "none (GPU counters unavailable)",
+    "cpu_backend": "psutil",
+    "gpu_counter": "\\GPU Engine(*)\\Utilization Percentage",
+    "cpu_counter": "\\Processor(_Total)\\% Processor Time",
+    "cpu_count": 16,
+    "notes": [
+      "GPU sample failed: PdhGetFormattedCounterArrayW(fill) 0xC0000BBA"
+    ]
+  },
+  "quiet_waits": [
+    {
+      "round": 1,
+      "attempt": 1,
+      "ok": true,
+      "waited_s": 5.58,
+      "samples": 21,
+      "last": {
+        "foreign_gpu_pct": 6.714,
+        "cpu_pct": 0.7,
+        "foreign_cpu_pct": 0.7,
+        "vram_used_mb": 1121.7
+      },
+      "reason": ""
+    },
+    {
+      "round": 2,
+      "attempt": 1,
+      "ok": true,
+      "waited_s": 5.19,
+      "samples": 21,
+      "last": {
+        "foreign_gpu_pct": 6.902,
+        "cpu_pct": 14.3,
+        "foreign_cpu_pct": 13.933,
+        "vram_used_mb": 1145.3
+      },
+      "reason": ""
+    }
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "valid": true,
+      "attempts_used": 1,
+      "runs": [
+        {
+          "side": "old",
+          "round": 1,
+          "pair": 1,
+          "attempt": 1,
+          "started_utc": "2026-12-05T14:56:14+00:00",
+          "elapsed_s": 9.33,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp512": {
+              "mean": 822.17,
+              "std": 21.23,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 36,
+            "mean": 9.686,
+            "max": 19.185,
+            "p95": 17.762,
+            "min": 5.045
+          },
+          "cpu_pct": {
+            "n": 36,
+            "mean": 15.778,
+            "max": 43.8,
+            "p95": 38.1,
+            "min": 3.7
+          },
+          "foreign_cpu_pct": {
+            "n": 36,
+            "mean": 7.638,
+            "max": 37.696,
+            "p95": 16.29,
+            "min": 2.919
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 36,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": "ce 0: AMD Radeon RX 5700 XT, gfx1010:xnack- (0x1010), VMM: no, Wave Size: 32, VRAM: 8176 MiB\r\n| model                          |       size |     params | backend    | ngl |  fa |            test |                  t/s |\r\n| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q4_K - Medium         |   1.31 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |       822.17 ± 21.23 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        },
+        {
+          "side": "new",
+          "round": 1,
+          "pair": 1,
+          "attempt": 1,
+          "started_utc": "2026-12-05T14:56:24+00:00",
+          "elapsed_s": 3.47,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp512": {
+              "mean": 821.31,
+              "std": 22.78,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 14,
+            "mean": 13.655,
+            "max": 25.069,
+            "p95": 24.622,
+            "min": 4.664
+          },
+          "cpu_pct": {
+            "n": 14,
+            "mean": 17.957,
+            "max": 44.6,
+            "p95": 43.9,
+            "min": 3.3
+          },
+          "foreign_cpu_pct": {
+            "n": 14,
+            "mean": 6.473,
+            "max": 11.7,
+            "p95": 10.409,
+            "min": 0.096
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 14,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": "ce 0: AMD Radeon RX 5700 XT, gfx1010:xnack- (0x1010), VMM: no, Wave Size: 32, VRAM: 8176 MiB\r\n| model                          |       size |     params | backend    | ngl |  fa |            test |                  t/s |\r\n| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q4_K - Medium         |   1.31 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |       821.31 ± 22.78 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        },
+        {
+          "side": "old",
+          "round": 1,
+          "pair": 2,
+          "attempt": 1,
+          "started_utc": "2026-12-05T14:56:27+00:00",
+          "elapsed_s": 3.45,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp512": {
+              "mean": 821.81,
+              "std": 21.05,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 14,
+            "mean": 12.7,
+            "max": 25.817,
+            "p95": 17.468,
+            "min": 4.052
+          },
+          "cpu_pct": {
+            "n": 14,
+            "mean": 21.814,
+            "max": 46.7,
+            "p95": 40.3,
+            "min": 5.1
+          },
+          "foreign_cpu_pct": {
+            "n": 14,
+            "mean": 9.119,
+            "max": 25.096,
+            "p95": 17.235,
+            "min": 5.092
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 14,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": "ce 0: AMD Radeon RX 5700 XT, gfx1010:xnack- (0x1010), VMM: no, Wave Size: 32, VRAM: 8176 MiB\r\n| model                          |       size |     params | backend    | ngl |  fa |            test |                  t/s |\r\n| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q4_K - Medium         |   1.31 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |       821.81 ± 21.05 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        },
+        {
+          "side": "new",
+          "round": 1,
+          "pair": 2,
+          "attempt": 1,
+          "started_utc": "2026-12-05T14:56:31+00:00",
+          "elapsed_s": 3.45,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp512": {
+              "mean": 819.86,
+              "std": 21.51,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 14,
+            "mean": 13.156,
+            "max": 25.589,
+            "p95": 19.888,
+            "min": 5.435
+          },
+          "cpu_pct": {
+            "n": 14,
+            "mean": 18.121,
+            "max": 42.1,
+            "p95": 41.2,
+            "min": 3.3
+          },
+          "foreign_cpu_pct": {
+            "n": 14,
+            "mean": 7.393,
+            "max": 12.433,
+            "p95": 11.733,
+            "min": 2.307
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 14,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": "ce 0: AMD Radeon RX 5700 XT, gfx1010:xnack- (0x1010), VMM: no, Wave Size: 32, VRAM: 8176 MiB\r\n| model                          |       size |     params | backend    | ngl |  fa |            test |                  t/s |\r\n| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q4_K - Medium         |   1.31 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |       819.86 ± 21.51 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        }
+      ],
+      "dropped_runs": 0,
+      "load": {
+        "foreign_gpu_pct": {
+          "n": 78,
+          "mean": 11.562,
+          "max": 25.817,
+          "p95": 19.888,
+          "min": 4.052
+        },
+        "cpu_pct": {
+          "n": 78,
+          "mean": 17.673,
+          "max": 46.7,
+          "p95": 42.1,
+          "min": 3.3
+        },
+        "foreign_cpu_pct": {
+          "n": 78,
+          "mean": 7.651,
+          "max": 37.696,
+          "p95": 16.29,
+          "min": 0.096
+        },
+        "samples": 78
+      },
+      "reason": "ok"
+    },
+    {
+      "round": 2,
+      "valid": true,
+      "attempts_used": 1,
+      "runs": [
+        {
+          "side": "old",
+          "round": 2,
+          "pair": 1,
+          "attempt": 1,
+          "started_utc": "2026-12-05T14:56:39+00:00",
+          "elapsed_s": 3.45,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp512": {
+              "mean": 821.38,
+              "std": 22.55,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 14,
+            "mean": 11.988,
+            "max": 20.821,
+            "p95": 19.527,
+            "min": 5.169
+          },
+          "cpu_pct": {
+            "n": 14,
+            "mean": 16.829,
+            "max": 36.6,
+            "p95": 34.1,
+            "min": 0.4
+          },
+          "foreign_cpu_pct": {
+            "n": 14,
+            "mean": 6.381,
+            "max": 24.69,
+            "p95": 15.193,
+            "min": 0.32
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 14,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": "ce 0: AMD Radeon RX 5700 XT, gfx1010:xnack- (0x1010), VMM: no, Wave Size: 32, VRAM: 8176 MiB\r\n| model                          |       size |     params | backend    | ngl |  fa |            test |                  t/s |\r\n| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q4_K - Medium         |   1.31 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |       821.38 ± 22.55 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        },
+        {
+          "side": "new",
+          "round": 2,
+          "pair": 1,
+          "attempt": 1,
+          "started_utc": "2026-12-05T14:56:43+00:00",
+          "elapsed_s": 3.44,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp512": {
+              "mean": 824.96,
+              "std": 17.49,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 14,
+            "mean": 12.395,
+            "max": 25.374,
+            "p95": 17.834,
+            "min": 3.897
+          },
+          "cpu_pct": {
+            "n": 14,
+            "mean": 18.671,
+            "max": 40.4,
+            "p95": 35.3,
+            "min": 1.1
+          },
+          "foreign_cpu_pct": {
+            "n": 14,
+            "mean": 7.037,
+            "max": 28.79,
+            "p95": 12.589,
+            "min": 0.809
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 14,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": "ce 0: AMD Radeon RX 5700 XT, gfx1010:xnack- (0x1010), VMM: no, Wave Size: 32, VRAM: 8176 MiB\r\n| model                          |       size |     params | backend    | ngl |  fa |            test |                  t/s |\r\n| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q4_K - Medium         |   1.31 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |       824.96 ± 17.49 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        },
+        {
+          "side": "old",
+          "round": 2,
+          "pair": 2,
+          "attempt": 1,
+          "started_utc": "2026-12-05T14:56:46+00:00",
+          "elapsed_s": 3.44,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp512": {
+              "mean": 820.26,
+              "std": 23.88,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 1,
+            "mean": 6.969,
+            "max": 6.969,
+            "p95": 6.969,
+            "min": 6.969
+          },
+          "cpu_pct": {
+            "n": 14,
+            "mean": 20.679,
+            "max": 81.2,
+            "p95": 40.3,
+            "min": 1.1
+          },
+          "foreign_cpu_pct": {
+            "n": 14,
+            "mean": 9.919,
+            "max": 75.096,
+            "p95": 13.4,
+            "min": 0.733
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 14,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": "ce 0: AMD Radeon RX 5700 XT, gfx1010:xnack- (0x1010), VMM: no, Wave Size: 32, VRAM: 8176 MiB\r\n| model                          |       size |     params | backend    | ngl |  fa |            test |                  t/s |\r\n| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q4_K - Medium         |   1.31 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |       820.26 ± 23.88 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        },
+        {
+          "side": "new",
+          "round": 2,
+          "pair": 2,
+          "attempt": 1,
+          "started_utc": "2026-12-05T14:56:50+00:00",
+          "elapsed_s": 3.45,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp512": {
+              "mean": 819.08,
+              "std": 24.76,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 0,
+            "mean": null,
+            "max": null,
+            "p95": null,
+            "min": null
+          },
+          "cpu_pct": {
+            "n": 14,
+            "mean": 16.043,
+            "max": 40.8,
+            "p95": 34.1,
+            "min": 1.5
+          },
+          "foreign_cpu_pct": {
+            "n": 14,
+            "mean": 5.332,
+            "max": 24.69,
+            "p95": 9.009,
+            "min": 0.35
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 14,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": "ce 0: AMD Radeon RX 5700 XT, gfx1010:xnack- (0x1010), VMM: no, Wave Size: 32, VRAM: 8176 MiB\r\n| model                          |       size |     params | backend    | ngl |  fa |            test |                  t/s |\r\n| ------------------------------ | ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q4_K - Medium         |   1.31 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |       819.08 ± 24.76 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        }
+      ],
+      "dropped_runs": 0,
+      "load": {
+        "foreign_gpu_pct": {
+          "n": 29,
+          "mean": 12.011,
+          "max": 25.374,
+          "p95": 20.821,
+          "min": 3.897
+        },
+        "cpu_pct": {
+          "n": 56,
+          "mean": 18.055,
+          "max": 81.2,
+          "p95": 40.3,
+          "min": 0.4
+        },
+        "foreign_cpu_pct": {
+          "n": 56,
+          "mean": 7.167,
+          "max": 75.096,
+          "p95": 24.69,
+          "min": 0.32
+        },
+        "samples": 56
+      },
+      "reason": "ok"
+    }
+  ],
+  "results": {
+    "pp512": {
+      "n_pairs": 4,
+      "base": {
+        "n": 4,
+        "median": 821.595,
+        "sd": 0.8288,
+        "ci95": [
+          820.26,
+          822.17
+        ],
+        "min": 820.26,
+        "max": 822.17,
+        "values": [
+          822.17,
+          821.81,
+          821.38,
+          820.26
+        ]
+      },
+      "cand": {
+        "n": 4,
+        "median": 820.585,
+        "sd": 2.6075,
+        "ci95": [
+          819.08,
+          824.96
+        ],
+        "min": 819.08,
+        "max": 824.96,
+        "values": [
+          821.31,
+          819.86,
+          824.96,
+          819.08
+        ]
+      },
+      "ratio": {
+        "value": 0.99877,
+        "ci95": [
+          0.99763,
+          1.00436
+        ],
+        "percent_change": -0.123,
+        "pair_ratio_median": 0.99876,
+        "pair_ratios": [
+          0.99895,
+          0.99763,
+          1.00436,
+          0.99856
+        ],
+        "n_pairs": 4
+      },
+      "test": "pp512",
+      "unpaired": 0,
+      "n_rounds": 2,
+      "dropped_runs": 0,
+      "attempts": 8
+    }
+  },
+  "totals": {
+    "attempts": 8,
+    "dropped_runs": 0,
+    "invalid_runs": 0,
+    "valid_rounds": 2,
+    "invalid_rounds": 0,
+    "waited_s": 10.765999999988708
+  },
+  "aborted": null,
+  "limitations": [
+    "the gate sees load, not its effect: thermal drift between quiet windows is invisible",
+    "foreign_gpu_pct sums engine instances of all adapters and engine types, so it can exceed 100%",
+    "GPU counters are WDDM-level; some driver work is booked to pid 4 (System)",
+    "run-level validity is a threshold test, not a statistical one",
+    "a run shorter than poll_s gets only 1-2 load samples",
+    "llama-bench fresh process each run: load-order effects are not modelled"
+  ]
+}
