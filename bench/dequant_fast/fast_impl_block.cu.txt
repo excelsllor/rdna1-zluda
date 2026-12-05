@@ -1,0 +1,113 @@
+
+// ---------------------------------------------------------------------------
+// bench/dequant_fast -- RDNA1 (gfx1010) fast dequantise path for the
+// dequant+hipBLAS route.  See D:\Ai_Progs\Zluda\bench\dequant_fast\REPORT.md and
+// dequantize-fast.cuh for the device side and the attribution.
+//
+//   GGML_CUDA_DEQUANT_FAST unset / 0  (default) upstream path, byte-identical
+//   GGML_CUDA_DEQUANT_FAST=1          dequantize-fast.cuh, bit-identical fp16, fewer insns
+//   GGML_CUDA_DEQUANT_QK=skip         debug only: skip the dequantise kernel for quantised
+//                                     types so the GEMM runs on a stale buffer.  Results are
+//                                     wrong by construction; used to measure the dequant
+//                                     share of a run.
+//   GGML_CUDA_DEQUANT_WARPS=<1..8>    super-blocks per block (default 4)
+// ---------------------------------------------------------------------------
+static int dequant_fast_mode() {
+    static const int mode = [] {
+        const char * env = getenv("GGML_CUDA_DEQUANT_FAST");
+        return env != nullptr ? atoi(env) : 0;
+    }();
+    return mode;
+}
+
+static bool dequant_skip_enabled() {
+    static const bool v = [] {
+        const char * env = getenv("GGML_CUDA_DEQUANT_QK");
+        return env != nullptr && strcmp(env, "skip") == 0;
+    }();
+    return v;
+}
+
+static int dequant_warps() {
+    static const int n = [] {
+        const char * env = getenv("GGML_CUDA_DEQUANT_WARPS");
+        const int v = env != nullptr ? atoi(env) : 0;
+        return v >= 1 && v <= 8 ? v : 4;
+    }();
+    return n;
+}
+
+// WPB super-blocks per block, one 32- or 64-thread group per super-block
+template<int WPB> static __global__ void k_fast_q2_K(const void * __restrict__ vx, half * __restrict__ yy, int64_t nb) {
+    const int64_t ib = (int64_t) blockIdx.x * WPB + threadIdx.x / 64;
+    if (ib >= nb) { return; }
+    dq_sb_q2_K(vx, ib, yy + ib*QK_K, threadIdx.x & 63);
+}
+
+template<int WPB> static __global__ void k_fast_q3_K(const void * __restrict__ vx, half * __restrict__ yy, int64_t nb) {
+    const int64_t ib = (int64_t) blockIdx.x * WPB + threadIdx.x / 64;
+    if (ib >= nb) { return; }
+    dq_sb_q3_K(vx, ib, yy + ib*QK_K, threadIdx.x & 63);
+}
+
+template<int WPB> static __global__ void k_fast_q4_K(const void * __restrict__ vx, half * __restrict__ yy, int64_t nb) {
+    const int64_t ib = (int64_t) blockIdx.x * WPB + threadIdx.x / 32;
+    if (ib >= nb) { return; }
+    dq_sb_q4_K(vx, ib, yy + ib*QK_K, threadIdx.x & 31);
+}
+
+template<int WPB> static __global__ void k_fast_q5_K(const void * __restrict__ vx, half * __restrict__ yy, int64_t nb) {
+    const int64_t ib = (int64_t) blockIdx.x * WPB + threadIdx.x / 64;
+    if (ib >= nb) { return; }
+    dq_sb_q5_K(vx, ib, yy + ib*QK_K, threadIdx.x & 63);
+}
+
+template<int WPB> static __global__ void k_fast_q6_K(const void * __restrict__ vx, half * __restrict__ yy, int64_t nb) {
+    const int64_t ib = (int64_t) blockIdx.x * WPB + threadIdx.x / 64;
+    if (ib >= nb) { return; }
+    dq_sb_q6_K(vx, ib, yy + ib*QK_K, threadIdx.x & 63);
+}
+
+// debug no-op ("the dequant is free")
+static void dequant_skip_cuda(const void * vx, half * y, int64_t k, cudaStream_t stream) {
+    (void) vx; (void) y; (void) k; (void) stream;
+}
+
+template<int WPB> static void row_q2_K_fast(const void * vx, half * y, int64_t k, cudaStream_t s) {
+    const int64_t nb = k / QK_K;
+    k_fast_q2_K<WPB><<<(unsigned) ((nb + WPB - 1) / WPB), 64*WPB, 0, s>>>(vx, y, nb);
+}
+template<int WPB> static void row_q3_K_fast(const void * vx, half * y, int64_t k, cudaStream_t s) {
+    const int64_t nb = k / QK_K;
+    k_fast_q3_K<WPB><<<(unsigned) ((nb + WPB - 1) / WPB), 64*WPB, 0, s>>>(vx, y, nb);
+}
+template<int WPB> static void row_q4_K_fast(const void * vx, half * y, int64_t k, cudaStream_t s) {
+    const int64_t nb = k / QK_K;
+    k_fast_q4_K<WPB><<<(unsigned) ((nb + WPB - 1) / WPB), 32*WPB, 0, s>>>(vx, y, nb);
+}
+template<int WPB> static void row_q5_K_fast(const void * vx, half * y, int64_t k, cudaStream_t s) {
+    const int64_t nb = k / QK_K;
+    k_fast_q5_K<WPB><<<(unsigned) ((nb + WPB - 1) / WPB), 64*WPB, 0, s>>>(vx, y, nb);
+}
+template<int WPB> static void row_q6_K_fast(const void * vx, half * y, int64_t k, cudaStream_t s) {
+    const int64_t nb = k / QK_K;
+    k_fast_q6_K<WPB><<<(unsigned) ((nb + WPB - 1) / WPB), 64*WPB, 0, s>>>(vx, y, nb);
+}
+
+static to_fp16_cuda_t ggml_get_to_fp16_cuda_fast(ggml_type type) {
+    if (dequant_fast_mode() == 0 && !dequant_skip_enabled()) {
+        return nullptr;   // default: the upstream path is not touched
+    }
+    if (dequant_skip_enabled() && ggml_is_quantized(type)) {
+        return dequant_skip_cuda;
+    }
+    const int wpb = dequant_warps();
+    switch (type) {
+        case GGML_TYPE_Q2_K: return wpb == 1 ? row_q2_K_fast<1> : wpb == 2 ? row_q2_K_fast<2> : row_q2_K_fast<4>;
+        case GGML_TYPE_Q3_K: return wpb == 1 ? row_q3_K_fast<1> : wpb == 2 ? row_q3_K_fast<2> : row_q3_K_fast<4>;
+        case GGML_TYPE_Q4_K: return wpb == 1 ? row_q4_K_fast<1> : wpb == 2 ? row_q4_K_fast<2> : row_q4_K_fast<4>;
+        case GGML_TYPE_Q5_K: return wpb == 1 ? row_q5_K_fast<1> : wpb == 2 ? row_q5_K_fast<2> : row_q5_K_fast<4>;
+        case GGML_TYPE_Q6_K: return wpb == 1 ? row_q6_K_fast<1> : wpb == 2 ? row_q6_K_fast<2> : row_q6_K_fast<4>;
+        default:             return nullptr;
+    }
+}
