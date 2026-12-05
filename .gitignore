@@ -168,3 +168,11 @@ bench/*/bin-*/
 bench/*/*.dll
 bench/*/*.exe
 bench/*/bin/
+bench/*/ptx/
+bench/*/dump*/
+bench/*/*.ptx
+bench/*/probe/
+bench/*/_bc_cmp/
+bench/*/*.ll
+bench/*/_new*.ll
+bench/*/_old*.ll

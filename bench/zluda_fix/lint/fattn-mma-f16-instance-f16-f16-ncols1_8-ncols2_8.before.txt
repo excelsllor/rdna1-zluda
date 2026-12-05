@@ -1,0 +1,71 @@
+line 38: DROPPED _Z18flash_attn_ext_f16ILi40ELi40ELi8ELi8ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r1478, %r1479}, {%r122, %r123, %r124, %r125}, {%r1450, %r1451}, {%r1478, %r1479};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r1488, %r1489}, {%r122, %r123, %r124, %r125}, {%r1452, %r1453}, {%r1488, %r1489};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r1478, %r1479}, {%r126, %r127, %r128, %r129}, {%r1474, %r1475}, {%r1478, %r1479};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r1488, %r1489}, {%r126, %r127, %r128, %r129}, {%r1476, %r1477}, {%r1488, %r1489};"
+line 12441: DROPPED _Z18flash_attn_ext_f16ILi64ELi64ELi8ELi8ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r1896, %r1897}, {%r120, %r121, %r122, %r123}, {%r1868, %r1869}, {%r1896, %r1897};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r1906, %r1907}, {%r120, %r121, %r122, %r123}, {%r1870, %r1871}, {%r1906, %r1907};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r1896, %r1897}, {%r124, %r125, %r126, %r127}, {%r1892, %r1893}, {%r1896, %r1897};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r1906, %r1907}, {%r124, %r125, %r126, %r127}, {%r1894, %r1895}, {%r1906, %r1907};"
+line 25311: DROPPED _Z18flash_attn_ext_f16ILi72ELi72ELi8ELi8ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2080, %r2081}, {%r155, %r156, %r157, %r158}, {%r2052, %r2053}, {%r2080, %r2081};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2090, %r2091}, {%r155, %r156, %r157, %r158}, {%r2054, %r2055}, {%r2090, %r2091};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2080, %r2081}, {%r159, %r160, %r161, %r162}, {%r2076, %r2077}, {%r2080, %r2081};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2090, %r2091}, {%r159, %r160, %r161, %r162}, {%r2078, %r2079}, {%r2090, %r2091};"
+line 39460: DROPPED _Z18flash_attn_ext_f16ILi80ELi80ELi8ELi8ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2090, %r2091}, {%r148, %r149, %r150, %r151}, {%r2062, %r2063}, {%r2090, %r2091};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2100, %r2101}, {%r148, %r149, %r150, %r151}, {%r2064, %r2065}, {%r2100, %r2101};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2090, %r2091}, {%r152, %r153, %r154, %r155}, {%r2086, %r2087}, {%r2090, %r2091};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2100, %r2101}, {%r152, %r153, %r154, %r155}, {%r2088, %r2089}, {%r2100, %r2101};"
+line 53487: DROPPED _Z18flash_attn_ext_f16ILi96ELi96ELi8ELi8ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2423, %r2424}, {%r165, %r166, %r167, %r168}, {%r2395, %r2396}, {%r2423, %r2424};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2433, %r2434}, {%r165, %r166, %r167, %r168}, {%r2397, %r2398}, {%r2433, %r2434};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2423, %r2424}, {%r169, %r170, %r171, %r172}, {%r2419, %r2420}, {%r2423, %r2424};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2433, %r2434}, {%r169, %r170, %r171, %r172}, {%r2421, %r2422}, {%r2433, %r2434};"
+line 68550: DROPPED _Z18flash_attn_ext_f16ILi112ELi112ELi8ELi8ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2800, %r2801}, {%r190, %r191, %r192, %r193}, {%r2772, %r2773}, {%r2800, %r2801};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2810, %r2811}, {%r190, %r191, %r192, %r193}, {%r2774, %r2775}, {%r2810, %r2811};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2800, %r2801}, {%r194, %r195, %r196, %r197}, {%r2796, %r2797}, {%r2800, %r2801};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r2810, %r2811}, {%r194, %r195, %r196, %r197}, {%r2798, %r2799}, {%r2810, %r2811};"
+line 84968: DROPPED _Z18flash_attn_ext_f16ILi128ELi128ELi8ELi8ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r3244, %r3245}, {%r204, %r205, %r206, %r207}, {%r3216, %r3217}, {%r3244, %r3245};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r3254, %r3255}, {%r204, %r205, %r206, %r207}, {%r3218, %r3219}, {%r3254, %r3255};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r3244, %r3245}, {%r208, %r209, %r210, %r211}, {%r3240, %r3241}, {%r3244, %r3245};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r3254, %r3255}, {%r208, %r209, %r210, %r211}, {%r3242, %r3243}, {%r3254, %r3255};"
+line 101521: DROPPED _Z18flash_attn_ext_f16ILi128ELi128ELi8ELi8ELb1ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r3244, %r3245}, {%r204, %r205, %r206, %r207}, {%r3216, %r3217}, {%r3244, %r3245};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r3254, %r3255}, {%r204, %r205, %r206, %r207}, {%r3218, %r3219}, {%r3254, %r3255};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r3244, %r3245}, {%r208, %r209, %r210, %r211}, {%r3240, %r3241}, {%r3244, %r3245};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r3254, %r3255}, {%r208, %r209, %r210, %r211}, {%r3242, %r3243}, {%r3254, %r3255};"
+line 122295: DROPPED _Z18flash_attn_ext_f16ILi256ELi256ELi8ELi8ELb0ELb0ELb1EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r18020, %r18019}, {%r266, %r267, %r268, %r269}, {%r3896, %r3897}, {%r18020, %r18019};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r18018, %r18017}, {%r266, %r267, %r268, %r269}, {%r3898, %r3899}, {%r18018, %r18017};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r18020, %r18019}, {%r270, %r271, %r272, %r4659}, {%r3920, %r3921}, {%r18020, %r18019};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r18018, %r18017}, {%r270, %r271, %r272, %r4659}, {%r3922, %r3923}, {%r18018, %r18017};"
+line 138566: DROPPED _Z18flash_attn_ext_f16ILi256ELi256ELi8ELi8ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r17853, %r17852}, {%r308, %r309, %r310, %r311}, {%r3938, %r3939}, {%r17853, %r17852};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r17851, %r17850}, {%r308, %r309, %r310, %r311}, {%r3940, %r3941}, {%r17851, %r17850};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r17853, %r17852}, {%r312, %r313, %r314, %r4701}, {%r3962, %r3963}, {%r17853, %r17852};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r17851, %r17850}, {%r312, %r313, %r314, %r4701}, {%r3964, %r3965}, {%r17851, %r17850};"
+line 153683: DROPPED _Z18flash_attn_ext_f16ILi256ELi256ELi8ELi8ELb1ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r17853, %r17852}, {%r308, %r309, %r310, %r311}, {%r3938, %r3939}, {%r17853, %r17852};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r17851, %r17850}, {%r308, %r309, %r310, %r311}, {%r3940, %r3941}, {%r17851, %r17850};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r17853, %r17852}, {%r312, %r313, %r314, %r4701}, {%r3962, %r3963}, {%r17853, %r17852};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r17851, %r17850}, {%r312, %r313, %r314, %r4701}, {%r3964, %r3965}, {%r17851, %r17850};"
+line 171390: DROPPED _Z18flash_attn_ext_f16ILi512ELi512ELi8ELi8ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r21119, %r21118}, {%r357, %r358, %r359, %r360}, {%r5816, %r5817}, {%r21119, %r21118};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r21117, %r21116}, {%r357, %r358, %r359, %r360}, {%r5818, %r5819}, {%r21117, %r21116};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r21115, %r21114}, {%r357, %r358, %r359, %r360}, {%r5840, %r5841}, {%r21115, %r21114};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r21113, %r21112}, {%r357, %r358, %r359, %r360}, {%r5842, %r5843}, {%r21113, %r21112};"
+line 188130: DROPPED _Z18flash_attn_ext_f16ILi512ELi512ELi8ELi8ELb1ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r21119, %r21118}, {%r357, %r358, %r359, %r360}, {%r5816, %r5817}, {%r21119, %r21118};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r21117, %r21116}, {%r357, %r358, %r359, %r360}, {%r5818, %r5819}, {%r21117, %r21116};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r21115, %r21114}, {%r357, %r358, %r359, %r360}, {%r5840, %r5841}, {%r21115, %r21114};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r21113, %r21112}, {%r357, %r358, %r359, %r360}, {%r5842, %r5843}, {%r21113, %r21112};"
+line 206640: DROPPED _Z18flash_attn_ext_f16ILi192ELi128ELi8ELi8ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r11797, %r11796}, {%r202, %r203, %r204, %r205}, {%r2699, %r2700}, {%r11797, %r11796};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r11795, %r11794}, {%r202, %r203, %r204, %r205}, {%r2701, %r2702}, {%r11795, %r11794};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r11797, %r11796}, {%r206, %r207, %r208, %r3078}, {%r2723, %r2724}, {%r11797, %r11796};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r11795, %r11794}, {%r206, %r207, %r208, %r3078}, {%r2725, %r2726}, {%r11795, %r11794};"
+ptx_lint: 65 directives, 14 dropped (missing from the module at run time), 0 parse-with-diagnostics

@@ -4215,6 +4215,7 @@ derive_parser!(
             data: MmaDetails {
                 alayout,
                 blayout,
+                shape: MmaShape::M16n8k16,
                 cd_type_scalar: ScalarType::F32,
                 ab_type_scalar: ScalarType::BF16,
             },
@@ -4227,8 +4228,36 @@ derive_parser!(
             data: MmaDetails {
                 alayout,
                 blayout,
+                shape: MmaShape::M16n8k16,
                 cd_type_scalar: ScalarType::F32,
                 ab_type_scalar: ScalarType::F16,
+            },
+            arguments: MmaArgs { dst: d, src1: a, src2: b, src3: c }
+        }
+    }
+
+    // f16 accumulate (Turing HMMA.16816.F16): d is two .b32 registers, four halves
+    mma.sync.aligned.m16n8k16.alayout.blayout.f16.f16.f16.f16 d, a, b, c => {
+        Instruction::Mma {
+            data: MmaDetails {
+                alayout,
+                blayout,
+                shape: MmaShape::M16n8k16,
+                cd_type_scalar: ScalarType::F16,
+                ab_type_scalar: ScalarType::F16,
+            },
+            arguments: MmaArgs { dst: d, src1: a, src2: b, src3: c }
+        }
+    }
+
+    mma.sync.aligned.m16n8k16.alayout.blayout.s32.s8.s8.s32 d, a, b, c => {
+        Instruction::Mma {
+            data: MmaDetails {
+                alayout,
+                blayout,
+                shape: MmaShape::M16n8k16,
+                cd_type_scalar: ScalarType::S32,
+                ab_type_scalar: ScalarType::S8,
             },
             arguments: MmaArgs { dst: d, src1: a, src2: b, src3: c }
         }
@@ -4239,6 +4268,7 @@ derive_parser!(
             data: MmaDetails {
                 alayout,
                 blayout,
+                shape: MmaShape::M16n8k32,
                 cd_type_scalar: ScalarType::S32,
                 ab_type_scalar: ScalarType::S8,
             },
@@ -4248,6 +4278,13 @@ derive_parser!(
 
     .alayout: MatrixLayout = {.row};
     .blayout: MatrixLayout = {.col};
+
+    // https://docs.nvidia.com/cuda/parallel-thread-execution/#warp-level-matrix-instructions-movmatrix
+    movmatrix.sync.aligned.m8n8.trans.b16 d, a => {
+        Instruction::Movmatrix {
+            arguments: MovmatrixArgs { dst: d, src: a }
+        }
+    }
 
     copysign.type  d, a, b => {
         ast::Instruction::Copysign {

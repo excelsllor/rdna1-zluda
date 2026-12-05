@@ -1,0 +1,51 @@
+line 38: DROPPED _Z18flash_attn_ext_f16ILi40ELi40ELi8ELi1ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1029, %r1030;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1031, %r1032;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1033, %r1034;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1035, %r1036;"
+line 12017: DROPPED _Z18flash_attn_ext_f16ILi64ELi64ELi8ELi1ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1203, %r1204;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1205, %r1206;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1207, %r1208;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1209, %r1210;"
+line 25516: DROPPED _Z18flash_attn_ext_f16ILi72ELi72ELi8ELi1ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1253, %r1254;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1255, %r1256;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1257, %r1258;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1259, %r1260;"
+line 40206: DROPPED _Z18flash_attn_ext_f16ILi80ELi80ELi8ELi1ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1278, %r1279;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1280, %r1281;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1282, %r1283;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1284, %r1285;"
+line 55476: DROPPED _Z18flash_attn_ext_f16ILi96ELi96ELi8ELi1ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1480, %r1481;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1482, %r1483;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1484, %r1485;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1486, %r1487;"
+line 72357: DROPPED _Z18flash_attn_ext_f16ILi112ELi112ELi8ELi1ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1659, %r1660;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1661, %r1662;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1663, %r1664;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1665, %r1666;"
+line 91695: DROPPED _Z18flash_attn_ext_f16ILi128ELi128ELi8ELi1ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1880, %r1881;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1882, %r1883;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1884, %r1885;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1886, %r1887;"
+line 111604: DROPPED _Z18flash_attn_ext_f16ILi128ELi128ELi8ELi1ELb1ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1735, %r1736;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1737, %r1738;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1739, %r1740;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r1741, %r1742;"
+line 133177: DROPPED _Z18flash_attn_ext_f16ILi256ELi256ELi8ELi1ELb0ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r2244, %r2245;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r2246, %r2247;"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r11725, %r11724}, {%r2540, %r2542, %r2541, %r2543}, {%r2244, %r2246}, {%r11725, %r11724};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r11723, %r11722}, {%r2554, %r2556, %r2555, %r2557}, {%r2244, %r2246}, {%r11723, %r11722};"
+line 152829: DROPPED _Z18flash_attn_ext_f16ILi256ELi256ELi8ELi1ELb1ELb0ELb0EL9ggml_type1ELS0_1EEvPK6float2PKcS5_PK6__halfPKfPKiSC_PfPS1_ffffjfi5uint3iiiiiiiiiiixiixiiiixx
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r2172, %r2173;"
+    Unrecognized statement "movmatrix.sync.aligned.m8n8.trans.b16 %r2174, %r2175;"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r11653, %r11652}, {%r2468, %r2470, %r2469, %r2471}, {%r2172, %r2174}, {%r11653, %r11652};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 {%r11651, %r11650}, {%r2482, %r2484, %r2483, %r2485}, {%r2172, %r2174}, {%r11651, %r11650};"
+ptx_lint: 57 directives, 10 dropped (missing from the module at run time), 0 parse-with-diagnostics

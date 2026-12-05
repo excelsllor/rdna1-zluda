@@ -757,6 +757,7 @@ impl<'a> MethodEmitContext<'a> {
             | ast::Instruction::Nanosleep { .. }
             | ast::Instruction::ReduxSync { .. }
             | ast::Instruction::LdMatrix { .. }
+            | ast::Instruction::Movmatrix { .. }
             | ast::Instruction::Prmt { .. }
             | ast::Instruction::Mma { .. }
             | ast::Instruction::Dp2a { .. }

@@ -1,0 +1,161 @@
+line 69: DROPPED _Z9mul_mat_qIL9ggml_type10ELi8ELb1EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r404, %r405, %r406, %r407}, {%r352, %r353}, {%r410}, {%r404, %r405, %r406, %r407};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r415, %r416, %r417, %r418}, {%r354, %r355}, {%r421}, {%r415, %r416, %r417, %r418};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r426, %r427, %r428, %r429}, {%r356, %r357}, {%r432}, {%r426, %r427, %r428, %r429};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r437, %r438, %r439, %r440}, {%r358, %r359}, {%r443}, {%r437, %r438, %r439, %r440};"
+line 3699: DROPPED _Z9mul_mat_qIL9ggml_type10ELi8ELb1EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r226, %r227, %r228, %r229}, {%r174, %r175}, {%r232}, {%r226, %r227, %r228, %r229};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r237, %r238, %r239, %r240}, {%r176, %r177}, {%r243}, {%r237, %r238, %r239, %r240};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r248, %r249, %r250, %r251}, {%r178, %r179}, {%r254}, {%r248, %r249, %r250, %r251};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r259, %r260, %r261, %r262}, {%r180, %r181}, {%r265}, {%r259, %r260, %r261, %r262};"
+line 5855: DROPPED _Z9mul_mat_qIL9ggml_type10ELi16ELb1EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r404, %r405, %r406, %r407}, {%r352, %r353}, {%r410}, {%r404, %r405, %r406, %r407};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r415, %r416, %r417, %r418}, {%r354, %r355}, {%r421}, {%r415, %r416, %r417, %r418};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r426, %r427, %r428, %r429}, {%r356, %r357}, {%r432}, {%r426, %r427, %r428, %r429};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r437, %r438, %r439, %r440}, {%r358, %r359}, {%r443}, {%r437, %r438, %r439, %r440};"
+line 10912: DROPPED _Z9mul_mat_qIL9ggml_type10ELi16ELb1EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r302, %r303, %r304, %r305}, {%r250, %r251}, {%r308}, {%r302, %r303, %r304, %r305};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r313, %r314, %r315, %r316}, {%r252, %r253}, {%r319}, {%r313, %r314, %r315, %r316};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r324, %r325, %r326, %r327}, {%r254, %r255}, {%r330}, {%r324, %r325, %r326, %r327};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r335, %r336, %r337, %r338}, {%r256, %r257}, {%r341}, {%r335, %r336, %r337, %r338};"
+line 14472: DROPPED _Z9mul_mat_qIL9ggml_type10ELi32ELb1EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r422, %r423, %r424, %r425}, {%r370, %r371}, {%r428}, {%r422, %r423, %r424, %r425};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r433, %r434, %r435, %r436}, {%r372, %r373}, {%r439}, {%r433, %r434, %r435, %r436};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r444, %r445, %r446, %r447}, {%r374, %r375}, {%r450}, {%r444, %r445, %r446, %r447};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r455, %r456, %r457, %r458}, {%r376, %r377}, {%r461}, {%r455, %r456, %r457, %r458};"
+line 22443: DROPPED _Z9mul_mat_qIL9ggml_type10ELi32ELb1EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r310, %r311, %r312, %r313}, {%r258, %r259}, {%r316}, {%r310, %r311, %r312, %r313};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r321, %r322, %r323, %r324}, {%r260, %r261}, {%r327}, {%r321, %r322, %r323, %r324};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r332, %r333, %r334, %r335}, {%r262, %r263}, {%r338}, {%r332, %r333, %r334, %r335};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r343, %r344, %r345, %r346}, {%r264, %r265}, {%r349}, {%r343, %r344, %r345, %r346};"
+line 29174: DROPPED _Z9mul_mat_qIL9ggml_type10ELi64ELb1EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r492, %r493, %r494, %r495}, {%r392, %r393}, {%r520}, {%r492, %r493, %r494, %r495};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r503, %r504, %r505, %r506}, {%r394, %r395}, {%r531}, {%r503, %r504, %r505, %r506};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r514, %r515, %r516, %r517}, {%r408, %r409}, {%r520}, {%r514, %r515, %r516, %r517};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r525, %r526, %r527, %r528}, {%r410, %r411}, {%r531}, {%r525, %r526, %r527, %r528};"
+line 41658: DROPPED _Z9mul_mat_qIL9ggml_type10ELi64ELb1EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r356, %r357, %r358, %r359}, {%r256, %r257}, {%r384}, {%r356, %r357, %r358, %r359};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r367, %r368, %r369, %r370}, {%r258, %r259}, {%r395}, {%r367, %r368, %r369, %r370};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r378, %r379, %r380, %r381}, {%r272, %r273}, {%r384}, {%r378, %r379, %r380, %r381};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r389, %r390, %r391, %r392}, {%r274, %r275}, {%r395}, {%r389, %r390, %r391, %r392};"
+line 55852: DROPPED _Z9mul_mat_qIL9ggml_type10ELi128ELb1EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r493, %r494, %r495, %r496}, {%r393, %r394}, {%r521}, {%r493, %r494, %r495, %r496};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r504, %r505, %r506, %r507}, {%r395, %r396}, {%r532}, {%r504, %r505, %r506, %r507};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r515, %r516, %r517, %r518}, {%r409, %r410}, {%r521}, {%r515, %r516, %r517, %r518};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r526, %r527, %r528, %r529}, {%r411, %r412}, {%r532}, {%r526, %r527, %r528, %r529};"
+line 77677: DROPPED _Z9mul_mat_qIL9ggml_type10ELi128ELb1EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r399, %r400, %r401, %r402}, {%r299, %r300}, {%r427}, {%r399, %r400, %r401, %r402};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r410, %r411, %r412, %r413}, {%r301, %r302}, {%r438}, {%r410, %r411, %r412, %r413};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r421, %r422, %r423, %r424}, {%r315, %r316}, {%r427}, {%r421, %r422, %r423, %r424};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r432, %r433, %r434, %r435}, {%r317, %r318}, {%r438}, {%r432, %r433, %r434, %r435};"
+line 89816: DROPPED _Z9mul_mat_qIL9ggml_type10ELi8ELb0EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r291, %r292, %r293, %r294}, {%r239, %r240}, {%r297}, {%r291, %r292, %r293, %r294};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r302, %r303, %r304, %r305}, {%r241, %r242}, {%r308}, {%r302, %r303, %r304, %r305};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r313, %r314, %r315, %r316}, {%r243, %r244}, {%r319}, {%r313, %r314, %r315, %r316};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r324, %r325, %r326, %r327}, {%r245, %r246}, {%r330}, {%r324, %r325, %r326, %r327};"
+line 93150: DROPPED _Z9mul_mat_qIL9ggml_type10ELi8ELb0EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r200, %r201, %r202, %r203}, {%r148, %r149}, {%r206}, {%r200, %r201, %r202, %r203};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r211, %r212, %r213, %r214}, {%r150, %r151}, {%r217}, {%r211, %r212, %r213, %r214};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r222, %r223, %r224, %r225}, {%r152, %r153}, {%r228}, {%r222, %r223, %r224, %r225};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r233, %r234, %r235, %r236}, {%r154, %r155}, {%r239}, {%r233, %r234, %r235, %r236};"
+line 95176: DROPPED _Z9mul_mat_qIL9ggml_type10ELi16ELb0EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r298, %r299, %r300, %r301}, {%r246, %r247}, {%r304}, {%r298, %r299, %r300, %r301};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r309, %r310, %r311, %r312}, {%r248, %r249}, {%r315}, {%r309, %r310, %r311, %r312};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r320, %r321, %r322, %r323}, {%r250, %r251}, {%r326}, {%r320, %r321, %r322, %r323};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r331, %r332, %r333, %r334}, {%r252, %r253}, {%r337}, {%r331, %r332, %r333, %r334};"
+line 99934: DROPPED _Z9mul_mat_qIL9ggml_type10ELi16ELb0EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r202, %r203, %r204, %r205}, {%r150, %r151}, {%r208}, {%r202, %r203, %r204, %r205};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r213, %r214, %r215, %r216}, {%r152, %r153}, {%r219}, {%r213, %r214, %r215, %r216};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r224, %r225, %r226, %r227}, {%r154, %r155}, {%r230}, {%r224, %r225, %r226, %r227};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r235, %r236, %r237, %r238}, {%r156, %r157}, {%r241}, {%r235, %r236, %r237, %r238};"
+line 102731: DROPPED _Z9mul_mat_qIL9ggml_type10ELi24ELb0EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r303, %r304, %r305, %r306}, {%r251, %r252}, {%r309}, {%r303, %r304, %r305, %r306};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r314, %r315, %r316, %r317}, {%r253, %r254}, {%r320}, {%r314, %r315, %r316, %r317};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r325, %r326, %r327, %r328}, {%r255, %r256}, {%r331}, {%r325, %r326, %r327, %r328};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r336, %r337, %r338, %r339}, {%r257, %r258}, {%r342}, {%r336, %r337, %r338, %r339};"
+line 108951: DROPPED _Z9mul_mat_qIL9ggml_type10ELi24ELb0EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r204, %r205, %r206, %r207}, {%r152, %r153}, {%r210}, {%r204, %r205, %r206, %r207};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r215, %r216, %r217, %r218}, {%r154, %r155}, {%r221}, {%r215, %r216, %r217, %r218};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r226, %r227, %r228, %r229}, {%r156, %r157}, {%r232}, {%r226, %r227, %r228, %r229};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r237, %r238, %r239, %r240}, {%r158, %r159}, {%r243}, {%r237, %r238, %r239, %r240};"
+line 112508: DROPPED _Z9mul_mat_qIL9ggml_type10ELi32ELb0EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r297, %r298, %r299, %r300}, {%r245, %r246}, {%r303}, {%r297, %r298, %r299, %r300};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r308, %r309, %r310, %r311}, {%r247, %r248}, {%r314}, {%r308, %r309, %r310, %r311};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r319, %r320, %r321, %r322}, {%r249, %r250}, {%r325}, {%r319, %r320, %r321, %r322};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r330, %r331, %r332, %r333}, {%r251, %r252}, {%r336}, {%r330, %r331, %r332, %r333};"
+line 120124: DROPPED _Z9mul_mat_qIL9ggml_type10ELi32ELb0EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r206, %r207, %r208, %r209}, {%r154, %r155}, {%r212}, {%r206, %r207, %r208, %r209};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r217, %r218, %r219, %r220}, {%r156, %r157}, {%r223}, {%r217, %r218, %r219, %r220};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r228, %r229, %r230, %r231}, {%r158, %r159}, {%r234}, {%r228, %r229, %r230, %r231};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r239, %r240, %r241, %r242}, {%r160, %r161}, {%r245}, {%r239, %r240, %r241, %r242};"
+line 124454: DROPPED _Z9mul_mat_qIL9ggml_type10ELi40ELb0EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r295, %r296, %r297, %r298}, {%r243, %r244}, {%r301}, {%r295, %r296, %r297, %r298};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r306, %r307, %r308, %r309}, {%r245, %r246}, {%r312}, {%r306, %r307, %r308, %r309};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r317, %r318, %r319, %r320}, {%r247, %r248}, {%r323}, {%r317, %r318, %r319, %r320};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r328, %r329, %r330, %r331}, {%r249, %r250}, {%r334}, {%r328, %r329, %r330, %r331};"
+line 133400: DROPPED _Z9mul_mat_qIL9ggml_type10ELi40ELb0EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r208, %r209, %r210, %r211}, {%r156, %r157}, {%r214}, {%r208, %r209, %r210, %r211};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r219, %r220, %r221, %r222}, {%r158, %r159}, {%r225}, {%r219, %r220, %r221, %r222};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r230, %r231, %r232, %r233}, {%r160, %r161}, {%r236}, {%r230, %r231, %r232, %r233};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r241, %r242, %r243, %r244}, {%r162, %r163}, {%r247}, {%r241, %r242, %r243, %r244};"
+line 138497: DROPPED _Z9mul_mat_qIL9ggml_type10ELi48ELb0EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r372, %r373, %r374, %r375}, {%r272, %r273}, {%r400}, {%r372, %r373, %r374, %r375};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r383, %r384, %r385, %r386}, {%r274, %r275}, {%r411}, {%r383, %r384, %r385, %r386};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r394, %r395, %r396, %r397}, {%r288, %r289}, {%r400}, {%r394, %r395, %r396, %r397};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r405, %r406, %r407, %r408}, {%r290, %r291}, {%r411}, {%r405, %r406, %r407, %r408};"
+line 148228: DROPPED _Z9mul_mat_qIL9ggml_type10ELi48ELb0EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r254, %r255, %r256, %r257}, {%r154, %r155}, {%r282}, {%r254, %r255, %r256, %r257};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r265, %r266, %r267, %r268}, {%r156, %r157}, {%r293}, {%r265, %r266, %r267, %r268};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r276, %r277, %r278, %r279}, {%r170, %r171}, {%r282}, {%r276, %r277, %r278, %r279};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r287, %r288, %r289, %r290}, {%r172, %r173}, {%r293}, {%r287, %r288, %r289, %r290};"
+line 154536: DROPPED _Z9mul_mat_qIL9ggml_type10ELi64ELb0EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r365, %r366, %r367, %r368}, {%r265, %r266}, {%r393}, {%r365, %r366, %r367, %r368};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r376, %r377, %r378, %r379}, {%r267, %r268}, {%r404}, {%r376, %r377, %r378, %r379};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r387, %r388, %r389, %r390}, {%r281, %r282}, {%r393}, {%r387, %r388, %r389, %r390};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r398, %r399, %r400, %r401}, {%r283, %r284}, {%r404}, {%r398, %r399, %r400, %r401};"
+line 166587: DROPPED _Z9mul_mat_qIL9ggml_type10ELi64ELb0EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r263, %r264, %r265, %r266}, {%r163, %r164}, {%r291}, {%r263, %r264, %r265, %r266};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r274, %r275, %r276, %r277}, {%r165, %r166}, {%r302}, {%r274, %r275, %r276, %r277};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r285, %r286, %r287, %r288}, {%r179, %r180}, {%r291}, {%r285, %r286, %r287, %r288};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r296, %r297, %r298, %r299}, {%r181, %r182}, {%r302}, {%r296, %r297, %r298, %r299};"
+line 174271: DROPPED _Z9mul_mat_qIL9ggml_type10ELi80ELb0EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r365, %r366, %r367, %r368}, {%r265, %r266}, {%r393}, {%r365, %r366, %r367, %r368};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r376, %r377, %r378, %r379}, {%r267, %r268}, {%r404}, {%r376, %r377, %r378, %r379};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r387, %r388, %r389, %r390}, {%r281, %r282}, {%r393}, {%r387, %r388, %r389, %r390};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r398, %r399, %r400, %r401}, {%r283, %r284}, {%r404}, {%r398, %r399, %r400, %r401};"
+line 188625: DROPPED _Z9mul_mat_qIL9ggml_type10ELi80ELb0EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r263, %r264, %r265, %r266}, {%r163, %r164}, {%r291}, {%r263, %r264, %r265, %r266};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r274, %r275, %r276, %r277}, {%r165, %r166}, {%r302}, {%r274, %r275, %r276, %r277};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r285, %r286, %r287, %r288}, {%r179, %r180}, {%r291}, {%r285, %r286, %r287, %r288};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r296, %r297, %r298, %r299}, {%r181, %r182}, {%r302}, {%r296, %r297, %r298, %r299};"
+line 197670: DROPPED _Z9mul_mat_qIL9ggml_type10ELi96ELb0EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r370, %r371, %r372, %r373}, {%r270, %r271}, {%r398}, {%r370, %r371, %r372, %r373};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r381, %r382, %r383, %r384}, {%r272, %r273}, {%r409}, {%r381, %r382, %r383, %r384};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r392, %r393, %r394, %r395}, {%r286, %r287}, {%r398}, {%r392, %r393, %r394, %r395};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r403, %r404, %r405, %r406}, {%r288, %r289}, {%r409}, {%r403, %r404, %r405, %r406};"
+line 214086: DROPPED _Z9mul_mat_qIL9ggml_type10ELi96ELb0EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r265, %r266, %r267, %r268}, {%r165, %r166}, {%r293}, {%r265, %r266, %r267, %r268};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r276, %r277, %r278, %r279}, {%r167, %r168}, {%r304}, {%r276, %r277, %r278, %r279};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r287, %r288, %r289, %r290}, {%r181, %r182}, {%r293}, {%r287, %r288, %r289, %r290};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r298, %r299, %r300, %r301}, {%r183, %r184}, {%r304}, {%r298, %r299, %r300, %r301};"
+line 224495: DROPPED _Z9mul_mat_qIL9ggml_type10ELi112ELb0EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r370, %r371, %r372, %r373}, {%r270, %r271}, {%r398}, {%r370, %r371, %r372, %r373};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r381, %r382, %r383, %r384}, {%r272, %r273}, {%r409}, {%r381, %r382, %r383, %r384};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r392, %r393, %r394, %r395}, {%r286, %r287}, {%r398}, {%r392, %r393, %r394, %r395};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r403, %r404, %r405, %r406}, {%r288, %r289}, {%r409}, {%r403, %r404, %r405, %r406};"
+line 243153: DROPPED _Z9mul_mat_qIL9ggml_type10ELi112ELb0EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r268, %r269, %r270, %r271}, {%r168, %r169}, {%r296}, {%r268, %r269, %r270, %r271};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r279, %r280, %r281, %r282}, {%r170, %r171}, {%r307}, {%r279, %r280, %r281, %r282};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r290, %r291, %r292, %r293}, {%r184, %r185}, {%r296}, {%r290, %r291, %r292, %r293};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r301, %r302, %r303, %r304}, {%r186, %r187}, {%r307}, {%r301, %r302, %r303, %r304};"
+line 254901: DROPPED _Z9mul_mat_qIL9ggml_type10ELi128ELb0EL9ggml_prec30ELb0ELb0EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r370, %r371, %r372, %r373}, {%r270, %r271}, {%r398}, {%r370, %r371, %r372, %r373};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r381, %r382, %r383, %r384}, {%r272, %r273}, {%r409}, {%r381, %r382, %r383, %r384};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r392, %r393, %r394, %r395}, {%r286, %r287}, {%r398}, {%r392, %r393, %r394, %r395};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r403, %r404, %r405, %r406}, {%r288, %r289}, {%r409}, {%r403, %r404, %r405, %r406};"
+line 275815: DROPPED _Z9mul_mat_qIL9ggml_type10ELi128ELb0EL9ggml_prec30ELb0ELb1EEvPKcS3_PKiS5_PK25ggml_cuda_mm_id_tile_specPfS9_PKf11ggml_glu_opfSB_SB_5uint3iiiiiSD_SD_iiiSD_SD_iiiSD_
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r270, %r271, %r272, %r273}, {%r170, %r171}, {%r298}, {%r270, %r271, %r272, %r273};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r281, %r282, %r283, %r284}, {%r172, %r173}, {%r309}, {%r281, %r282, %r283, %r284};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r292, %r293, %r294, %r295}, {%r186, %r187}, {%r298}, {%r292, %r293, %r294, %r295};"
+    Unrecognized statement "mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%r303, %r304, %r305, %r306}, {%r188, %r189}, {%r309}, {%r303, %r304, %r305, %r306};"
+ptx_lint: 112 directives, 32 dropped (missing from the module at run time), 0 parse-with-diagnostics

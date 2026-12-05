@@ -86,6 +86,7 @@ then cd to the directory with this file and run this simple command:
 
 typedef unsigned int v2u32 __attribute__((ext_vector_type(2)));
 typedef int s32;
+typedef unsigned int v1u32 __attribute__((ext_vector_type(1)));
 typedef int v1s32 __attribute__((ext_vector_type(1)));
 typedef int v2s32 __attribute__((ext_vector_type(2)));
 typedef int v4s32 __attribute__((ext_vector_type(4)));
@@ -1156,6 +1157,61 @@ extern "C"
             [[clang::always_inline]] return __llvm_zluda_mma_m16n8k32_s32_s8_s8_fs32_optnone(a_reg, b_reg, c_reg);
         }
         return std::bit_cast<uint4::Native_vec_>(fallback_mma_sync_aligned<int32_t, s8x4>(a_reg, b_reg, std::bit_cast<HIP_vector_base<int32_t, 4>>(c_reg)));
+    }
+
+    // mma.sync.aligned.m16n8k16.row.col.f16.f16.f16.f16 -- f16 accumulators (Turing
+    // HMMA.16816.F16). c/d are two .b32 registers holding four halves; a/b fragments
+    // are identical to the f32-accumulate variant. The products and the accumulation
+    // are computed in fp32 and rounded to f16 once, which is what the Turing hardware
+    // does internally; only the final rounding differs from a hypothetical strict
+    // step-by-step f16 accumulation, and it is the more accurate of the two.
+    uint2::Native_vec_ FUNC(mma_sync_aligned_m16n8k16_row_col_f16_f16_f16_f16)(uint4::Native_vec_ a_reg, uint2::Native_vec_ b_reg, uint2::Native_vec_ c_reg)
+    {
+        f16x2 c01 = std::bit_cast<f16x2>(c_reg[0]);
+        f16x2 c23 = std::bit_cast<f16x2>(c_reg[1]);
+        float4::Native_vec_ acc = fallback_mma_sync_aligned<float, f16x2>(
+            a_reg, b_reg,
+            HIP_vector_base<float, 4>(float(c01[0]), float(c01[1]), float(c23[0]), float(c23[1])));
+        f16x2 d01 = f16x2{(f16)acc[0], (f16)acc[1]};
+        f16x2 d23 = f16x2{(f16)acc[2], (f16)acc[3]};
+        return uint2::Native_vec_{std::bit_cast<uint32_t>(d01), std::bit_cast<uint32_t>(d23)};
+    }
+
+    // mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 -- the Turing k16 int8 tile.
+    // Its fragments are the low half of the k32 tile the k32 implementation expects
+    // (A = {a0, a1} covers k 0..15, B = {b0} covers k 0..15), so the k32 code runs
+    // unchanged with the k16..k31 halves zeroed. PTX writes the one-register B
+    // operand as a one-element vector {%rN}, hence the <1 x i32> parameter.
+    uint4::Native_vec_ FUNC(mma_sync_aligned_m16n8k16_row_col_s32_s8_s8_s32)(uint2::Native_vec_ a_reg, v1u32 b_reg, uint4::Native_vec_ c_reg)
+    {
+        uint4::Native_vec_ a_reg32 = uint4::Native_vec_{a_reg[0], a_reg[1], 0U, 0U};
+        uint2::Native_vec_ b_reg32 = uint2::Native_vec_{b_reg[0], 0U};
+        if (__oclc_ISA_version >= 11000 && __oclc_ISA_version < 12000)
+        {
+            [[clang::always_inline]] return __llvm_zluda_mma_m16n8k32_s32_s8_s8_fs32_optnone(a_reg32, b_reg32, c_reg);
+        }
+        return std::bit_cast<uint4::Native_vec_>(fallback_mma_sync_aligned<int32_t, s8x4>(a_reg32, b_reg32, std::bit_cast<HIP_vector_base<int32_t, 4>>(c_reg)));
+    }
+
+    // movmatrix.sync.aligned.m8n8.trans.b16 d, a -- transpose of one 8x8 b16 tile held
+    // in the warp's registers (two halves per lane, one .b32 each). Lane t holds result
+    // (row t/4, col 2*(t%4)+s) = source (row 2*(t%4)+s, col t/4), i.e. source lane
+    // 8*(t%4) + 4*s + (t/4)/2 at half-slot (t/4)&1. Two cross-lane reads (same
+    // wave32/wave64 base handling as ldmatrix above) plus a funnel shift.
+    uint32_t FUNC(movmatrix_sync_aligned_m8n8_trans_b16)(uint32_t a)
+    {
+        uint32_t laneid = FUNC_CALL(sreg_laneid)();
+        int32_t base = (int32_t)(laneid & ~31U);
+        uint32_t t = laneid & 31U;
+        uint32_t quad = t % 4U;
+        uint32_t row_pair = t / 4U; // 0..7: row of the transposed tile
+        uint32_t src_lo = (uint32_t)base + 8U * quad + row_pair / 2U;
+        uint32_t src_hi = src_lo + 4U;
+        uint32_t v_lo = __builtin_amdgcn_ds_bpermute((int32_t)(src_lo << 2U), (int32_t)a);
+        uint32_t v_hi = __builtin_amdgcn_ds_bpermute((int32_t)(src_hi << 2U), (int32_t)a);
+        uint32_t lo = (row_pair & 1U) ? (v_lo >> 16) : (v_lo & 0xFFFFU);
+        uint32_t hi = (row_pair & 1U) ? (v_hi >> 16) : (v_hi & 0xFFFFU);
+        return lo | (hi << 16);
     }
 }
 

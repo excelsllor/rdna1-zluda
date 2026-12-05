@@ -522,6 +522,7 @@ fn run_instruction<'input>(
                 ast::MmaDetails {
                     alayout,
                     blayout,
+                    shape,
                     cd_type_scalar,
                     ab_type_scalar,
                 },
@@ -529,10 +530,9 @@ fn run_instruction<'input>(
         } => {
             let cd_type_name = scalar_to_ptx_name(cd_type_scalar);
             let ab_type_name = scalar_to_ptx_name(ab_type_scalar);
-            let dimensions = if cd_type_scalar.kind() == ast::ScalarKind::Float {
-                "m16n8k16"
-            } else {
-                "m16n8k32"
+            let dimensions = match shape {
+                ast::MmaShape::M16n8k16 => "m16n8k16",
+                ast::MmaShape::M16n8k32 => "m16n8k32",
             };
             let name = format!(
                 "mma_sync_aligned_{dimensions}_{}_{}_{cd_type_name}_{ab_type_name}_{ab_type_name}_{cd_type_name}",
@@ -547,6 +547,12 @@ fn run_instruction<'input>(
             );
             to_call(resolver, fn_declarations, name.into(), i)?
         }
+        i @ ptx_parser::Instruction::Movmatrix { .. } => to_call(
+            resolver,
+            fn_declarations,
+            "movmatrix_sync_aligned_m8n8_trans_b16".into(),
+            i,
+        )?,
         i @ ptx_parser::Instruction::Sqrt {
             data:
                 ast::RcpData {

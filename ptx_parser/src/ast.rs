@@ -823,6 +823,15 @@ ptx_parser_macros::generate_instruction_type!(
         GridDepControl {
             data: crate::GridDepControlAction,
         },
+        // movmatrix.sync.aligned.m8n8.trans.b16 d, a; -- both operands are one
+        // 32-bit register (two b16 elements per lane).
+        Movmatrix {
+            type: Type::Scalar(ScalarType::B32),
+            arguments<T>: {
+                dst: T,
+                src: T
+            }
+        },
         Mma {
             data: MmaDetails,
             arguments<T>: {
@@ -2895,32 +2904,56 @@ pub struct ReduxSyncData {
     pub reduction: Reduction,
 }
 
+/// The `m16n8kX` half of the `mma.sync` mnemonic. The operand *types* alone do not
+/// determine it: `s32.s8.s8.s32` exists both as k16 (Turing) and k32 (Ampere), and
+/// the two have different fragment sizes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum MmaShape {
+    M16n8k16,
+    M16n8k32,
+}
+
 pub struct MmaDetails {
     pub alayout: MatrixLayout,
     pub blayout: MatrixLayout,
+    pub shape: MmaShape,
     pub cd_type_scalar: ScalarType,
     pub ab_type_scalar: ScalarType,
 }
 
 impl MmaDetails {
     pub fn dtype(&self) -> Type {
-        if self.cd_type_scalar.kind() == ScalarKind::Float {
-            Type::Vector(4, ScalarType::F32)
+        self.cd_type()
+    }
+    pub fn atype(&self) -> Type {
+        // m16n8k16 int8 is the low half of the m16n8k32 tile: 2 registers of A and
+        // 1 of B instead of 4 and 2.
+        if self.int8_k16() {
+            Type::Vector(2, ScalarType::U32)
         } else {
             Type::Vector(4, ScalarType::U32)
         }
     }
-    pub fn atype(&self) -> Type {
-        Type::Vector(4, ScalarType::U32)
-    }
     pub fn btype(&self) -> Type {
-        Type::Vector(2, ScalarType::U32)
+        if self.int8_k16() {
+            // nvcc writes the single-register B operand as a one-element vector: {%rN}
+            Type::Vector(1, ScalarType::U32)
+        } else {
+            Type::Vector(2, ScalarType::U32)
+        }
     }
     pub fn ctype(&self) -> Type {
-        if self.cd_type_scalar.kind() == ScalarKind::Float {
-            Type::Vector(4, ScalarType::F32)
-        } else {
-            Type::Vector(4, ScalarType::U32)
+        self.cd_type()
+    }
+    fn int8_k16(&self) -> bool {
+        self.shape == MmaShape::M16n8k16 && self.ab_type_scalar == ScalarType::S8
+    }
+    fn cd_type(&self) -> Type {
+        match self.cd_type_scalar {
+            // f16 accumulators: 4 halves = 2 registers
+            ScalarType::F16 => Type::Vector(2, ScalarType::U32),
+            type_ if type_.kind() == ScalarKind::Float => Type::Vector(4, ScalarType::F32),
+            _ => Type::Vector(4, ScalarType::U32),
         }
     }
 }

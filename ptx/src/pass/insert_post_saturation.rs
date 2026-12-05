@@ -208,6 +208,7 @@ fn run_instruction<'input>(
         | ast::Instruction::ReduxSync { .. }
         | ast::Instruction::GridDepControl { .. }
         | ast::Instruction::LdMatrix { .. }
+        | ast::Instruction::Movmatrix { .. }
         | ast::Instruction::Prefetch { .. }
         | ast::Instruction::Sad { .. }
         | ast::Instruction::Dp2a { .. }
