@@ -145,3 +145,13 @@ bench/mmq_icache/measure/gate*.json
 bench/mmq_icache/measure/*.txt
 bench/victory_study/repo/
 bench/lyra_study/repo/
+bench/github_hunt/data/
+bench/victory_impl/**/*.exe
+bench/victory_impl/**/*.log
+bench/victory_impl/**/*.hipfb
+bench/victory_impl/**/*.hipi
+bench/victory_impl/**/*.hsaco
+bench/victory_impl/**/*.o
+bench/victory_impl/**/*.bc
+bench/victory_impl/**/*.s
+bench/victory_impl/**/*.obj
