@@ -155,3 +155,15 @@ bench/victory_impl/**/*.o
 bench/victory_impl/**/*.bc
 bench/victory_impl/**/*.s
 bench/victory_impl/**/*.obj
+bench/*/build-*.log
+bench/*/*.log
+bench/*/configure.log
+bench/*/probe/
+bench/*/*.ptx
+bench/*/logs/
+bench/mmq_rdna1_cfg/*.ps1.bak
+bench/mmq_cfg/bin-ref/
+bench/mmq_cfg/bin-w4/
+bench/*/bin-*/
+bench/*/*.dll
+bench/*/*.exe

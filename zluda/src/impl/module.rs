@@ -40,7 +40,21 @@ impl ModuleMutable {
             hash_map::Entry::Occupied(entry) => &*entry.into_mut(),
             hash_map::Entry::Vacant(entry) => {
                 let mut func_handle = unsafe { std::mem::zeroed() };
-                unsafe { hipModuleGetFunction(&mut func_handle, module, entry.key().as_ptr()) }?;
+                // Diagnostic for the "named symbol not found" class of failures:
+                // cudart reports CUDA_ERROR_NOT_FOUND (500) with no hint about
+                // *which* kernel is missing. Print the requested name so the gap
+                // between the PTX module and the translated ELF is identifiable.
+                if let Err(status) =
+                    unsafe { hipModuleGetFunction(&mut func_handle, module, entry.key().as_ptr()) }
+                {
+                    eprintln!(
+                        "zluda: kernel \"{}\" is not present in the translated module ({:?}); \
+                         the PTX module declares it, so the translation dropped it",
+                        entry.key().to_string_lossy(),
+                        status
+                    );
+                    return Err(status.into());
+                }
                 let func = Box::new(Function {
                     base: func_handle,
                     sm_version,
