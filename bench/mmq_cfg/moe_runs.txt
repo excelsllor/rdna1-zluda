@@ -1,0 +1,3 @@
+﻿override=Q2_K=mmq,Q3_K=mmq,Q4_K=mmq,Q5_K=mmq,Q6_K=mmq,Q8_0=mmq,IQ4_XS=mmq rc=1
+override=Q2_K=cublas,Q3_K=cublas,Q4_K=cublas,Q5_K=cublas,Q6_K=cublas,Q8_0=cublas,IQ4_XS=cublas rc=1
+=== moe done ===

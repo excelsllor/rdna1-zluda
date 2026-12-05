@@ -1,0 +1,2 @@
+﻿gemma2b-Q4_K_M  tg128: base 135.38 ± 0.61 | cand 143.06 ± 1.1 | ratio 1.057 ± 0.005 | dropped 0/8
+gemma-side-cand-Q4_K_T  tg128: base 152.49 ± 0.80 | cand 155.25 ± 0.51 | ratio 1.018 ± 0.004 | dropped 0/8
