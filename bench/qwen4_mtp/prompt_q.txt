@@ -1,0 +1,1 @@
+Explain in a single dense paragraph, without lists, why speculative decoding with rejection sampling leaves the sampling distribution of the target model unchanged, and what the acceptance rate measures.

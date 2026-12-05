@@ -1,0 +1,32 @@
+[
+  {
+    "tag": "b2_warm_A_none",
+    "exe": "D:/Ai_Progs/llama.cpp/build-scratch/bin/llama-completion.exe",
+    "args": "-m F:/models_llm/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf -ngl 99 -ncmoe 30 -fa 1 -lm mmap -c 4096 -f D:/Ai_Progs/Zluda/bench/qwen4_mtp/prompt512.txt -n 128 --temp 0 --seed 1234 -no-cnv --no-display-prompt"
+  },
+  {
+    "tag": "b2_A1_none",
+    "exe": "D:/Ai_Progs/llama.cpp/build-scratch/bin/llama-completion.exe",
+    "args": "-m F:/models_llm/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf -ngl 99 -ncmoe 30 -fa 1 -lm mmap -c 4096 -f D:/Ai_Progs/Zluda/bench/qwen4_mtp/prompt512.txt -n 128 --temp 0 --seed 1234 -no-cnv --no-display-prompt"
+  },
+  {
+    "tag": "b2_B1_mtp",
+    "exe": "D:/Ai_Progs/llama.cpp/build-scratch/bin/llama-speculative-simple.exe",
+    "args": "-m F:/models_llm/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf -ngl 99 -ncmoe 30 -fa 1 -lm mmap -c 4096 -f D:/Ai_Progs/Zluda/bench/qwen4_mtp/prompt512.txt -n 128 --temp 0 --seed 1234 --spec-type draft-mtp"
+  },
+  {
+    "tag": "b2_A2_none",
+    "exe": "D:/Ai_Progs/llama.cpp/build-scratch/bin/llama-completion.exe",
+    "args": "-m F:/models_llm/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf -ngl 99 -ncmoe 30 -fa 1 -lm mmap -c 4096 -f D:/Ai_Progs/Zluda/bench/qwen4_mtp/prompt512.txt -n 128 --temp 0 --seed 1234 -no-cnv --no-display-prompt"
+  },
+  {
+    "tag": "b2_B2_mtp",
+    "exe": "D:/Ai_Progs/llama.cpp/build-scratch/bin/llama-speculative-simple.exe",
+    "args": "-m F:/models_llm/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf -ngl 99 -ncmoe 30 -fa 1 -lm mmap -c 4096 -f D:/Ai_Progs/Zluda/bench/qwen4_mtp/prompt512.txt -n 128 --temp 0 --seed 1234 --spec-type draft-mtp"
+  },
+  {
+    "tag": "b2_bench_anchor",
+    "exe": "D:/Ai_Progs/llama.cpp/build-scratch/bin/llama-bench.exe",
+    "args": "-m F:/models_llm/Qwen4-35B-A3B/Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf -ngl 99 -ncmoe 30 -fa 1 -lm mmap -p 512 -n 128 -r 3"
+  }
+]
