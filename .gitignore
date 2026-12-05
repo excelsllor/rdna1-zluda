@@ -140,3 +140,6 @@ bench/cublas_split/*.csv
 bench/mmq_icache/static/*.s
 bench/mmq_icache/*.exe
 bench/mmq_icache/*.log
+bench/mmq_icache/measure/*.log
+bench/mmq_icache/measure/gate*.json
+bench/mmq_icache/measure/*.txt
