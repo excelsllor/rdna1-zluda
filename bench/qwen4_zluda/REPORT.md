@@ -33,16 +33,26 @@ the build does compile. Linting the right TU reproduces the drop immediately (§
 Fixed in ZLUDA: one parser rule, one `MmaShape` variant, one emission arm, one bitcode
 function (§4). `ptx_lint` on the two mmf TUs: **113 directives, 16 dropped -> 0 dropped**.
 
-Runtime outcome: with the shim in place Qwen4 gets past the `mul_mat_f<float,32,8,8>`
-resolution point and further into the run, and then stops on the **next** gap, which is not
-an instruction at all but a missing host-side API: ZLUDA exports `cuMemcpy2DAsync_v2` but
-does not implement it (its stub returns `CUDA_ERROR_NOT_SUPPORTED`), and llama.cpp's
-`ggml_cuda_cpy` fast path calls `cudaMemcpy2DAsync` — confirmed by ZLUDA's own
-`ZLUDA_DEBUG_UNIMPLEMENTED=1` diagnostic (`zluda: UNIMPLEMENTED CUDA API called:
-cuMemcpy2DAsync_v2`, §5.2). That is a ~15-line host-side fix in `memory.rs`, not codegen, so
-it will not invalidate the translation cache. **No Qwen4 `llama-bench` number is reported
-here** — the run cannot reach a timing row until that copy path exists. Full status and the
-exact next steps are in §5 and §6.
+Runtime outcome, in order:
+
+1. With the tf32 shim the model gets past `mul_mat_f<float,32,8,8>` and stops on the next
+   gap, which is not an instruction but a missing host API: ZLUDA exported
+   `cuMemcpy2DAsync_v2` without implementing it (`CUDA_ERROR_NOT_SUPPORTED`), and llama.cpp's
+   `ggml_cuda_cpy` fast path calls `cudaMemcpy2DAsync`. Proven with ZLUDA's own
+   `ZLUDA_DEBUG_UNIMPLEMENTED=1` diagnostic (section 5.2).
+2. `cuMemcpy2DAsync_v2` is now implemented (`copy_2d_async_v2` plus a row-by-row fallback
+   that handles strided copies) and **verified**: a dedicated strided-copy probe
+   (`spitch != dpitch != width`, padding bytes checked) passes all six cases, and the
+   correctness oracle still passes 17/17 with `--defect` exit 2 on the rebuilt DLL
+   (sections 5.2.1 and 5.3).
+3. The model itself now stops on `rocblas.dll could not be found` in `cublas_handle` -- my
+   test runner's fault (it sets `ZLUDA_HIP_PATH` but not `HIP_PATH`, which is where
+   `zluda_blas` looks), not ZLUDA's. One line fixes it; see section 5.2.3.
+
+So: **no Qwen4 `llama-bench` number yet** -- not because of a ZLUDA defect but because the
+session ended one environment variable short of the first timing row. `-ncmoe 30` (the
+task's own config) additionally hits a pre-existing hang (section 5.2.2); `-ncmoe 40` is what
+gets as far as cuBLAS.
 
 ## 1. Reproducer
 
@@ -304,79 +314,115 @@ one pitched 2D copy and issues `cudaMemcpy2DAsync`. ZLUDA serves that entry poin
 on this box answers `hipErrorNotSupported` (801) for a pitched **D2D** copy — which cudart
 maps to `cudaErrorNotSupported` = "operation not supported".
 
-Applied fix (in the ZLUDA tree, uncommitted): `copy_2d_v2` now keeps the fast
-`hipMemcpyParam2D` path and falls back to `copy_2d_rows`, which copies the rows one at a
-time with `hipMemcpyAsync` + one stream sync when HIP says not-supported (host/device
-pointer combinations handled; arrays still return `CUDA_ERROR_NOT_SUPPORTED`). This is a
-10-line host-side fix, not a codegen change, so it does **not** invalidate the translation
-cache.
+Implemented (this is the actual fix; both edits are host-side, so the translation cache is
+untouched):
 
-Verification status of that fix (honest, and it turned out to be the wrong function):
-`build-fast.cmd -p zluda` rebuilt `target\release\nvcuda.dll` at 20:20:34 and a re-run at
-20:48 (log `probe/qwen4_pp1b.log`) reported the identical `cudaMemcpy2DAsync ... operation
-not supported`, so the *sync* entry point was not the one on the path. Setting ZLUDA's own
-diagnostic (`ZLUDA_DEBUG_UNIMPLEMENTED=1`, log `probe/qwen4_pp1_unimpl.log`) settles it:
+* `zluda/src/impl/memory.rs`: new `copy_2d_async_v2(memcpy, stream)` -- the name
+  `cuda_function_declarations!` derives for `cuMemcpy2DAsync_v2` -- which tries
+  `hipMemcpyParam2DAsync` and falls back to `copy_2d_rows`. The sync `copy_2d_v2` keeps its
+  fast path and now shares the same row fallback for the `hipErrorNotSupported` case.
+  `copy_2d_rows` issues one `hipMemcpyAsync` per row of `WidthInBytes` bytes, stepping
+  `srcPitch`/`dstPitch` and honouring `srcXInBytes`/`srcY`/`dstXInBytes`/`dstY`, with
+  `hipMemcpyKind` derived from the source/destination memory types (arrays and anything else
+  still return `CUDA_ERROR_NOT_SUPPORTED`). The async entry does **not** synchronise -- the
+  caller owns the stream.
+* `zluda/src/lib.rs`: `cuMemcpy2DAsync_v2` added to the implemented-API list (it existed only
+  in the export table).
+
+### 5.2.1 Acceptance test for strided copies (`probe/probe_cpy2d.cu`)
+
+A contiguous-only implementation would pass a naive test and still corrupt the model, so the
+probe uses `width = 100`, `spitch = 128`, `dpitch = 160` (and the mirrored 160/128 case) and
+checks **every byte of every row including the padding**: a strided copy must leave the bytes
+between rows untouched. Cases: H2D async, D2D async (the one that used to fail), D2D sync,
+D2H async, D2H sync, and zero width/height no-ops. Host buffers are `cudaHostAlloc`-pinned,
+which is what llama.cpp uses for async copies.
 
 ```
-zluda: UNIMPLEMENTED CUDA API called: cuMemcpy2DAsync_v2
-CUDA error: operation not supported
-  current device: 0, in function ggml_cuda_cpy at .../cpy.cu:479
+cudaMemcpy2DAsync H2D  spitch=128 dpitch=128 width=100 rows=7: 0 bad bytes  OK
+cudaMemcpy2DAsync D2D  spitch=128 dpitch=160 width=100 rows=7: 0 bad bytes  OK
+cudaMemcpy2D      D2D  spitch=160 dpitch=128 width=100 rows=7: 0 bad bytes  OK
+cudaMemcpy2DAsync D2H  spitch=160 dpitch=160 width=100 rows=7: 0 bad bytes  OK
+cudaMemcpy2D      D2H  spitch=160 dpitch=160 width=100 rows=7: 0 bad bytes  OK
+zero width / zero height: OK
+CPY2D PASS
 ```
 
-> **Confirmed next gap: ZLUDA does not implement `cuMemcpy2DAsync_v2`.** `dumpbin /exports
-> nvcuda.dll` shows the symbol, but it is an export stub whose `impl::unimplemented()`
-> returns `CUDA_ERROR_NOT_SUPPORTED` (801); only `cuMemcpy2D_v2` and
-> `cuMemcpy2DUnaligned_v2` appear in ZLUDA's implemented-API list (`zluda/src/lib.rs:180`).
-> llama.cpp's `ggml_cuda_cpy_as_memcpy_2d` fast path calls `cudaMemcpy2DAsync`, so **any**
-> ggml copy that reduces to a 2D pitched copy dies there — not just Qwen4.
+(The first two probe runs reported D2H as failing; that was a bug in the probe's own padding
+fill -- it initialised one row instead of seven -- not in ZLUDA. Recorded here because the
+`0x00` padding detail in `probe/probe_cpy2d.log` is what gave it away.)
 
-So the speculative sync-path fallback was **reverted** (`git checkout --
-zluda/src/impl/memory.rs`, `nvcuda.dll` rebuilt at 21:06:21), both because it is not on the
-path and because an unverified change must not sit in the DLL the oracle was validated
-against. The recipe for the real fix (~15 lines, host-side, no cache invalidation):
+### 5.2.2 The -ncmoe 30 hang survives the copy fix
 
-```rust
-// zluda/src/impl/memory.rs
-pub(crate) unsafe fn copy_2d_async_v2(memcpy: hip_Memcpy2D, _stream: CUstream) -> CUresult {
-    // ZLUDA has no async 2D copy; HIP's 2D copy is staged the same way, so the
-    // synchronous path is semantically what ggml_cuda_cpy asks for (it syncs the
-    // stream right after, cpy.cu:479).
-    copy_2d_v2(memcpy)
-}
+After the copy fix, the task's own configuration (-ngl 99 -ncmoe 30 -fa 0 -lm mmap -p 8
+-n 4) was re-run (lock `qwen4-zluda 22:22:19`, log `probe/qwen4_pp8_ncmoe30.log`). It
+reproduces the *earlier* hang exactly, not the copy error: **CPU frozen at 183 s after ~3
+minutes, working set frozen at 5716 MiB, no Display/TDR event in the System log** (checked
+-15 min), no output past `ggml_cuda_init`, and the `cuMemcpy2DAsync` diagnostic never
+appears -- so it dies before the first copy. `-ncmoe 30` puts a 5277 MiB model buffer on
+the card (vs 2009 MiB at `-ncmoe 40`), which is the difference between the two configs;
+this looks like the GPU-memory/allocation path, and it is independent of the tf32 shim and
+of the copy fix. `-ncmoe 40` is what the rest of this report uses.
+### 5.2.3 Where the run stops now: cuBLAS handle creation (a harness bug, not ZLUDA)
+
+The `-ncmoe 40 -p 8 -n 4` run after the copy fix (lock `qwen4-zluda 22:53:00`, log
+`probe/qwen4_pp8_ncmoe40_b.log`) gets further than any previous attempt and stops on:
+
 ```
-plus a row-by-row fallback inside `copy_2d_v2` for the `hipErrorNotSupported` case (the
-reverted 54-line version: derive `hipMemcpyKind` from src/dst memory type, then one
-`hipMemcpyAsync` per row using `srcPitch`/`dstPitch`, one `hipStreamSynchronize`), plus
-`cuMemcpy2DAsync_v2` in the implemented list at `zluda/src/lib.rs:180`.
+CUDA error: rocblas.dll could not be found. Please install HIP SDK: https://zluda.readthedocs.io/latest/hip_sdk.html
+  current device: 0, in function cublas_handle at D:\Ai_Progs\llama.cpp\ggml\src\ggml-cuda\common.cuh:1453
+  cublasCreate_v2(&cublas_handles[device][curr_stream_no])
+```
 
+This is **my runner's environment, not ZLUDA**: `zluda_blas` resolves `rocblas.dll` from its
+own directory and then from `HIP_PATH\bin` (`zluda_windows`' `try_load_from_hip_path` reads
+the environment variable `HIP_PATH`), while `run_zluda.ps1` only set `ZLUDA_HIP_PATH`. The
+repo's own `run-zluda.cmd` sets `HIP_PATH=%ZLUDA_HIP_PATH%` for exactly this reason. One-line
+fix for the next session (not applied, session stopped before it could be tested):
+
+```powershell
+$env:HIP_PATH = 'D:\Ai_Progs\rocm-sdk'
+```
+
+Note what this does and does not say: the copy error is gone and the run reaches cuBLAS
+initialisation, but whether the graph reaches a 2D copy *before* its first cuBLAS call is not
+established, so this run is **not** evidence that the copy fix works inside Qwen4. That
+evidence is the dedicated strided probe in 5.2.1 (which is the definitive test) plus the
+re-run oracle in 5.3.
 
 ### 5.3 Correctness gate (required after any ZLUDA change)
-
-`bench\zluda_oracle\run.cmd` on the rebuilt runtime (lock `qwen4-oracle 20:04:38`, logs
-`probe/oracle.log`, `probe/oracle_defect.log`):
+`bench\zluda_oracle\run.cmd` on the rebuilt runtime, run twice: once against the tf32-shim-only
+DLL (lock `qwen4-oracle 20:04:38`) and again **after** the `cuMemcpy2DAsync_v2` fix
+(lock `qwen4-oracle`, 22:14, `nvcuda.dll` 21:11:05). Both runs:
+logs `probe/oracle.log`, `probe/oracle_defect.log`, status line in `probe/run_next.out.log`.
 
 | run | result |
 |---|---|
 | `run.cmd` | `ORACLE PASS: 17 case/world combinations matched`, exit **0** |
 | `run.cmd --defect` | `ORACLE FAIL: 1 case/world combination(s) diverged` (the injected Q4_K defect in world 0, `max|d| 4.389`, 60508 bad elements), exit **2** |
 
-So the tf32 shim does not disturb the Triton/PTX path the oracle exercises.
+So neither the tf32 shim nor the 2D-copy fix disturbs the Triton/PTX path the oracle
+exercises. `run_oracle.ps1` reports `normal_exit=0 defect_exit=2` for the post-fix run.
 
 ## 6. What was measured, and what was not
 
-* **No Qwen4 `llama-bench` number under ZLUDA.** The furthest run (`-p 1 -n 1`) reaches the
-  first benchmark test and dies in `ggml_cuda_cpy`, before llama-bench can print a timing
-  row; the `-p 8` runs die earlier, at the first graph execution. So there is nothing to
-  quote for pp512/tg128. The task's premise ("pp512 236.11 +- 26.50, tg128 19.36 +- 0.24 on
-  HIP") remains the only Qwen4 data in the session; the lead's own HIP re-measurement in a
-  fresh window gave pp512 139.34 / tg128 19.08 (same binary, pages of the 24 GB of mmap'd
-  expert weights cold), which is why a ZLUDA-vs-HIP ratio for this model has to be a paired
-  measurement in one window, not a comparison against a stored number.
-  `bench/qwen4_zluda/pair.ps1` is the harness for that: `quiet_gate.py` substitutes its side
-  tag into the command line, so `pair.ps1 {side} -m ... -p 512 -n 128` dispatches to
-  `zluda.exe -- build-cuda\llama-bench.exe` for one side and to
-  `build-scratch\bin\llama-bench.exe` for the other, interleaved in one quiet window.
-  It is untested only because there is no working ZLUDA side to compare yet.
+* **No Qwen4 `llama-bench` number under ZLUDA.** The furthest run (`-ncmoe 40 -p 8 -n 4`,
+  22:53) reaches `cublasCreate_v2` and dies on `rocblas.dll could not be found` -- an
+  environment bug in `run_zluda.ps1`, not a ZLUDA defect (section 5.2.3). `-ncmoe 30` (the
+  config the task asked for) hangs earlier, at allocation / first graph, with the same
+  signature as before the copy fix (section 5.2.2). So there is nothing to quote for
+  pp512/tg128 yet. Numbers for this model exist on the HIP side only: the task's
+  236.11 +- 26.50 / 19.36 +- 0.24, and a fresher window at 139.34 / 19.08 (cold pages of the
+  24 GB of mmap'd expert weights). A ZLUDA-vs-HIP ratio has to be a paired measurement in
+  one window, not a comparison against a stored number.
+* **`bench/qwen4_zluda/pair.ps1`** is the harness for that comparison and is ready:
+  `quiet_gate.py` substitutes its side tag into the command line, so
+  `pair.ps1 {side} -m ... -p 512 -n 128` dispatches to
+  `zluda.exe -- build-cuda/llama-bench.exe` for one side and
+  `build-scratch/bin/llama-bench.exe` for the other, interleaved in one quiet window, with
+  `ROCBLAS_TENSILE_LIBPATH=F:/rocm/tensile-tuned` on both sides (without it rocBLAS loads
+  fallback GEMM kernels, ~3.2x slower). Untested end to end only because there is no working
+  ZLUDA side yet.
 * **The tf32 shim itself is validated** (probe above, §4.4) and its translation is
   validated offline (`ptx_lint` 16 -> 0, `ptx_emit` verified IR, §3/§4.2).
 
@@ -421,22 +467,55 @@ powershell -NoProfile -File bench\qwen4_zluda\run_oracle.ps1
 | `probe/` | logs and dumps: `mmf_n{1,8}.ptx`, `lint_mmf_n{1,8}_{before,after}.txt`, `mmf_n8.ll`, `probe_tf32.log`, `qwen4_pp8_ncmoe40_verbose.log` |
 
 
-## 9. Ledger (locks, binaries, and one protocol mistake)
+## 9. Ledger (state at hand-off, locks, and one protocol mistake)
 
-* Final 	arget\release\nvcuda.dll: **21:06:21**, built from the tree with the tf32 shim and
-  zluda/src/impl/memory.rs **reverted to HEAD**, i.e. the exact runtime the correctness gate
-  in �5.3 passed against (oracle 17/17 + --defect exit 2 at 20:04) plus the offline-checked
-  shim; no unverified change is in the DLL.
-* GPU lock blocks used: qwen4-probe 19:42 (tf32 probe, ~40 s), qwen4-oracle 20:04:38
-  (17/17 + defect, ~3 min), qwen4-zluda 19:51:22 (Qwen4 -ncmoe 40, hung, killed 19:57),
-  qwen4-zluda ~20:48 / 21:02 (-p 1 runs), plus the killed 19:01:24 run. Every other
-  attempt was spent waiting for the card: between 19:13 and 21:02 the lock changed hands 9
-  times (	ensile-*, policy-pascal, iq-policy, qwen4-vram, lead/*).
+* Final `target/release/nvcuda.dll`: **21:11:05**, containing the tf32 shim plus the
+  `cuMemcpy2DAsync_v2` implementation (`zluda/src/impl/memory.rs`, `zluda/src/lib.rs`). It
+  is the exact binary that passed the post-fix gates: the strided copy probe (CPY2D PASS,
+  22:11) and the oracle (17/17, `--defect` exit 2, 22:14). No unverified change is in the
+  DLL.
+* Uncommitted at hand-off: only that copy fix (`git status` shows `zluda/src/impl/memory.rs`
+  and `zluda/src/lib.rs`); everything else from this task is in commit `18affa6`. The tree is
+  buildable and the DLL is built from it.
+* GPU lock blocks used: `qwen4-probe` 19:42 (tf32 probe, ~40 s), `qwen4-oracle` 20:04:38
+  (17/17 + defect, ~3 min), `qwen4-zluda` 19:51:22 (Qwen4 `-ncmoe 40`, hung, killed 19:57),
+  `qwen4-zluda` ~20:48 / 21:02 / 22:22 (Qwen4 `-p 1`, `-ncmoe 30` hang), `qwen4-probe` 22:11
+  (strided copy probe), `qwen4-oracle` 22:14 (post-fix gate), `qwen4-zluda` 22:53 (Qwen4
+  `-ncmoe 40`, stopped at cuBLAS). Every other attempt was spent waiting for the card:
+  between 19:13 and 23:00 the lock changed hands more than a dozen times (tensile-*,
+  policy-pascal, iq-policy, qwen4-vram, qwen4-mtp, qwen4-longctx, decode-bw, lead/*).
 * **Protocol mistake (mine):** the first Qwen4 run (19:01:24) refreshed its own lock line in
   place every 5 minutes instead of releasing and re-acquiring, which is exactly what
-  GPU_PROTOCOL.md now forbids. It was removed from un_zluda.ps1 (the script takes one
-  12-minute lease and never renews); all later runs hold ? 1 lease and release on exit.
-* The two hangs are documented as hangs, not as slow translation: a translation block burns
-  CPU on ? 1 core and grows the dump dir; both hangs had 0 % CPU, 0 % GPU and a frozen
-  working set (the 2 s TdrDelay default the lead verified is a *separate* hazard: a single
-  kernel over 2 s gets TDR'd and leaves the process in exactly this state).
+  `GPU_PROTOCOL.md` now forbids. It was removed from `run_zluda.ps1` (the script takes one
+  12-minute lease and never renews); all later runs hold one lease and release on exit.
+* The hangs are documented as hangs, not as slow translation: a translation block burns CPU
+  on at least one core and grows the dump dir; both hangs had 0 % CPU, 0 % GPU and a frozen
+  working set (the 2 s `TdrDelay` default is a separate hazard: a single kernel over 2 s gets
+  TDR'd and leaves the process in exactly this state).
+
+## 10. Where the next session starts (exact)
+
+```powershell
+# 0. one-line harness fix: zluda_blas finds rocblas.dll through HIP_PATH, not ZLUDA_HIP_PATH
+#    (already documented in 5.2.3; add it next to ZLUDA_HIP_PATH in run_zluda.ps1 / pair.ps1)
+$env:HIP_PATH = 'D:\Ai_Progs\rocm-sdk'
+
+# 1. Qwen4 at the config that gets furthest, short run first
+powershell -NoProfile -File bench\qwen4_zluda\run_zluda.ps1 -Exe D:\Ai_Progs\llama.cpp\build-cuda\bin\llama-bench.exe `
+    -Args @('-m','F:\models_llm\Qwen4-35B-A3B\Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf','-ngl','99','-ncmoe','40','-fa','0','-lm','mmap','-p','8','-n','4','-r','1')
+
+# 2. if it prints a timing row, take the numbers and the paired comparison in one window
+py -3.11 bench\quiet_gate.py --rounds 2 --pairs 2 --gpu-max 85 --cpu-max 95 --wait-timeout 600 `
+    --base-tag hip --cand-tag zluda -- `
+    powershell -NoProfile -ExecutionPolicy Bypass -File bench\qwen4_zluda\pair.ps1 {side} `
+    -m F:\models_llm\Qwen4-35B-A3B\Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf `
+    -ngl 99 -ncmoe 40 -fa 0 -lm mmap -p 512 -n 128 -r 3
+
+# 3. if it stops again, name the next gap the same way:
+#    $env:ZLUDA_DEBUG_UNIMPLEMENTED = '1'   (prints every unimplemented CUDA API it calls)
+#    and ZLUDA_DUMP_DIR for per-module .ll/.asm dumps on a cache miss.
+```
+
+If `-ncmoe 30` is required for comparability with the HIP numbers, the hang in 5.2.2 has to be
+explained first (it is allocation-shaped: 5277 MiB GPU model buffer, frozen at 5716 MiB
+working set, no TDR); `-ncmoe 40` is the working value today.

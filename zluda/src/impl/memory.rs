@@ -280,7 +280,85 @@ pub(crate) unsafe fn alloc_pitch_v2(
 }
 
 pub(crate) unsafe fn copy_2d_v2(memcpy: hip_Memcpy2D) -> CUresult {
-    hipMemcpyParam2D(&memcpy)?;
+    match hipMemcpyParam2D(&memcpy) {
+        Ok(()) => Ok(()),
+        // ROCm answers hipErrorNotSupported for a pitched device-to-device 2D
+        // copy on this platform (CUDA has no such restriction), and llama.cpp's
+        // ggml_cuda_cpy takes exactly that path for a same-type strided copy.
+        Err(error) if error == hipErrorCode_t::r#NotSupported => {
+            copy_2d_rows(&memcpy, hipStream_t(ptr::null_mut()))?;
+            hipStreamSynchronize(hipStream_t(ptr::null_mut()))?;
+            Ok(())
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// `cuMemcpy2DAsync_v2` — CUDA's async pitched 2D copy. HIP's
+/// `hipMemcpyParam2DAsync` is the direct equivalent, but it reports
+/// `hipErrorNotSupported` for the pitched device-to-device case on this platform
+/// (the one ggml's `ggml_cuda_cpy` uses), so fall back to one `hipMemcpyAsync`
+/// per row on the caller's stream. No synchronisation here: the caller asked for
+/// async semantics and owns the stream.
+pub(crate) unsafe fn copy_2d_async_v2(memcpy: hip_Memcpy2D, stream: hipStream_t) -> CUresult {
+    match hipMemcpyParam2DAsync(&memcpy, stream) {
+        Ok(()) => Ok(()),
+        Err(error) if error == hipErrorCode_t::r#NotSupported => copy_2d_rows(&memcpy, stream),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Row-by-row fallback for the 2D copies above: `height` calls of
+/// `hipMemcpyAsync` of `width` bytes each, stepping `srcPitch` / `dstPitch`.
+/// Handles the host/device pointer combinations CUDA allows; arrays and any
+/// other memory type stay unsupported.
+unsafe fn copy_2d_rows(memcpy: &hip_Memcpy2D, stream: hipStream_t) -> CUresult {
+    let src_type = memcpy.srcMemoryType;
+    let dst_type = memcpy.dstMemoryType;
+    let is_device = |t: hipMemoryType| t == hipMemoryType::hipMemoryTypeDevice;
+    let is_host_like = |t: hipMemoryType| {
+        t == hipMemoryType::hipMemoryTypeHost
+            || t == hipMemoryType::hipMemoryTypeUnregistered
+            || t == hipMemoryType::hipMemoryTypeManaged
+    };
+    if !((is_device(src_type) || is_host_like(src_type))
+        && (is_device(dst_type) || is_host_like(dst_type)))
+    {
+        return CUresult::ERROR_NOT_SUPPORTED;
+    }
+    let kind = match (is_host_like(src_type), is_host_like(dst_type)) {
+        (true, true) => hipMemcpyKind::hipMemcpyHostToHost,
+        (true, false) => hipMemcpyKind::hipMemcpyHostToDevice,
+        (false, true) => hipMemcpyKind::hipMemcpyDeviceToHost,
+        (false, false) => hipMemcpyKind::hipMemcpyDeviceToDevice,
+    };
+    let width = memcpy.WidthInBytes;
+    let height = memcpy.Height;
+    if width == 0 || height == 0 {
+        return Ok(());
+    }
+    let src_base = if is_device(src_type) {
+        memcpy.srcDevice.0 as *const u8
+    } else {
+        memcpy.srcHost as *const u8
+    };
+    let dst_base = if is_device(dst_type) {
+        memcpy.dstDevice.0 as *mut u8
+    } else {
+        memcpy.dstHost as *mut u8
+    };
+    if src_base.is_null() || dst_base.is_null() {
+        return CUresult::ERROR_INVALID_VALUE;
+    }
+    for row in 0..height {
+        let src = src_base.add(
+            memcpy.srcY * memcpy.srcPitch + memcpy.srcXInBytes + row * memcpy.srcPitch,
+        );
+        let dst = dst_base.add(
+            memcpy.dstY * memcpy.dstPitch + memcpy.dstXInBytes + row * memcpy.dstPitch,
+        );
+        hipMemcpyAsync(dst as *mut _, src as *const _, width, kind, stream)?;
+    }
     Ok(())
 }
 

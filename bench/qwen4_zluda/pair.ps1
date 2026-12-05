@@ -20,11 +20,13 @@ switch ($Side) {
         $env:ZLUDA_HIP_PATH = 'D:\Ai_Progs\rocm-sdk'
         $env:ZLUDA_CC = '8.6'
         $env:HIP_VISIBLE_DEVICES = '0'
+        $env:ROCBLAS_TENSILE_LIBPATH = 'F:\rocm\tensile-tuned'
         $env:PATH = "$root\target\release;D:\Ai_Progs\rocm-sdk\bin\rocblas.stock;D:\Ai_Progs\rocm-sdk\bin;$llama\build-cuda\bin;$env:PATH"
         & "$root\target\release\zluda.exe" -- "$llama\build-cuda\bin\llama-bench.exe" @Rest
     }
     'hip' {
         $env:HIP_VISIBLE_DEVICES = '0'
+        $env:ROCBLAS_TENSILE_LIBPATH = 'F:\rocm\tensile-tuned'
         $env:PATH = "D:\Ai_Progs\rocm-sdk\bin\rocblas.stock;D:\Ai_Progs\rocm-sdk\bin;$llama\build-scratch\bin;$env:PATH"
         & "$llama\build-scratch\bin\llama-bench.exe" @Rest
     }

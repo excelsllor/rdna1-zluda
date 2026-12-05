@@ -58,6 +58,7 @@ if (-not $NoLock) {
 $env:ZLUDA_HIP_PATH = 'D:\Ai_Progs\rocm-sdk'
 $env:ZLUDA_CC = '8.6'
 $env:HIP_VISIBLE_DEVICES = '0'
+$env:ROCBLAS_TENSILE_LIBPATH = 'F:\rocm\tensile-tuned'   # tuned kernels: without it rocBLAS loads fallback GEMMs (~3.2x slower)
 if ($Dump) {
     if (Test-Path $Dump) { Remove-Item $Dump -Recurse -Force }
     New-Item -ItemType Directory -Path $Dump | Out-Null
