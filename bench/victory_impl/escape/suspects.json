@@ -1,0 +1,11 @@
+[
+ {
+  "id": "0000",
+  "key": "sha256:bddfeb9a19e91f77a0b2f2c5a7da5ad45c3ff06e94fa005191d30a5ce0558557",
+  "instrs": 73,
+  "bytes": 9720,
+  "score": 10.0,
+  "level": "MED",
+  "detail": "dpp=6(6),exec_mask=3(3),lds=4(1)"
+ }
+]
