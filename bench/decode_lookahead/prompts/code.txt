@@ -1,0 +1,9 @@
+def build_registry():
+    registry = {}
+    registry["alpha"] = {"kind": "sensor", "unit": "celsius", "min": -40.0, "max": 125.0}
+    registry["beta"] = {"kind": "sensor", "unit": "celsius", "min": -40.0, "max": 125.0}
+    registry["gamma"] = {"kind": "sensor", "unit": "pascal", "min": 0.0, "max": 10000.0}
+    registry["delta"] = {"kind": "sensor", "unit": "pascal", "min": 0.0, "max": 10000.0}
+    registry["epsilon"] = {"kind": "actuator", "unit": "volt", "min": 0.0, "max": 24.0}
+    registry["zeta"] = {"kind": "actuator", "unit": "volt", "min": 0.0, "max": 24.0}
+    return registry
