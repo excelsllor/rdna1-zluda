@@ -166,6 +166,56 @@ survived both (driver not wedged this time).
    teardown-краш самого probe связан с п.1 (не влияет на JSON).
 
 
+## 2026-12-01: cuDNN/MIOpen — что реально работает
+
+Проверено на текущей сборке (`bench/cudnn_status.py`,
+`bench/conv.py --quick`, артефакты `bench/results/cudnn_status-20261201-190808.json`,
+`bench/results/conv-20261201-190659.json`). ZLUDA маппит cuDNN на MIOpen
+(`zluda_dnn`); `torch.backends.cudnn.version()` = 91301.
+
+| операция | статус | детали |
+|---|---|---|
+| conv2d NCHW fp32/fp16 forward | **OK** | корректность fp32 max_abs 1.9e-5 vs CPU |
+| conv2d NCHW forward+backward | **OK** | (8,64,56,56,64,3x3) fp16 fwd 0.93 ms / fwd+bwd 3.46 ms; fp32 fwd 0.24 ms / 1.27 ms |
+| conv2d channels_last | OK, но **очень медленно** | fp16 23.2 ms vs 0.93 ms NCHW (25x); fp32 33.7 ms vs 0.24 ms (не использовать) |
+| depthwise / groups conv | OK | finite, корректные значения |
+| convTranspose2d | OK | shape/finite |
+| max_pool2d / avg_pool2d | OK | |
+| BatchNorm2d **fp16** (cuDNN path) | OK | |
+| BatchNorm2d **fp32** (cuDNN path) | **FAIL** | CUDNN_STATUS_NOT_SUPPORTED (MIOpen) |
+| BatchNorm fp32 через native fallback | **OK** | `zluda_ops.cudnn_fallback` (autoload в `zluda_ops.auto`), max_abs 7.2e-7 |
+| LSTM/GRU raw cuDNN | **FAIL** | CUDNN_STATUS_INTERNAL_ERROR (MIOpen kernel: invalid argument) |
+| LSTM/GRU через `rnn_context()` fallback | **OK** | runs на native RNN (медленнее), shape корректны |
+| fp64 conv / Dgemm | **FAIL** | нет fp64 Tensile/rocBLAS GEMM — известное ограничение |
+
+### conv1d / conv_transpose1d (2026-12-01)
+
+PyTorch на ZLUDA прогоняет conv1d через cuDNN->MIOpen (1d разворачивается в
+2d-дескриптор). Проверено `bench/conv1d_status.py`,
+артефакт `bench/results/conv1d_status-20261201-191428.json`:
+
+| кейс | результат |
+|---|---|
+| conv1d fp32 forward, корректность vs CPU | **OK**, max_abs 2.98e-6 |
+| conv1d fp16 forward, корректность (vs fp32-референс) | **OK**, max_abs 7.5e-3 |
+| (1,80,1000) -> 64, k3 | fp32 fwd **0.092 ms** (fwd+bwd 0.467); fp16 fwd 0.133 ms |
+| (8,256,256) -> 256, k3 | fp32 fwd **0.384 ms** (1.518); fp16 fwd 1.060 ms (2.116) |
+| stride=2 (8,256,256) -> 256 | fp32 fwd 0.531 ms (1.142); fp16 1.022 ms (1.551) |
+| depthwise (4,64,4096) k3 | fp32 fwd 0.144 ms (0.539); fp16 0.164 ms (1.712) |
+| conv_transpose1d fp16/fp32 | **OK** |
+| channels_last_1d | не применимо в этом torch (нет `torch.channels_last_1d`); обычный NCHW-путь |
+
+Итог по conv1d: **работает полностью** (forward/backward, stride/dilation,
+groups/depthwise, transpose), fp32 обычно быстрее fp16 на малых/средних длинах —
+та же картина, что у conv2d. Wav2vec/CRNN/MMVC-подобные пайплайны на conv1d
+должны идти без fallback'ов.
+
+Итог: **conv/pool/convT/depthwise работают** (NCHW — быстро; fp16 conv медленнее
+fp32 на этом shape, fp16-выигрыш только на больших batch), **BN ограничен
+fp16-путём**, **RNN только через fallback**. Приложения с channels_last
+(часть SD/ComfyUI путей) запускаются, но теряют порядок величины скорости —
+предпочтителен NCHW.
+
 ## 2026-11-29: torch.linalg после фиксов cublas (apply ref выше)
 
 | операция | статус | примечание |
