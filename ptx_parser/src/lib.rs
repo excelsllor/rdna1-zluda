@@ -4236,6 +4236,24 @@ derive_parser!(
         }
     }
 
+    // Ampere tf32: A is 4 .b32 registers and B is 2, holding ordinary fp32 bit
+    // patterns which the hardware truncates to tf32 (8-bit exponent, 10-bit
+    // mantissa) before multiplying. There is no separate .tf32 PTX register type,
+    // so the operands are declared as f32 here; the shape in MmaDetails is what
+    // selects the (k8) implementation. Used by ggml's F32 mul_mat (mma.cuh:1239).
+    mma.sync.aligned.m16n8k8.alayout.blayout.f32.tf32.tf32.f32 d, a, b, c => {
+        Instruction::Mma {
+            data: MmaDetails {
+                alayout,
+                blayout,
+                shape: MmaShape::M16n8k8,
+                cd_type_scalar: ScalarType::F32,
+                ab_type_scalar: ScalarType::F32,
+            },
+            arguments: MmaArgs { dst: d, src1: a, src2: b, src3: c }
+        }
+    }
+
     // f16 accumulate (Turing HMMA.16816.F16): d is two .b32 registers, four halves
     mma.sync.aligned.m16n8k16.alayout.blayout.f16.f16.f16.f16 d, a, b, c => {
         Instruction::Mma {

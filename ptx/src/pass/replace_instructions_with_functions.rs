@@ -531,6 +531,7 @@ fn run_instruction<'input>(
             let cd_type_name = scalar_to_ptx_name(cd_type_scalar);
             let ab_type_name = scalar_to_ptx_name(ab_type_scalar);
             let dimensions = match shape {
+                ast::MmaShape::M16n8k8 => "m16n8k8",
                 ast::MmaShape::M16n8k16 => "m16n8k16",
                 ast::MmaShape::M16n8k32 => "m16n8k32",
             };

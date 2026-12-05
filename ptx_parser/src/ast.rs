@@ -2909,6 +2909,7 @@ pub struct ReduxSyncData {
 /// the two have different fragment sizes.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum MmaShape {
+    M16n8k8,
     M16n8k16,
     M16n8k32,
 }

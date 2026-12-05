@@ -994,6 +994,22 @@ __device__ int32_t dot_product<int32_t, s8x4>(int32_t initial_value, s8x4 row[8]
     return result;
 }
 
+// tf32 operands are one fp32 value per register (no packing), so each of the 8
+// fragment slots contributes a single product. The hardware truncates both
+// operands to tf32 before multiplying; we multiply full fp32 instead, which is
+// strictly more accurate for the same accumulation order.
+template <>
+__device__ float dot_product<float, float>(float initial_value, float row[8], float column[8])
+{
+    float result = initial_value;
+#pragma unroll
+    for (int i = 0; i < 8; i++)
+    {
+        result = std::fma(row[i], column[i], result);
+    }
+    return result;
+}
+
 template <>
 __device__ float dot_product<float, bf16x2>(float initial_value, bf16x2 row[8], bf16x2 column[8])
 {
@@ -1191,6 +1207,18 @@ extern "C"
             [[clang::always_inline]] return __llvm_zluda_mma_m16n8k32_s32_s8_s8_fs32_optnone(a_reg32, b_reg32, c_reg);
         }
         return std::bit_cast<uint4::Native_vec_>(fallback_mma_sync_aligned<int32_t, s8x4>(a_reg32, b_reg32, std::bit_cast<HIP_vector_base<int32_t, 4>>(c_reg)));
+    }
+
+    // mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32 -- the Ampere tf32 tile
+    // (HMMA.1688.F32.TF32). A is four .b32 registers, B two, C/D four .f32; each
+    // register holds one value, and the fragment slots line up one-to-one with the
+    // k8 halves of the m16n8k16 f16 tile (a0/a2 = rows groupID/groupID+8 for k 0..3,
+    // a1/a3 the same for k 4..7, b0/b1 the two k halves), so the existing
+    // fallback_mma_sync_aligned runs unchanged with T = float and 8 single-value
+    // slots instead of 8 f16x2 pairs.
+    float4::Native_vec_ FUNC(mma_sync_aligned_m16n8k8_row_col_f32_f32_f32_f32)(uint4::Native_vec_ a_reg, uint2::Native_vec_ b_reg, float4::Native_vec_ c_reg)
+    {
+        return fallback_mma_sync_aligned<float, float>(a_reg, b_reg, HIP_vector_base<float, 4>(c_reg.x, c_reg.y, c_reg.z, c_reg.w));
     }
 
     // movmatrix.sync.aligned.m8n8.trans.b16 d, a -- transpose of one 8x8 b16 tile held
