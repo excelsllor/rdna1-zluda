@@ -1,0 +1,5 @@
+pp128: base 835.90 ± 14.6 | cand 760.30 ± 16.7 | ratio 0.910 ± 0.032 | dropped 0/8
+pp192: base 942.16 ± 3.9 | cand 1408.49 ± 24.9 | ratio 1.495 ± 0.027 | dropped 0/8
+pp256: base 956.39 ± 8.0 | cand 1665.16 ± 17.2 | ratio 1.741 ± 0.018 | dropped 0/8
+pp384: base 961.54 ± 3.2 | cand 1628.48 ± 8.5 | ratio 1.694 ± 0.009 | dropped 0/8
+pp512: base 980.85 ± 2.3 | cand 2025.14 ± 27.6 | ratio 2.065 ± 0.030 | dropped 0/8

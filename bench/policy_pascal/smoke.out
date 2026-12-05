@@ -1,0 +1,25 @@
+quiet_gate dry-run -- nothing is executed, only monitoring
+plan: rounds=2 pairs=2 -> 4 pairs / 8 runs (4 base, 4 cand)
+  round 1: base, cand, base, cand
+  round 2: base, cand, base, cand
+  base: D:\Ai_Progs\llama.cpp\build-scratch\bin\llama-bench.exe -m F:\models_llm\tmp_q\gemma-2b-pure-Q3_K.gguf -ngl 99 -fa 0 -p 128,512,2048 -n 0 -r 2
+  cand: D:\Ai_Progs\llama.cpp\build-scratch\bin\llama-bench.exe -m F:\models_llm\tmp_q\gemma-2b-pure-Q3_K.gguf -ngl 99 -fa 0 -p 128,512,2048 -n 0 -r 2
+monitoring 8 samples at 0.25s:
+  foreign_gpu=  8.0%  (total 8.0%, instances 387)  cpu=  9.3%  vram=  1129MB  quiet
+    top GPU users: pid 16084 3.5%, pid 18480 2.7%, pid 17556 1.9%
+  foreign_gpu=  8.0%  (total 8.0%, instances 387)  cpu=  3.3%  vram=  1129MB  quiet
+    top GPU users: pid 16084 3.5%, pid 18480 2.5%, pid 17556 2.0%
+  foreign_gpu=  7.1%  (total 7.1%, instances 387)  cpu=  2.7%  vram=  1129MB  quiet
+    top GPU users: pid 16084 3.2%, pid 18480 2.2%, pid 17556 1.8%
+  foreign_gpu=  7.3%  (total 7.3%, instances 387)  cpu=  4.0%  vram=  1129MB  quiet
+    top GPU users: pid 16084 3.7%, pid 17556 1.9%, pid 18480 1.7%
+  foreign_gpu=  7.4%  (total 7.4%, instances 387)  cpu=  3.9%  vram=  1129MB  quiet
+    top GPU users: pid 16084 3.1%, pid 18480 2.5%, pid 17556 1.8%
+  foreign_gpu=  8.0%  (total 8.0%, instances 387)  cpu= 10.0%  vram=  1129MB  quiet
+    top GPU users: pid 16084 3.4%, pid 18480 2.7%, pid 17556 1.8%
+  foreign_gpu=  8.2%  (total 8.2%, instances 387)  cpu= 13.6%  vram=  1129MB  quiet
+    top GPU users: pid 16084 3.6%, pid 18480 2.7%, pid 17556 1.7%
+  foreign_gpu=  7.8%  (total 7.8%, instances 387)  cpu=  5.7%  vram=  1129MB  quiet
+    top GPU users: pid 16084 3.1%, pid 18480 3.0%, pid 17556 1.7%
+thresholds: foreign_gpu <= 85.0% and cpu <= 95.0% for 5.0s
+quiet window satisfiable now: YES (8/8 samples quiet)

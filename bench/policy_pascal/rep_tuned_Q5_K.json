@@ -1,0 +1,881 @@
+{
+  "schema": "quiet_gate/1",
+  "started_utc": "2026-12-05T16:18:11+00:00",
+  "finished_utc": "2026-12-05T16:19:41+00:00",
+  "dry_run": false,
+  "wall_s": 89.81,
+  "python": "3.11.9",
+  "platform": "Windows-10-10.0.19045-SP0",
+  "config": {
+    "rounds": 2,
+    "pairs": 2,
+    "gpu_max_pct": 85.0,
+    "cpu_max_pct": 95.0,
+    "gpu_max_pct_run": 85.0,
+    "cpu_max_pct_run": 95.0,
+    "window_s": 5.0,
+    "poll_s": 0.25,
+    "wait_timeout_s": 300.0,
+    "max_attempts": 2,
+    "max_bad_frac": 0.1,
+    "spike_mult": 4.0,
+    "run_timeout_s": 1800.0,
+    "tests_filter": [],
+    "seed": 20261201
+  },
+  "sides": [
+    {
+      "tag": "base",
+      "argv": [
+        "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\llama-bench.exe",
+        "-m",
+        "F:\\models_llm\\tmp_q\\gemma-2b-pure-Q5_K.gguf",
+        "-ngl",
+        "99",
+        "-fa",
+        "0",
+        "-p",
+        "128,512,2048",
+        "-n",
+        "0",
+        "-r",
+        "2"
+      ],
+      "env_overrides": {
+        "GGML_CUDA_MMQ_TYPE_OVERRIDE": "Q5_K=mmq",
+        "QUIET_GATE_SIDE": "base"
+      }
+    },
+    {
+      "tag": "cand",
+      "argv": [
+        "D:\\Ai_Progs\\llama.cpp\\build-scratch\\bin\\llama-bench.exe",
+        "-m",
+        "F:\\models_llm\\tmp_q\\gemma-2b-pure-Q5_K.gguf",
+        "-ngl",
+        "99",
+        "-fa",
+        "0",
+        "-p",
+        "128,512,2048",
+        "-n",
+        "0",
+        "-r",
+        "2"
+      ],
+      "env_overrides": {
+        "GGML_CUDA_MMQ_TYPE_OVERRIDE": "Q5_K=cublas",
+        "QUIET_GATE_SIDE": "cand"
+      }
+    }
+  ],
+  "plan": [
+    {
+      "round": 1,
+      "slots": [
+        {
+          "side": "base",
+          "pair": 1
+        },
+        {
+          "side": "cand",
+          "pair": 1
+        },
+        {
+          "side": "base",
+          "pair": 2
+        },
+        {
+          "side": "cand",
+          "pair": 2
+        }
+      ]
+    },
+    {
+      "round": 2,
+      "slots": [
+        {
+          "side": "base",
+          "pair": 1
+        },
+        {
+          "side": "cand",
+          "pair": 1
+        },
+        {
+          "side": "base",
+          "pair": 2
+        },
+        {
+          "side": "cand",
+          "pair": 2
+        }
+      ]
+    }
+  ],
+  "monitor": {
+    "gpu_backend": "none (GPU counters unavailable)",
+    "cpu_backend": "psutil",
+    "gpu_counter": "\\GPU Engine(*)\\Utilization Percentage",
+    "cpu_counter": "\\Processor(_Total)\\% Processor Time",
+    "cpu_count": 16,
+    "notes": [
+      "GPU sample failed: PdhGetFormattedCounterArrayW(fill) 0xC0000BBA"
+    ]
+  },
+  "quiet_waits": [
+    {
+      "round": 1,
+      "attempt": 1,
+      "ok": true,
+      "waited_s": 5.56,
+      "samples": 21,
+      "last": {
+        "foreign_gpu_pct": 6.408,
+        "cpu_pct": 1.2,
+        "foreign_cpu_pct": 1.2,
+        "vram_used_mb": 1139.1
+      },
+      "reason": ""
+    },
+    {
+      "round": 2,
+      "attempt": 1,
+      "ok": true,
+      "waited_s": 5.14,
+      "samples": 21,
+      "last": {
+        "foreign_gpu_pct": null,
+        "cpu_pct": 2.6,
+        "foreign_cpu_pct": 2.233,
+        "vram_used_mb": 1220.1
+      },
+      "reason": ""
+    }
+  ],
+  "rounds": [
+    {
+      "round": 1,
+      "valid": true,
+      "attempts_used": 1,
+      "runs": [
+        {
+          "side": "base",
+          "round": 1,
+          "pair": 1,
+          "attempt": 1,
+          "started_utc": "2026-12-05T16:18:17+00:00",
+          "elapsed_s": 17.47,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp128": {
+              "mean": 828.81,
+              "std": 112.49,
+              "rows": 1
+            },
+            "pp2048": {
+              "mean": 972.37,
+              "std": 6.24,
+              "rows": 1
+            },
+            "pp512": {
+              "mean": 988.62,
+              "std": 28.26,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 67,
+            "mean": 7.682,
+            "max": 25.063,
+            "p95": 13.144,
+            "min": 4.947
+          },
+          "cpu_pct": {
+            "n": 67,
+            "mean": 17.46,
+            "max": 48.7,
+            "p95": 43.8,
+            "min": 2.2
+          },
+          "foreign_cpu_pct": {
+            "n": 67,
+            "mean": 6.461,
+            "max": 14.99,
+            "p95": 13.291,
+            "min": 1.757
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 67,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": " ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp128 |      828.81 ± 112.49 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |       988.62 ± 28.26 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |          pp2048 |        972.37 ± 6.24 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        },
+        {
+          "side": "cand",
+          "round": 1,
+          "pair": 1,
+          "attempt": 1,
+          "started_utc": "2026-12-05T16:18:35+00:00",
+          "elapsed_s": 6.92,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp128": {
+              "mean": 816.26,
+              "std": 156.24,
+              "rows": 1
+            },
+            "pp2048": {
+              "mean": 1969.74,
+              "std": 23.63,
+              "rows": 1
+            },
+            "pp512": {
+              "mean": 2029.75,
+              "std": 133.56,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 28,
+            "mean": 9.73,
+            "max": 31.181,
+            "p95": 18.946,
+            "min": 0.0
+          },
+          "cpu_pct": {
+            "n": 28,
+            "mean": 26.043,
+            "max": 54.0,
+            "p95": 48.3,
+            "min": 0.0
+          },
+          "foreign_cpu_pct": {
+            "n": 28,
+            "mean": 4.532,
+            "max": 12.514,
+            "p95": 10.982,
+            "min": 0.0
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 28,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": " ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp128 |      816.26 ± 156.24 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |     2029.75 ± 133.56 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |          pp2048 |      1969.74 ± 23.63 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        },
+        {
+          "side": "base",
+          "round": 1,
+          "pair": 2,
+          "attempt": 1,
+          "started_utc": "2026-12-05T16:18:42+00:00",
+          "elapsed_s": 10.95,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp128": {
+              "mean": 831.47,
+              "std": 100.56,
+              "rows": 1
+            },
+            "pp2048": {
+              "mean": 968.82,
+              "std": 5.79,
+              "rows": 1
+            },
+            "pp512": {
+              "mean": 984.93,
+              "std": 25.45,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 43,
+            "mean": 8.425,
+            "max": 28.645,
+            "p95": 15.062,
+            "min": 4.021
+          },
+          "cpu_pct": {
+            "n": 43,
+            "mean": 22.074,
+            "max": 50.2,
+            "p95": 47.1,
+            "min": 2.3
+          },
+          "foreign_cpu_pct": {
+            "n": 43,
+            "mean": 7.936,
+            "max": 24.593,
+            "p95": 19.431,
+            "min": 0.096
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 43,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": " ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp128 |      831.47 ± 100.56 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |       984.93 ± 25.45 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |          pp2048 |        968.82 ± 5.79 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        },
+        {
+          "side": "cand",
+          "round": 1,
+          "pair": 2,
+          "attempt": 1,
+          "started_utc": "2026-12-05T16:18:52+00:00",
+          "elapsed_s": 6.97,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp128": {
+              "mean": 800.47,
+              "std": 126.48,
+              "rows": 1
+            },
+            "pp2048": {
+              "mean": 1965.6,
+              "std": 23.22,
+              "rows": 1
+            },
+            "pp512": {
+              "mean": 2019.82,
+              "std": 114.94,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 1,
+            "mean": 3.378,
+            "max": 3.378,
+            "p95": 3.378,
+            "min": 3.378
+          },
+          "cpu_pct": {
+            "n": 28,
+            "mean": 30.389,
+            "max": 52.2,
+            "p95": 50.7,
+            "min": 0.0
+          },
+          "foreign_cpu_pct": {
+            "n": 28,
+            "mean": 10.001,
+            "max": 29.2,
+            "p95": 21.86,
+            "min": 0.0
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 28,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": " ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp128 |      800.47 ± 126.48 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |     2019.82 ± 114.94 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |          pp2048 |      1965.60 ± 23.22 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        }
+      ],
+      "dropped_runs": 0,
+      "load": {
+        "foreign_gpu_pct": {
+          "n": 139,
+          "mean": 8.293,
+          "max": 31.181,
+          "p95": 13.737,
+          "min": 0.0
+        },
+        "cpu_pct": {
+          "n": 166,
+          "mean": 22.284,
+          "max": 54.0,
+          "p95": 48.3,
+          "min": 0.0
+        },
+        "foreign_cpu_pct": {
+          "n": 166,
+          "mean": 7.115,
+          "max": 29.2,
+          "p95": 16.648,
+          "min": 0.0
+        },
+        "samples": 166
+      },
+      "reason": "ok"
+    },
+    {
+      "round": 2,
+      "valid": true,
+      "attempts_used": 1,
+      "runs": [
+        {
+          "side": "base",
+          "round": 2,
+          "pair": 1,
+          "attempt": 1,
+          "started_utc": "2026-12-05T16:19:05+00:00",
+          "elapsed_s": 11.0,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp128": {
+              "mean": 832.94,
+              "std": 103.52,
+              "rows": 1
+            },
+            "pp2048": {
+              "mean": 968.19,
+              "std": 6.86,
+              "rows": 1
+            },
+            "pp512": {
+              "mean": 984.45,
+              "std": 28.0,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 0,
+            "mean": null,
+            "max": null,
+            "p95": null,
+            "min": null
+          },
+          "cpu_pct": {
+            "n": 43,
+            "mean": 21.853,
+            "max": 53.7,
+            "p95": 48.9,
+            "min": 0.0
+          },
+          "foreign_cpu_pct": {
+            "n": 43,
+            "mean": 7.984,
+            "max": 30.852,
+            "p95": 21.935,
+            "min": 0.0
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 43,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": " ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp128 |      832.94 ± 103.52 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |       984.45 ± 28.00 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |          pp2048 |        968.19 ± 6.86 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        },
+        {
+          "side": "cand",
+          "round": 2,
+          "pair": 1,
+          "attempt": 1,
+          "started_utc": "2026-12-05T16:19:16+00:00",
+          "elapsed_s": 7.09,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp128": {
+              "mean": 747.05,
+              "std": 102.7,
+              "rows": 1
+            },
+            "pp2048": {
+              "mean": 1975.11,
+              "std": 27.64,
+              "rows": 1
+            },
+            "pp512": {
+              "mean": 2025.43,
+              "std": 124.25,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 0,
+            "mean": null,
+            "max": null,
+            "p95": null,
+            "min": null
+          },
+          "cpu_pct": {
+            "n": 28,
+            "mean": 32.582,
+            "max": 50.7,
+            "p95": 50.4,
+            "min": 11.7
+          },
+          "foreign_cpu_pct": {
+            "n": 28,
+            "mean": 11.904,
+            "max": 21.326,
+            "p95": 19.152,
+            "min": 5.244
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 28,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": " ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp128 |      747.05 ± 102.70 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |     2025.43 ± 124.25 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |          pp2048 |      1975.11 ± 27.64 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        },
+        {
+          "side": "base",
+          "round": 2,
+          "pair": 2,
+          "attempt": 1,
+          "started_utc": "2026-12-05T16:19:23+00:00",
+          "elapsed_s": 11.0,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp128": {
+              "mean": 827.74,
+              "std": 99.67,
+              "rows": 1
+            },
+            "pp2048": {
+              "mean": 967.04,
+              "std": 7.22,
+              "rows": 1
+            },
+            "pp512": {
+              "mean": 982.15,
+              "std": 27.55,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 0,
+            "mean": null,
+            "max": null,
+            "p95": null,
+            "min": null
+          },
+          "cpu_pct": {
+            "n": 43,
+            "mean": 21.558,
+            "max": 55.4,
+            "p95": 44.9,
+            "min": 2.9
+          },
+          "foreign_cpu_pct": {
+            "n": 43,
+            "mean": 7.418,
+            "max": 18.827,
+            "p95": 15.466,
+            "min": 1.041
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 43,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": " ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp128 |       827.74 ± 99.67 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |       982.15 ± 27.55 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |          pp2048 |        967.04 ± 7.22 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        },
+        {
+          "side": "cand",
+          "round": 2,
+          "pair": 2,
+          "attempt": 1,
+          "started_utc": "2026-12-05T16:19:34+00:00",
+          "elapsed_s": 6.94,
+          "returncode": 0,
+          "valid": true,
+          "accepted": true,
+          "reason": "ok",
+          "records": {
+            "pp128": {
+              "mean": 780.67,
+              "std": 94.95,
+              "rows": 1
+            },
+            "pp2048": {
+              "mean": 1972.91,
+              "std": 28.0,
+              "rows": 1
+            },
+            "pp512": {
+              "mean": 2006.45,
+              "std": 129.49,
+              "rows": 1
+            }
+          },
+          "foreign_gpu_pct": {
+            "n": 0,
+            "mean": null,
+            "max": null,
+            "p95": null,
+            "min": null
+          },
+          "cpu_pct": {
+            "n": 28,
+            "mean": 29.775,
+            "max": 54.6,
+            "p95": 54.0,
+            "min": 7.7
+          },
+          "foreign_cpu_pct": {
+            "n": 28,
+            "mean": 8.904,
+            "max": 31.396,
+            "p95": 19.592,
+            "min": 1.456
+          },
+          "bad_frac": 0.0,
+          "bad_samples": 0,
+          "samples": 28,
+          "thermal_zone_raw": [
+            290.0
+          ],
+          "stdout_truncated": false,
+          "stdout_tail": " ---------: | ---------: | ---------- | --: | --: | --------------: | -------------------: |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp128 |       780.67 ± 94.95 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |           pp512 |     2006.45 ± 129.49 |\r\n| gemma 2B Q5_K - Medium         |   1.60 GiB |     2.51 B | ROCm       |  99 |   0 |          pp2048 |      1972.91 ± 28.00 |\r\n\r\nbuild: 5a09582 (1)\r\n"
+        }
+      ],
+      "dropped_runs": 0,
+      "load": {
+        "foreign_gpu_pct": {
+          "n": 0,
+          "mean": null,
+          "max": null,
+          "p95": null,
+          "min": null
+        },
+        "cpu_pct": {
+          "n": 142,
+          "mean": 25.442,
+          "max": 55.4,
+          "p95": 49.3,
+          "min": 0.0
+        },
+        "foreign_cpu_pct": {
+          "n": 142,
+          "mean": 8.767,
+          "max": 31.396,
+          "p95": 19.152,
+          "min": 0.0
+        },
+        "samples": 142
+      },
+      "reason": "ok"
+    }
+  ],
+  "results": {
+    "pp128": {
+      "n_pairs": 4,
+      "base": {
+        "n": 4,
+        "median": 830.14,
+        "sd": 2.3873,
+        "ci95": [
+          827.74,
+          832.94
+        ],
+        "min": 827.74,
+        "max": 832.94,
+        "values": [
+          828.81,
+          831.47,
+          832.94,
+          827.74
+        ]
+      },
+      "cand": {
+        "n": 4,
+        "median": 790.57,
+        "sd": 29.8357,
+        "ci95": [
+          747.05,
+          816.26
+        ],
+        "min": 747.05,
+        "max": 816.26,
+        "values": [
+          816.26,
+          800.47,
+          747.05,
+          780.67
+        ]
+      },
+      "ratio": {
+        "value": 0.95233,
+        "ci95": [
+          0.89688,
+          0.98486
+        ],
+        "percent_change": -4.767,
+        "pair_ratio_median": 0.95293,
+        "pair_ratios": [
+          0.98486,
+          0.96272,
+          0.89688,
+          0.94313
+        ],
+        "n_pairs": 4
+      },
+      "test": "pp128",
+      "unpaired": 0,
+      "n_rounds": 2,
+      "dropped_runs": 0,
+      "attempts": 8
+    },
+    "pp2048": {
+      "n_pairs": 4,
+      "base": {
+        "n": 4,
+        "median": 968.505,
+        "sd": 2.298,
+        "ci95": [
+          967.04,
+          972.37
+        ],
+        "min": 967.04,
+        "max": 972.37,
+        "values": [
+          972.37,
+          968.82,
+          968.19,
+          967.04
+        ]
+      },
+      "cand": {
+        "n": 4,
+        "median": 1971.325,
+        "sd": 4.1306,
+        "ci95": [
+          1965.6,
+          1975.11
+        ],
+        "min": 1965.6,
+        "max": 1975.11,
+        "values": [
+          1969.74,
+          1965.6,
+          1975.11,
+          1972.91
+        ]
+      },
+      "ratio": {
+        "value": 2.03543,
+        "ci95": [
+          2.02571,
+          2.04015
+        ],
+        "percent_change": 103.543,
+        "pair_ratio_median": 2.03443,
+        "pair_ratios": [
+          2.02571,
+          2.02886,
+          2.04,
+          2.04015
+        ],
+        "n_pairs": 4
+      },
+      "test": "pp2048",
+      "unpaired": 0,
+      "n_rounds": 2,
+      "dropped_runs": 0,
+      "attempts": 8
+    },
+    "pp512": {
+      "n_pairs": 4,
+      "base": {
+        "n": 4,
+        "median": 984.69,
+        "sd": 2.6788,
+        "ci95": [
+          982.15,
+          988.62
+        ],
+        "min": 982.15,
+        "max": 988.62,
+        "values": [
+          988.62,
+          984.93,
+          984.45,
+          982.15
+        ]
+      },
+      "cand": {
+        "n": 4,
+        "median": 2022.625,
+        "sd": 10.1268,
+        "ci95": [
+          2006.45,
+          2029.75
+        ],
+        "min": 2006.45,
+        "max": 2029.75,
+        "values": [
+          2029.75,
+          2019.82,
+          2025.43,
+          2006.45
+        ]
+      },
+      "ratio": {
+        "value": 2.05407,
+        "ci95": [
+          2.04292,
+          2.05742
+        ],
+        "percent_change": 105.407,
+        "pair_ratio_median": 2.05192,
+        "pair_ratios": [
+          2.05311,
+          2.05072,
+          2.05742,
+          2.04292
+        ],
+        "n_pairs": 4
+      },
+      "test": "pp512",
+      "unpaired": 0,
+      "n_rounds": 2,
+      "dropped_runs": 0,
+      "attempts": 8
+    }
+  },
+  "totals": {
+    "attempts": 8,
+    "dropped_runs": 0,
+    "invalid_runs": 0,
+    "valid_rounds": 2,
+    "invalid_rounds": 0,
+    "waited_s": 10.703000000008615
+  },
+  "aborted": null,
+  "limitations": [
+    "the gate sees load, not its effect: thermal drift between quiet windows is invisible",
+    "foreign_gpu_pct sums engine instances of all adapters and engine types, so it can exceed 100%",
+    "GPU counters are WDDM-level; some driver work is booked to pid 4 (System)",
+    "run-level validity is a threshold test, not a statistical one",
+    "a run shorter than poll_s gets only 1-2 load samples",
+    "llama-bench fresh process each run: load-order effects are not modelled"
+  ]
+}

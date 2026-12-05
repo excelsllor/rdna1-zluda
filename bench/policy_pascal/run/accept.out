@@ -1,0 +1,143 @@
+Q4_K_T acceptance -- CPU only, no GPU
+  numpy 2.4.6   python 3.11.9
+  kernel  D:\Ai_Progs\Zluda\q4kt\kernel\mmvq-q4kt.cu
+  model   D:\models_llm\gemma-2b-it\gemma-2b-it.Q4_K_M.gguf
+  packed  D:\models_llm\gemma-2b-it\gemma-2b-it.Q4_K_M.gguf.T-all.gguf
+  ref     D:\Ai_Progs\Zluda\bench\q4kt_accept\q4kt_ref.py
+
+== A. layout: independent packer, semantic values, real tensors ==
+  A1.1 [PASS] random 1x1         N=    1 nkb=1      144 B  sha_in=ecefbde43bffb439 sha_T=fac9b4ade47ac026 byte-identical
+  A1.2 [PASS] random 1x8         N=    1 nkb=8     1152 B  sha_in=8a95514d8d2536a3 sha_T=33da6e2c42da02c6 byte-identical
+  A1.3 [PASS] random 3x1         N=    3 nkb=1      432 B  sha_in=1e07b2371a759097 sha_T=df967de6c7bdde0c byte-identical
+  A1.4 [PASS] random 17x2        N=   17 nkb=2     4896 B  sha_in=6feafdf1621db7b2 sha_T=4195dc87ea0b1c7d byte-identical
+  A1.5 [PASS] random 64x4        N=   64 nkb=4    36864 B  sha_in=17c90657ba26069f sha_T=ebd44a14b81df2e9 byte-identical
+  A1.6 [PASS] random 129x3       N=  129 nkb=3    55728 B  sha_in=35cae9b1c5609648 sha_T=7f24b2ea310d07ad byte-identical
+  A1.7 [PASS] random 2048x2      N= 2048 nkb=2   589824 B  sha_in=e08d284c3b030a71 sha_T=2203450c09676e33 byte-identical
+  A1.8 [PASS] nibbles all 0      N=    5 nkb=2     1440 B  sha_in=3e68f680e9451f36 sha_T=3c42c57118ccf35d byte-identical
+  A1.9 [PASS] nibbles all 15     N=    5 nkb=2     1440 B  sha_in=90f14ea93d075ec7 sha_T=15d322d77e8255d8 byte-identical
+  A1.10 [PASS] sc=0 m=0           N=    5 nkb=2     1440 B  sha_in=1606ab7b8fb98a77 sha_T=cc83a0184105ad5e byte-identical
+  A1.11 [PASS] sc=63 m=63         N=    5 nkb=2     1440 B  sha_in=e0c538180deb3080 sha_T=5cf016227ebe32d8 byte-identical
+  A1.12 [PASS] d=0 dmin=0         N=    5 nkb=2     1440 B  sha_in=c3ee0a01a7a01a49 sha_T=0d898cf1618e9316 byte-identical
+  A1.13 [PASS] fp16 subnormal d   N=    5 nkb=2     1440 B  sha_in=880f047de9f53aa7 sha_T=b0501be3497d94cd byte-identical
+  A1.all [PASS] 13 payloads round-trip byte for byte
+  A2.1 [PASS] random         N=7 nkb=3: 5376 values, nib/meta equal=True, max|dW|=0.0e+00
+  A2.2 [PASS] nibble 0/15 mix N=4 nkb=2: 2048 values, nib/meta equal=True, max|dW|=0.0e+00
+  A2.3 [PASS] sc/m edges     N=4 nkb=2: 2048 values, nib/meta equal=True, max|dW|=0.0e+00
+  A2.all [PASS] 9472 values decoded through both formulas, max|dW|=0.0e+00
+  A3 [PASS] pack_ref/unpack_ref == q4kt_pack.pack_tensor/unpack_tensor (17x2:ok, 64x4:ok, 5x2:ok, 3x1:ok)
+  A4.0 [PASS] gemma-2b Q4_K_M: 109 Q4_K tensors, 18 Q6_K, 37 F32 (Q6_K ones are skipped on purpose)
+  A4.1 [PASS] blk.0.attn_q.weight        N=  2048 K= 2048    2.36 MB  sha=ef0678fac66ae4ad -> 0d5eabc679c33175  on-disk T payload == pack_ref
+  A4.2 [PASS] blk.0.attn_k.weight        N=   256 K= 2048    0.29 MB  sha=424341bad0f1c3bd -> ad3c2d2178653f54  on-disk T payload == pack_ref
+  A4.3 [PASS] blk.0.attn_output.weight   N=  2048 K= 2048    2.36 MB  sha=977eb4c04e372262 -> 3ceaf1de4c337f0f  on-disk T payload == pack_ref
+  A4.4 [PASS] blk.0.ffn_gate.weight      N= 16384 K= 2048   18.87 MB  sha=05424c1e99354658 -> 20d6256caddda839  on-disk T payload == pack_ref
+  A4.5 [PASS] blk.0.ffn_up.weight        N= 16384 K= 2048   18.87 MB  sha=a3fed7a17ff36f6a -> 53818590d03e66af  on-disk T payload == pack_ref
+  A4.all [PASS] real Q4_K tensors: values, pack_ref and the shipped .T file agree
+  A5 [PASS] skipped (--full-file runs the whole-file reverse repack)
+  -- 27/27 PASS  (2.28 s)
+
+== B. math: deferred dequant, fp32/fp16 error, shared S, one-hot, q8_1 ==
+  B1 [PASS] decode_logical == decode_packed: 3840 values, max|d|=0.0e+00
+  B2 [PASS] y = sum_s(a_s*A_s + b_s*S_s) == W*x in float64: rel_fro=1.60e-16, max|d|=1.4e-14 (reordering only)
+  B3 [PASS] fp32 accumulator, exact activations: rel_fro=1.38e-07, max|d|=1.1e-05
+  B4 [PASS] kernel path (fp16 x, fp32 acc): rel_fro=1.83e-04; fp16-x price alone=1.76e-04
+  B5 [PASS] S_s shared by all rows vs recomputed per row: bit-identical (20 values, max|d|=0.0e+00)
+  B5b [PASS] S has 24 entries = nkb*8, one per 32-value sub-block (independent of nrows=5)
+  B6 [PASS] one-hot over 512 k positions x 5 rows: 0 mismatches, max|d|=0.0e+00 (deferred formula is exact)
+  B7 [PASS] GEMV y=a*sum(q4*q8)-dmin*m*ds.y: vs exact q8 dots rel=1.34e-07; with ds stored as fp16 rel=7.05e-06 (the q8_1 ds is half2)
+  B8 [PASS] GEMV one-hot over 256 k of block 0: max|y - W*xhat|=1.3e-07 (k=194); q8_1 reconstruction deviates from W by 1.7e-07 (expected, not an error)
+  B9 [PASS] get_rows index model: 2048 values, max|d|=0.0e+00; swapping the low/high plane rule would address k=68 instead of 100
+  -- 10/10 PASS  (2.64 s)
+
+== C. geometry: split-K slices, ncols not a multiple of T, nrows tail, K edges ==
+  C1 [PASS] ksplit formula over nkb=1..512 x ks=1..8: 0 bad coverage, 0 empty slices
+  C1b [PASS] the old formula (ks kept as requested) would launch 156 empty slices, e.g. nkb=1 ks=2 -> kb_per_split=1, slice 1 starts at 1 >= nkb
+  C2 [PASS] ksplit 2..8 vs 1 (nkb=8): worst rel_fro=2.37e-07 at ks=8, fp32 rounding only
+  C2b [PASS] split-K result stays within the kernel's fp16-x error: rel_fro=3.13e-04
+  C3 [PASS] ncols in 1,3,5,17,1000 x T in 2,4,8,16: every j<ncols appears once, nchunks=ceil(ncols/T) (0 bad)
+  C4 [PASS] ncols=5, T=8: 320 activations read, all with j<ncols; 192 tail slots zeroed => 3 garbage tokens cannot leak (valid columns bit-identical=True); counts exact for ncols 1/3/5/17/1000 x T 2/8/16
+  C5 [PASS] nrows in 1,7,31,32,33,127,128,129,255,257,2048 x R=1,2: every row written exactly once, inactive lanes clamp to nrows-1 (never written) (0 bad)
+  C6.1 [PASS] K=  256 nkb= 1: identity rel=1.1e-16, fp32 rel=1.07e-07, ks(<=8)=1 slices fit
+  C6.2 [PASS] K=16384 nkb=64: identity rel=7.8e-16, fp32 rel=4.79e-07, ks(<=8)=8 slices fit
+  -- 9/9 PASS  (0.40 s)
+
+== D. MoE (MUL_MAT_ID): 3D packing, expert selection, -1, broadcast, dst layout ==
+  D1.1 [PASS] E=1 N= 64 nkb=2: 3D round-trip ok, per-expert 2D pack ok, stride=18432 B
+  D1.2 [PASS] E=2 N= 64 nkb=2: 3D round-trip ok, per-expert 2D pack ok, stride=18432 B
+  D1.3 [PASS] E=3 N= 17 nkb=1: 3D round-trip ok, per-expert 2D pack ok, stride=2448 B
+  D1.4 [PASS] E=8 N=128 nkb=4: 3D round-trip ok, per-expert 2D pack ok, stride=73728 B
+  D1.5 [PASS] E=2 N=  1 nkb=2: 3D round-trip ok, per-expert 2D pack ok, stride=288 B
+  D1.all [PASS] 3D [K,N,E] payload repacks byte for byte per expert
+  D2 [PASS] expert stride 18432 B = N*nkb*144 = nb[2]; each expert decodes from [e*stride, (e+1)*stride) (8 experts, 0.15 MB)
+  D3.1 [PASS] tokens= 1 slots=8 ne11=1 dup=0 skip=0: per-slot == W[id]@x[:,slot], -1 -> zeros
+  D3.2 [PASS] tokens= 1 slots=4 ne11=1 dup=1 skip=1: per-slot == W[id]@x[:,slot], -1 -> zeros
+  D3.3 [PASS] tokens= 3 slots=4 ne11=1 dup=1 skip=1: per-slot == W[id]@x[:,slot], -1 -> zeros
+  D3.4 [PASS] tokens= 5 slots=4 ne11=2 dup=0 skip=1: per-slot == W[id]@x[:,slot], -1 -> zeros
+  D3.5 [PASS] tokens=16 slots=8 ne11=1 dup=1 skip=1: per-slot == W[id]@x[:,slot], -1 -> zeros
+  D3.6 [PASS] tokens= 2 slots=4 ne11=4 dup=0 skip=1: per-slot == W[id]@x[:,slot], -1 -> zeros
+  D3.all [PASS] 6 MUL_MAT_ID shapes match the ggml contract
+  D4.1 [PASS] tokens= 1 slots=8 ne11=1: kernel model == contract, max|d|=0.0e+00
+  D4.2 [PASS] tokens= 1 slots=4 ne11=1: kernel model == contract, max|d|=0.0e+00
+  D4.3 [PASS] tokens= 3 slots=4 ne11=1: kernel model == contract, max|d|=0.0e+00
+  D4.4 [PASS] tokens= 5 slots=4 ne11=2: kernel model == contract, max|d|=0.0e+00
+  D4.5 [PASS] tokens=16 slots=8 ne11=1: kernel model == contract, max|d|=0.0e+00
+  D4.6 [PASS] tokens= 2 slots=4 ne11=4: kernel model == contract, max|d|=0.0e+00
+  D4.all [PASS] expert-slice read path equals the contract exactly, max|d|=0.0e+00
+  D5 [PASS] flat dst c=it*n_eu+iex maps exactly onto [N, n_eu, n_tokens] (nb1/nb2 strides)
+  D6 [PASS] ids_s1=7 with 3 padding columns: routing identical to the compact ids
+  D7 [PASS] ne11=1 (real MoE case): slot-broadcast and expert-id-broadcast agree; they diverge by 1.1e+02 for ne11=2 (upstream ggml-cpu uses id%%ne11, ggml-cuda uses iex%%ne11)
+  D8.1 [PASS] real MoE tensor blk.0.ffn_gate_exps.weight [K=2048,N=512,E=256] type=12: experts [0, 1, 17], 1.77 MB, round-trip=ok, values max|d|=0.0e+00
+  D8.2 [PASS] MUL_MAT_ID on real experts: tokens=2 slots=4, -1 present, kernel model == contract max|d|=0.0e+00, skipped slots exactly zero=True
+  -- 26/26 PASS  (0.77 s)
+
+== V. math on real tensors from the GGUF ==
+  V.1 [PASS] blk.0.attn_q.weight    K=2048        rows= 64 cols=3: identity=6.2e-16, fp32 acc=3.23e-07, kernel fp16x=4.35e-04, gemv(q8 exact ds)=2.92e-07, gemv(fp16 ds)=1.05e-03
+  V.2 [PASS] blk.0.ffn_gate.weight  K=2048,N=16384 rows= 64 cols=3: identity=3.5e-16, fp32 acc=3.71e-07, kernel fp16x=4.73e-04, gemv(q8 exact ds)=2.90e-07, gemv(fp16 ds)=3.58e-04
+  V.3 [PASS] token_embd.weight      K=2048,N=256000 rows= 32 cols=2: identity=2.6e-16, fp32 acc=3.02e-07, kernel fp16x=3.26e-04, gemv(q8 exact ds)=7.78e-07, gemv(fp16 ds)=1.29e-04
+  V.4 [PASS] one-hot on real weights (4 rows x 256 k of block 0): max|y-W|=0.0e+00 (exact)
+  -- 4/4 PASS  (2.29 s)
+
+== F. CPU model vs y.bin recorded by the real kernels (no GPU) ==
+  F.mv [PASS] mv  K= 2048 N=  2048 M=16: CPU model vs GPU y.bin rel_fro=1.81e-07 (tol 2e-06), max|d|=9.5e-07; fp64 x32 vs GPU=5.3e-04 = the fp16-x price
+  F.fd [PASS] fd  K=16384 N=  2048 M=16: CPU model vs GPU y.bin rel_fro=4.43e-07 (tol 2e-06), max|d|=3.1e-06; fp64 x32 vs GPU=6.2e-04 = the fp16-x price
+  F.ff [PASS] ff  K= 2048 N= 16384 M=16: CPU model vs GPU y.bin rel_fro=1.61e-07 (tol 2e-06), max|d|=3.6e-07; fp64 x32 vs GPU=3.8e-04 = the fp16-x price
+  -- 3/3 PASS  (4.70 s)
+
+== S. source invariants of the kernel and the packer ==
+  S1 [PASS] empty-split fix present twice (GEMV + MMV launchers): 2 match(es), need >= 2
+  S2 [PASS] split-K slice bound clamps at nkb: 2 match(es), need >= 2
+  S3 [PASS] kernels return early on an empty slice (kb0 >= nkb): 2 match(es), need >= 2
+  S4 [PASS] row bound guard (row >= nrows) in GEMV and MMV: 5 match(es), need >= 3
+  S5 [PASS] inactive lanes clamp their row instead of reading out of bounds: 1 match(es), need >= 1
+  S6 [PASS] LDS fill zeroes tokens past ncols (no garbage activations): 1 match(es), need >= 1
+  S7 [PASS] stores are guarded by j < ncols: 2 match(es), need >= 2
+  S8 [PASS] the GGML min term of a 32-value sub-block is subtracted once (g even): 1 match(es), need >= 1
+  S9 [PASS] meta plane offset 8*nkb*nrows*16: 4 match(es), need >= 4
+  S10 [PASS] transposed qs read ((kb*8 + g) * nrows + row): 2 match(es), need >= 2
+  S11 [PASS] GEMV partials/reduce agree on (split, col, row): 1 match(es), need >= 1
+  S12 [PASS] MMV partials use ncols_pad in both kernel and reduce: 1 match(es), need >= 1
+  S13 [PASS] MMV store goes to ncols_pad and reduce sums ks slices: 1 match(es), need >= 1
+  S14 [PASS] 2D GEMV disables split-K for many columns: 1 match(es), need >= 1
+  S15 [PASS] packer: qs plane then meta plane, unpack reads meta at offset=qs_sz; --max-dims drops >2D (3D MoE) tensors
+  S16 [PASS] packer qs page is [kb][g][row][16] and meta is [kb][row][16] (row fastest inside a 16-byte page)
+  S17 [PASS] MoE kernel: activation column is it*ne11 + iex % ne11: 4 match(es), need >= 1
+  S18 [PASS] MoE kernel: expert from ids with ids_s1 stride: 2 match(es), need >= 1
+  S19 [PASS] MoE kernel: id -1 writes zeros and skips the dot: 2 match(es), need >= 1
+  S20 [PASS] MoE kernel: expert base offset e*expert_u4 for qs and meta: 2 match(es), need >= 1
+  S21 [PASS] MoE launcher re-derives ks (no empty slices): 3 match(es), need >= 1
+  S22 [PASS] MoE launcher requires the broadcast precondition: 1 match(es), need >= 1
+  S23 [PASS] MoE default documented as MMV (GGML_Q4KT_MOE_MMV=0 -> GEMV), stale 'GEMV is the default' claim absent=True
+  S24 [PASS] MoE launcher implements it: use_mmv = e && atoi(e)==0 ? 0 : 1 (unset -> MMV)
+  -- 24/24 PASS  (0.11 s)
+
+== M. mutation tests: seeded bugs must be caught ==
+  M1 [PASS] row order reversed inside a granule page -> A1/A2 catch it
+  M2 [PASS] low/high nibble planes swapped -> B1 catches it
+  M3 [PASS] double-counting the min term adds up to 2.86e+00 -> B2 catches it
+  M4 [PASS] nkb=10 ks=6: slices [5] start past nkb -> C1 catches it
+  M5 [PASS] without the j<ncols fill guard 192 reads would address tokens past ncols (OOB global reads) -> C4/S6 catch it
+  M6 [PASS] 223 inactive lanes would read row >= nrows without the clamp -> C5 catches it
+  M7 [PASS] transposed dst slot order differs -> D5 catches it
+  -- 7/7 PASS  (0.00 s)
+
+== result: 110/110 PASS, 0 FAIL (13.26 s) ==
+  VERDICT: PASS | exit 0

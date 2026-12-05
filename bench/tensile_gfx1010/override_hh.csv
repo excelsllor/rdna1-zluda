@@ -1,0 +1,3 @@
+transA,transB,M,N,batch,K,alpha,beta,lda,ldb,ldc,stride_a,stride_b,stride_c,a_type,b_type,compute_type,solution_index
+T,N,512,2048,1,2048,1,0,2048,2048,512,0,0,0,f16_r,f16_r,f16_r,1077939067
+T,N,512,8192,1,2048,1,0,2048,2048,512,0,0,0,f16_r,f16_r,f16_r,1077939050

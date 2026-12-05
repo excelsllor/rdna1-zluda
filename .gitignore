@@ -176,3 +176,6 @@ bench/*/_bc_cmp/
 bench/*/*.ll
 bench/*/_new*.ll
 bench/*/_old*.ll
+bench/tensile_gfx1010/libs/
+bench/*/libs/
+bench/*/scratch/
