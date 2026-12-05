@@ -37,9 +37,18 @@
 |---|---|---|---|
 | `decode-bw` | почему MMV выжимает 51 % полосы (213 из 421 ГБ/с); проверял swizzle строк против partition camping, загрузки в полёте, бюджет VGPR | `bench/decode_bw/` | зонд «40 потоков читают разнесённые участки» → если полоса падает вдвое, причина найдена; затем swizzle в `mmvq.cu` и `mmvq-q4kt.cu` |
 | `decode-lookahead` | самоспекулятивное декодирование без драфт-модели (`llama-lookahead.exe`, `llama-lookup.exe`); дошёл до `lookahead_w8_n5_g8` на прозе | `bench/decode_lookahead/` | добить сетку `w/n/g`, проверить посимвольное совпадение, решить про lookup на повторяющемся тексте |
-| `qwen4-zluda` | `cuMemcpy2DAsync_v2` (~15 строк) — последнее, что отделяет Qwen4 от ZLUDA | `bench/qwen4_zluda/` | проверить, откатил ли он непроверенную правку; затем реализация, оракул 17/17, Qwen4 до чисел |
+| `qwen4-zluda` | `cuMemcpy2DAsync_v2` — **сделано и проверено** (strided-тест `CPY2D PASS`, оракул 17/17 и `--defect` exit 2, DLL 21:11:05 прошёл оба гейта) | `bench/qwen4_zluda/` | **одна строка + два прогона**: `$env:HIP_PATH = 'D:\Ai_Progs\rocm-sdk'` (рядом с `ZLUDA_HIP_PATH` в `run_zluda.ps1`/`pair.ps1`), затем Qwen4 `-ncmoe 40 -p 8 -n 4`, и если появится строка тайминга — парный `pair.ps1 -p 512 -n 128` |
 
 **Важно:** `build-decode` у `decode-bw` собран отдельно и `build-scratch` не ломал.
+
+### Что выяснилось про Qwen4 под ZLUDA на самом финише
+
+- `-ncmoe 30` **по-прежнему висит** (0 % CPU через 183 с, WS заморожен на 5716 МиБ, TDR в журнале нет,
+  до копии не доходит) — это отдельная довчерашняя проблема: 5277 МиБ модельного буфера против
+  2009 МиБ при `-ncmoe 40`.
+- Следующий блокер — **не ZLUDA, а раннер**: `rocblas.dll could not be found` в `cublasCreate_v2`,
+  потому что `zluda_blas` ищет его через `HIP_PATH\bin`, а скрипт ставил только `ZLUDA_HIP_PATH`
+  (штатный `run-zluda.cmd` для этого и делает `HIP_PATH=%ZLUDA_HIP_PATH%`). Одна переменная.
 
 ---
 
