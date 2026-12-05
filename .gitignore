@@ -143,3 +143,5 @@ bench/mmq_icache/*.log
 bench/mmq_icache/measure/*.log
 bench/mmq_icache/measure/gate*.json
 bench/mmq_icache/measure/*.txt
+bench/victory_study/repo/
+bench/lyra_study/repo/
