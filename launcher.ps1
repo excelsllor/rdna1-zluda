@@ -12,6 +12,7 @@ Add-Type -AssemblyName System.Drawing
 $script:proc = $null
 $script:modelMap = @{}
 $script:port = 8080
+$script:logQueue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
 
 $runtimes = @(
     @{ Name='HIP (gfx1010) - build-scratch'; Exe='D:\Ai_Progs\llama.cpp\build-scratch\srv-msvc\llama-server.exe';
@@ -40,13 +41,22 @@ $presets = @(
 )
 
 function Get-Models {
-    $list = @()
-    foreach ($root in @('D:\models_llm','F:\models_llm')) {
+    # One entry per model file: shards beyond the first, the MTP sidecar and mmproj files are not
+    # loadable models, and a model present on both D: and F: is listed once -- F: is the SSD
+    # (430 MB/s) while D: is the old HDD (~40 MB/s), so F: wins.
+    $byName = @{}
+    foreach ($root in @('F:\models_llm', 'D:\models_llm')) {
         if (-not (Test-Path $root)) { continue }
-        $list += Get-ChildItem $root -Recurse -Filter '*.gguf' -ErrorAction SilentlyContinue |
-                 Where-Object { $_.Name -notmatch '-\d{5}-of-\d{5}' -or $_.Name -match '00001-of' }
+        Get-ChildItem $root -Recurse -Filter '*.gguf' -ErrorAction SilentlyContinue | ForEach-Object {
+            if ($_.Name -match '-\d{5}-of-\d{5}') {
+                if ($_.Name -notmatch '00001-of') { return }        # later shard
+            }
+            if ($_.Name -match '^(mtp-|mmproj)') { return }          # sidecars, not models
+            if ($_.Name -match 'mmproj') { return }
+            if (-not $byName.ContainsKey($_.Name)) { $byName[$_.Name] = $_ }
+        }
     }
-    return $list | Sort-Object Name
+    return $byName.Values | Sort-Object Name
 }
 
 $form = New-Object System.Windows.Forms.Form
@@ -54,6 +64,11 @@ $form.Text = 'llama.cpp launcher - RX 5700 XT (gfx1010)'
 $form.Size = New-Object System.Drawing.Size(1000, 780)
 $form.StartPosition = 'CenterScreen'
 $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
+
+$script:logTimer = New-Object System.Windows.Forms.Timer
+$script:logTimer.Interval = 200
+$script:logTimer.add_Tick({ Drain-Log })
+$script:logTimer.Start()
 
 function Add-Label($text, $x, $y, $w = 80) {
     $l = New-Object System.Windows.Forms.Label
@@ -152,9 +167,25 @@ $txtLog.ForeColor = [System.Drawing.Color]::Gainsboro
 $form.Controls.Add($txtLog)
 
 function Log($s) {
-    $txtLog.AppendText(('{0}  {1}' -f (Get-Date -Format 'HH:mm:ss'), $s) + "`r`n")
-    $txtLog.SelectionStart = $txtLog.Text.Length
-    $txtLog.ScrollToCaret()
+    # Called from the UI thread and from the server's output callbacks, which run on thread-pool
+    # threads. Touching a control off the UI thread throws and takes the window down -- which is
+    # exactly how the first version died the moment the server printed anything. So this only
+    # enqueues; a timer on the UI thread drains the queue.
+    if ($null -eq $script:logQueue) { return }
+    $script:logQueue.Enqueue(('{0}  {1}' -f (Get-Date -Format 'HH:mm:ss'), $s))
+}
+
+function Drain-Log {
+    if ($null -eq $script:logQueue) { return }
+    $sb = New-Object System.Text.StringBuilder
+    $item = [string]::Empty
+    $n = 0
+    while ($n -lt 200 -and $script:logQueue.TryDequeue([ref]$item)) { [void]$sb.AppendLine($item); $n++ }
+    if ($sb.Length -gt 0) {
+        $txtLog.AppendText($sb.ToString())
+        $txtLog.SelectionStart = $txtLog.Text.Length
+        $txtLog.ScrollToCaret()
+    }
 }
 
 function RefreshModels {
@@ -237,7 +268,7 @@ function StartServer {
     Log ('args : ' + ($argv -join ' '))
     try {
         $script:proc = [System.Diagnostics.Process]::Start($psi)
-        $onOut = { param($s, $e) if ($e.Data) { $txtLog.AppendText($e.Data + "`r`n"); $txtLog.SelectionStart = $txtLog.Text.Length; $txtLog.ScrollToCaret() } }
+        $onOut = { param($s, $e) if ($e.Data) { Log $e.Data } }
         $script:proc.add_OutputDataReceived($onOut)
         $script:proc.add_ErrorDataReceived($onOut)
         $script:proc.BeginOutputReadLine()
@@ -260,20 +291,42 @@ function StopServer {
     $btnStart.Enabled = $true
 }
 
-$cbRuntime.add_SelectedIndexChanged({ RuntimeInfo })
-$cbPreset.add_SelectedIndexChanged({ ApplyPreset })
-$btnRescan.add_Click({ RefreshModels })
-$btnStart.add_Click({ StartServer })
-$btnStop.add_Click({ StopServer })
-$btnChat.add_Click({ Start-Process ('http://127.0.0.1:' + $script:port + '/') })
+$cbRuntime.add_SelectedIndexChanged({ try { RuntimeInfo } catch { Log ('EXCEPTION in runtime change: ' + $_.Exception.Message) } })
+$cbPreset.add_SelectedIndexChanged({ try { ApplyPreset } catch { Log ('EXCEPTION in preset: ' + $_.Exception.Message) } })
+$cbModel.add_SelectedIndexChanged({
+    try {
+        $p = $script:modelMap[$cbModel.SelectedItem]
+        if ($p) { Log ('selected: ' + $p) }
+        # apply the matching preset automatically, but only when the user has not pinned one
+        if ($cbPreset.SelectedIndex -eq 0 -and $p) {
+            if ($p -match 'qwen4' -and $p -match 'Q2_K_XL') { $cbPreset.SelectedIndex = 1 }
+        }
+    } catch { Log ('EXCEPTION in model change: ' + $_.Exception.Message) }
+})
+$btnRescan.add_Click({ try { RefreshModels } catch { Log ('EXCEPTION in rescan: ' + $_.Exception.Message) } })
+$btnStart.add_Click({ try { StartServer } catch { Log ('EXCEPTION in start: ' + $_.Exception.Message) } })
+$btnStop.add_Click({ try { StopServer } catch { Log ('EXCEPTION in stop: ' + $_.Exception.Message) } })
+$btnChat.add_Click({ try { Start-Process ('http://127.0.0.1:' + $script:port + '/') } catch { Log ('EXCEPTION opening chat: ' + $_.Exception.Message) } })
 $btnCopy.add_Click({
-    $rt = $runtimes[$cbRuntime.SelectedIndex]
-    $argv = BuildArgs
-    $quoted = $argv | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
-    [System.Windows.Forms.Clipboard]::SetText('"' + $rt.Exe + '" ' + ($quoted -join ' '))
-    Log 'command copied'
+    try {
+        $rt = $runtimes[$cbRuntime.SelectedIndex]
+        $argv = BuildArgs
+        $quoted = $argv | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+        [System.Windows.Forms.Clipboard]::SetText('"' + $rt.Exe + '" ' + ($quoted -join ' '))
+        Log 'command copied'
+    } catch { Log ('EXCEPTION copying: ' + $_.Exception.Message) }
 })
 $form.add_FormClosing({ StopServer })
+
+# A WinForms event handler that throws takes the whole window down with it and leaves no trace.
+# Route every exception into the log instead, so a bad click cannot kill the launcher.
+[System.Windows.Forms.Application]::add_ThreadException({
+    param($s, $e)
+    try {
+        Log ('EXCEPTION: ' + $e.Exception.Message)
+        Log ($e.Exception.StackTrace)
+    } catch {}
+})
 
 RefreshModels
 RuntimeInfo
@@ -285,6 +338,24 @@ if ($selfTest) {
     foreach ($i in 0, 2) { 'exe{0}    : {1} exists={2}' -f $i, $runtimes[$i].Exe, (Test-Path $runtimes[$i].Exe) }
     if ($cbModel.Items.Count -gt 0) { 'args    : ' + ((BuildArgs) -join ' ') }
     'selected: ' + $cbModel.SelectedItem
+
+    # build the command for every listed model: catches the "selecting this entry kills the window"
+    # class of bug before the window is ever opened
+    $bad = 0
+    foreach ($item in $cbModel.Items) {
+        try {
+            $cbModel.SelectedItem = $item
+            $a = BuildArgs
+            if (-not $a -or $a.Count -lt 2) { throw 'empty argument list' }
+            $path = $script:modelMap[$item]
+            if (-not (Test-Path $path)) { throw ("path does not exist: " + $path) }
+        } catch {
+            $bad++
+            'FAIL    : {0} -> {1}' -f $item, $_.Exception.Message
+        }
+    }
+    'all models build a command: ' + ($bad -eq 0) + ' (failures: ' + $bad + ')'
+    'qwen4 entries: ' + (($cbModel.Items | Where-Object { $_ -match 'qwen4' }) -join ' | ')
     exit 0
 }
 
