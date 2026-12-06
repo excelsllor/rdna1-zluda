@@ -1,4 +1,4 @@
-param([switch]$selfTest)
+param([switch]$selfTest, [switch]$startTest)
 
 # llama.cpp launcher for this box: choose runtime, model and launch flags, start the server, open chat.
 #
@@ -252,6 +252,17 @@ function StartServer {
     $rt = $runtimes[$cbRuntime.SelectedIndex]
     if (-not (Test-Path $rt.Exe)) { Log ('exe missing: ' + $rt.Exe); return }
     $script:port = [int]$txtPort.Text.Trim()
+
+    # A stale server still bound to the port answers /health while the new one fails to bind, which
+    # looks like "it started but nothing happens". Refuse loudly instead.
+    try {
+        $probe = New-Object System.Net.Sockets.TcpClient
+        $probe.Connect('127.0.0.1', $script:port)
+        $probe.Close()
+        Log ('PORT ' + $script:port + ' IS ALREADY IN USE -- stop that server first')
+        return
+    } catch { }
+
     $argv = BuildArgs
 
     $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -262,7 +273,13 @@ function StartServer {
     $psi.CreateNoWindow = $true
     foreach ($k in $rt.Env.Keys) { if ($k -ne 'Prepend') { $psi.EnvironmentVariables[$k] = $rt.Env[$k] } }
     $psi.EnvironmentVariables['PATH'] = (($rt.Env.Prepend -join ';') + ';' + $env:PATH)
-    foreach ($x in $argv) { $psi.ArgumentList.Add([string]$x) }
+    # Windows PowerShell 5.1 runs on .NET Framework, whose ProcessStartInfo has no ArgumentList
+    # (that is .NET Core only) -- calling it threw NullReferenceException on Start. Quote by hand.
+    $quoted = foreach ($x in $argv) {
+        $s = [string]$x
+        if ($s -match '[\s"]') { '"' + ($s -replace '"', '\"') + '"' } else { $s }
+    }
+    $psi.Arguments = ($quoted -join ' ')
 
     Log ('start: ' + $rt.Exe)
     Log ('args : ' + ($argv -join ' '))
@@ -284,6 +301,9 @@ function StartServer {
 function StopServer {
     if ($script:proc -and -not $script:proc.HasExited) {
         try { $script:proc.Kill() } catch {}
+        try { [void]$script:proc.WaitForExit(3000) } catch {}
+        try { $script:proc.Dispose() } catch {}
+        $script:proc = $null
         Log 'stopped'
     }
     $btnStop.Enabled = $false
@@ -330,6 +350,27 @@ $form.add_FormClosing({ StopServer })
 
 RefreshModels
 RuntimeInfo
+
+if ($startTest) {
+    # End-to-end check without the window: start the server the same way the button does, wait for
+    # /health, print the tail of the log, stop it again.
+    foreach ($it in $cbModel.Items) { if ($it -match 'gemma-2b-it' -and $it -match 'Q4_K_M') { $cbModel.SelectedItem = $it; break } }
+    $txtCtx.Text = '1024'; $txtFa.Text = '0'; $txtPort.Text = '12533'
+    'start test with: ' + $cbModel.SelectedItem
+    StartServer
+    $ok = $false
+    for ($i = 0; $i -lt 60; $i++) {
+        Start-Sleep 2
+        try { if ((Invoke-WebRequest 'http://127.0.0.1:12533/health' -TimeoutSec 2 -UseBasicParsing).StatusCode -eq 200) { $ok = $true; break } } catch {}
+    }
+    'health: ' + $ok
+    Drain-Log
+    $lines = $txtLog.Text -split "`r`n"
+    '--- server output tail ---'
+    $lines | Select-Object -Last 6
+    StopServer
+    [Environment]::Exit([int](-not $ok))
+}
 
 if ($selfTest) {
     'SELF TEST'
