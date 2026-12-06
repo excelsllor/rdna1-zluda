@@ -1,0 +1,16 @@
+[
+  [
+    "en",
+    {
+      "langKey": "en",
+      "displayName": "CUDA llama.cpp via ZLUDA (Windows)",
+      "description": "Our llama.cpp CUDA build running on the AMD RX 5700 XT through ZLUDA. Same translation layer as the rest of D:\\Ai_Progs\\Zluda; Q4_K_T, the RDNA1 MMQ policy and the tuned Tensile pack all apply.",
+      "releaseNotes": [
+        {
+          "version": "2.86.0",
+          "releaseNotes": "- llama.cpp build 5a09582 (our RDNA1 branch) on ZLUDA, CUDA 13 runtime\n- Q4_K_T (type 44), RDNA1 MMQ per-type policy, -fa 1 now supported\n"
+        }
+      ]
+    }
+  ]
+]

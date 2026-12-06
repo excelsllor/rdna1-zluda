@@ -1,0 +1,14 @@
+﻿[
+    "en",
+    {
+        "releaseNotes":  [
+                             {
+                                 "version":  "2.86.0",
+                                 "releaseNotes":  "- llama.cpp build 5a09582 (our RDNA1 branch), HIP backend via ROCm SDK\n- server compiled with MSVC because clang cannot parse the MSVC \u003cutility\u003e for one server TU\n- requires D:\\Ai_Progs\\rocm-sdk\\bin and ...\\bin\\rocblas.stock on PATH (already added to the user PATH)\n"
+                             }
+                         ],
+        "description":  "Native HIP build for the RX 5700 XT (gfx1010): Q4_K_T quant, the measured RDNA1 MMQ per-type policy, and the tuned Tensile pack.",
+        "displayName":  "HIP llama.cpp gfx1010 (Windows)",
+        "langKey":  "en"
+    }
+]
