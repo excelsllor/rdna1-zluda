@@ -12,6 +12,7 @@ Add-Type -AssemblyName System.Drawing
 $script:proc = $null
 $script:modelMap = @{}
 $script:port = 8080
+$script:pidFile = Join-Path $PSScriptRoot '.launcher-server.pid'
 $script:logQueue = [System.Collections.Concurrent.ConcurrentQueue[string]]::new()
 
 $runtimes = @(
@@ -290,6 +291,7 @@ function StartServer {
         $script:proc.add_ErrorDataReceived($onOut)
         $script:proc.BeginOutputReadLine()
         $script:proc.BeginErrorReadLine()
+        Set-Content -Path $script:pidFile -Value $script:proc.Id -ErrorAction SilentlyContinue
         $btnStop.Enabled = $true
         $btnChat.Enabled = $true
         $btnStart.Enabled = $false
@@ -306,9 +308,24 @@ function StopServer {
         $script:proc = $null
         Log 'stopped'
     }
+    # The child is not in a job object, so if this PowerShell host dies the server would survive and
+    # keep 16+ GB of weights resident with no window to press Stop in. The pid file is how a fresh
+    # launcher (or the runtime exit handler below) finds and kills such an orphan.
+    Remove-Item $script:pidFile -Force -ErrorAction SilentlyContinue
     $btnStop.Enabled = $false
     $btnChat.Enabled = $false
     $btnStart.Enabled = $true
+}
+
+function Clear-StaleServer {
+    if (-not (Test-Path $script:pidFile)) { return }
+    $old = Get-Content $script:pidFile -ErrorAction SilentlyContinue | Select-Object -First 1
+    Remove-Item $script:pidFile -Force -ErrorAction SilentlyContinue
+    if (-not $old) { return }
+    $p = Get-Process -Id ([int]$old) -ErrorAction SilentlyContinue
+    if ($p -and $p.ProcessName -eq 'llama-server') {
+        try { $p.Kill(); Log ('killed orphaned server from a previous run (pid ' + $p.Id + ')') } catch {}
+    }
 }
 
 $cbRuntime.add_SelectedIndexChanged({ try { RuntimeInfo } catch { Log ('EXCEPTION in runtime change: ' + $_.Exception.Message) } })
@@ -348,6 +365,7 @@ $form.add_FormClosing({ StopServer })
     } catch {}
 })
 
+Clear-StaleServer
 RefreshModels
 RuntimeInfo
 
@@ -401,3 +419,4 @@ if ($selfTest) {
 }
 
 [void]$form.ShowDialog()
+StopServer
