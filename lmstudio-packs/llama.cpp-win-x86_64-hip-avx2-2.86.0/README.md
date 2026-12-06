@@ -103,3 +103,20 @@ first.
 Both packs were moved out of `extensions\backends` to `D:\Ai_Progs\Zluda\lmstudio-packs\` so they
 stop appearing in the UI, and the GGUF default was put back to the Vulkan runtime (it had been left
 pointing at the ZLUDA pack, which cannot initialise CUDA on this card).
+
+## 2026-12-06, later: the listing gate is not in the pack
+
+Decisive test: a byte-identical copy of the *working* Vulkan pack, with only the directory name and
+the manifest `name` changed, is also **not listed** by LM Studio. So the gate is not the manifest
+shape, not the `.node` modules, not `gpu.framework`, and not the half-deleted directory that was
+found and removed earlier (that was real but not the cause).
+
+`lms runtime ls` reports the same 11 engines before and after `lms runtime survey --refresh`, and the
+survey only ever touches the selected Vulkan engine, so enumeration happens somewhere the CLI cannot
+force and only admits packs the application installed itself. Making a hand-built pack appear would
+mean patching LM Studio, which is out of scope here.
+
+What does work, with no patching: `D:\Ai_Progs\Zluda\lmstudio-hip-server.cmd <model.gguf>` starts
+our HIP `llama-server` on 127.0.0.1:1234, and LM Studio consumes it as an external OpenAI-compatible
+server. That path is verified: health 200, a completion returns "Paris.", prompt 210 tok/s and
+decode 86 tok/s on a cold 8-token run.
