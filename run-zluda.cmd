@@ -22,6 +22,9 @@ if not defined ZLUDA_CC set "ZLUDA_CC=8.6"
 if not defined TRITON_PTXAS_PATH set "TRITON_PTXAS_PATH=%ROOT%\target\release\ptxas.exe"
 if not defined TRITON_CACHE_DIR set "TRITON_CACHE_DIR=%ROOT%\.triton_cache"
 if not defined TORCHINDUCTOR_CACHE_DIR set "TORCHINDUCTOR_CACHE_DIR=%ROOT%\.inductor_cache"
+rem RDNA1 has no tensor cores and ZLUDA cannot load tf32 mma kernels, so Triton
+rem fp32 dots must use IEEE precision (otherwise kernels fail with "Triton Error [CUDA]: error").
+if not defined TRITON_F32_DEFAULT set "TRITON_F32_DEFAULT=ieee"
 set "PATH=%ROOT%\target\release;%HIP_PATH%\bin;%PATH%"
 set "ROCBLAS_USE_HIPBLASLT=0"
 if not defined ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH if exist "%ROOT%\tensile_overrides\gfx1010_hh.csv" set "ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH=%ROOT%\tensile_overrides\gfx1010_hh.csv"

@@ -1,0 +1,160 @@
+# FLA (flash-linear-attention) под ZLUDA: GLA / GDN / RWKV6 / DeltaNet
+
+**Дата:** 2026-12-07. Пакеты: `fla-core 0.6.0`, `flash-linear-attention 0.6.0`,
+`triton-windows 3.3.1.post21`, torch 2.7.1+cu118, ROCm 10.1 (`G:\zluda\hip`),
+ZLUDA fork `rdna1-gfx1010` на gfx1010 (RX 5700 XT, RDNA1, без tensor cores).
+
+## Исходная проблема
+
+Кернелы FLA не грузились:
+
+```
+RuntimeError: Triton Error [CUDA]: error   # triton/compiler/compiler.py в load_binary
+```
+
+Ломалось всё, что компилирует чанковые (chunk) кернелы: GLA, gated delta rule
+(GDN), delta rule, RWKV6, а слои Mamba2/Mamba3 падали целиком. `fused_recurrent`
+варианты при этом работали.
+
+## Причины (три независимые)
+
+1. **tf32 MMA в PTX.** FLA считает, что tensor cores доступны:
+   `fla/utils/hardware.py:111` → `IS_TF32_SUPPORTED = IS_NVIDIA and cc[0] >= 8`.
+   ZLUDA рапортует `sm_86`, поэтому FLA выбирает
+   `SOLVE_TRIL_DOT_PRECISION = tl.constexpr('tf32')`
+   (`fla/ops/gated_delta_rule/chunk_fwd.py:18-23` и аналоги в `gdn2/kda/
+   precond_kda chunk_intra`) и Triton генерит `mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32`.
+   PTX-парсер ZLUDA знает только m16n8k16 f16/bf16 и m16n8k32 s8
+   (`ptx_parser/src/lib.rs:4213-4237`), tf32 не разбирает; release-путь
+   `parse_module_unchecked` глотает ошибки → в модуле нет функций →
+   `cuModuleGetFunction` возвращает ошибку 500 → «Triton Error [CUDA]: error».
+   На RDNA1 tensor cores нет, ускорять tf32 нечем — правильное поведение это IEEE fp32.
+
+2. **Устаревший кэш Triton.** Кернелы, скомпилированные до фикса (с tf32),
+   переиспользовались из общего кэша (`TRITON_CACHE_DIR=D:\comfyui\.inductor_cache\triton`),
+   поэтому даже после переключения на IEEE падение сохранялось.
+
+3. **Float-литерал `20.` в PTX.** Triton печатает целочисленные float-константы
+   без дробной части: `setp.gt.f32 %p, %r2, 20.;`. Лексер PTX-парсера
+   (`ptx_parser/src/lib.rs:2014`) требовал цифры после точки, поэтому
+   `gdn_gate_chunk_cumsum_scalar_kernel` (16 758 B) давал 2 `UnrecognizedStatement`.
+
+## Что сделано
+
+### `zluda_ops/fla_compat.py` (новый)
+
+- `install()/maybe_install()/uninstall()/installed()`.
+- Ставит `TRITON_F32_DEFAULT=ieee` (глобальный дефолт точности `tl.dot`,
+  читается в `triton/language/core.py:1809`).
+- Принудительно `fla.utils.IS_TF32_SUPPORTED = False` и переписывает
+  `tl.constexpr('tf32')` и `tl.constexpr('tf32x3')` в уже импортированных
+  модулях FLA на `'ieee'` (найдено 6 мест в fla 0.6.0).
+- Чистит устаревшие tf32-кернелы из кэша Triton (`_purge_tf32_kernels()`:
+  ищет `mma.sync.aligned.m16n8k8` + `tf32` в `*.ptx` и удаляет каталоги
+  кернелов; учитывает `TRITON_CACHE_DIR`; отключается `ZLUDA_FLA_PURGE_CACHE=0`).
+- `ZLUDA_FLA_DISABLE=1` — полный обход; по умолчанию слой ставится
+  автоматически из `zluda_ops/auto.py` (`ZLUDA_AUTO_FLA=0` чтобы выключить).
+
+### `run-zluda.cmd`
+
+`TRITON_F32_DEFAULT` теперь по умолчанию `ieee` (если не задан снаружи) —
+иначе любой Triton-код с fp32 `tl.dot` рискует собрать tf32 mma.
+
+### `ptx_parser/src/lib.rs`
+
+Регулярка float-литералов:
+
+```rust
+([0-9]+\.[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?
+```
+
+плюс тесты на `20.`, `20.e3`, `.5`. Примечание: `cargo test -p ptx_parser`
+в целом не компилируется (пре-существующие E0369 в старых assert_eq на
+`ImmediateValue`), проверять парсер надо через `ptx_parser/examples/check_ptx.rs`
+(`cargo build --release -p ptx_parser --example check_ptx`).
+
+## Проверка
+
+### `bench/fla_fixtest.py` — корректность (флагманский тест)
+
+| кейс | результат |
+|---|---|
+| `chunk_gla` fwd+bwd (2,64,4,32, fp16) | OK, 0.586 ms, графы и греды конечны |
+| `chunk_gla` vs `fused_recurrent_gla` | max 1.2207e-04, mean 5.14e-06, nan 0/16384 |
+| `chunk_gated_delta_rule` fwd+bwd | OK, 0.854 ms |
+| GDN chunk vs ручная fp32-рекуррентность | max 4.9940e-03, mean 1.66e-04, nan 0/16384 |
+| слой `GatedLinearAttention` (2,64,64) | OK, mean_abs 0.14377 |
+| слой `GatedDeltaNet` (2,64,64) | OK, mean_abs 0.11825 |
+| слой `Mamba2` (2,64,64) | OK, mean_abs 0.46372 (naive fallback) |
+| слой `Mamba3` | SKIP — внешняя зависимость `mamba_ssm` |
+
+### `bench/fla_probe.py` — матрица ядер и слоёв
+
+13/14 OK, пропущен только `layer.Mamba3` (внешняя зависимость):
+
+- raw ops: `chunk_gla`, `fused_recurrent_gla`, `chunk_gated_delta_rule`,
+  `fused_recurrent_gated_delta_rule`, `chunk_delta_rule`,
+  `fused_recurrent_delta_rule`, `chunk_rwkv6`, `fused_recurrent_rwkv6`;
+- слои: `GatedLinearAttention`, `GatedDeltaNet`, `DeltaNet`, `RWKV6Attention`,
+  `Mamba2`.
+- Тайминги: `chunk_gla` 0.625 ms, `chunk_delta_rule` 0.720 ms (B=2, T=64, H=4, K=32, fp16).
+
+### Тесты в процессе написания
+
+- Не-normalized ключи с нормой √K делают delta-rule обновление
+  `(I - beta k kᵀ)` неконтрактивным — fp16 переполняется в **обеих** реализациях
+  FLA. Это баг тестового харнесса, а не кернелов; в тестах q/k нормализуются
+  по K, beta ≤ 0.5. По той же причине `fused_recurrent_gated_delta_rule`
+  не годится как эталон для чанкового GDN — сравнение идёт с ручной
+  fp32-рекуррентностью.
+- `chunk_gla` в fla 0.6.0 требует `g` формы `[B,T,H,K]` (как q/k), а GDN —
+  `[B,T,H]` (на голову).
+
+## Mamba2 / Mamba3: это не FLA-кернелы
+
+FLA 0.6.0 — только врапперы над внешним `mamba_ssm`:
+
+- `fla/layers/mamba2.py:26-27` импортирует `mamba_ssm.ops.triton.selective_state_update`,
+  `mamba_ssm.ops.triton.ssd_combined`; без них работает **naive** реализация
+  (предупреждение в логе), conv — Triton-бэкенд (`causal_conv1d` отсутствует).
+  Поэтому слой Mamba2 проходит, но медленно.
+- `fla/layers/mamba3.py:31-43` требует `mamba_ssm.ops.triton.mamba3.mamba3_siso_combined`,
+  `mamba_ssm.ops.tilelang.mamba3.mamba3_mimo` (TileLang), `mamba_ssm.ops.cute.mamba3.mamba3_step_fn`.
+  Без пакета `mamba_ssm` с поддержкой Mamba-3 слой не запускается —
+  `RuntimeError: Mamba-3 SISO kernels are unavailable. Install mamba_ssm with Mamba-3 support.`
+- В `fla/ops/` каталогов mamba нет вообще. То есть «Mamba2/3 не грузятся» —
+  это отсутствие внешнего пакета, а не проблема ZLUDA; установка `mamba_ssm`
+  с CUDA-кернелами под ZLUDA отдельная большая задача (CUTLASS/CuTe).
+
+## Ограничения (документированы)
+
+- `fla/ops/cp/chunk_merge.py:15` жёстко задаёт
+  `CP_DOT_PRECISION = tl.constexpr('ieee' if IS_NPU else 'tf32x3')` —
+  context-parallel путь; модуль импортируется поздно, compat-слой его не
+  переписывает. На gfx1010 не поддерживается; обычные (не-CP) пути не затронуты.
+- tf32 MMA в PTX-парсере по-прежнему нет: это осознанно отложено, на RDNA1
+  аппаратного ускорения tf32 всё равно нет (при желании можно добавить
+  программную эмуляцию m16n8k8 — геометрия фрагментов та же, что у f16).
+- `torch.compile` поверх FLA-слоёв не проверялся.
+
+## Запуск
+
+```powershell
+# всё под ZLUDA-обёрткой (она же ставит TRITON_F32_DEFAULT=ieee)
+.\run-zluda.cmd venv\Scripts\python.exe bench\fla_probe.py
+.\run-zluda.cmd venv\Scripts\python.exe bench\fla_fixtest.py
+
+# свои скрипты: достаточно import zluda_ops.auto (fla_compat подхватится сам)
+```
+
+Переменные: `ZLUDA_AUTO_FLA=0`, `ZLUDA_FLA_DISABLE=1`, `ZLUDA_FLA_PURGE_CACHE=0`.
+
+## Файлы
+
+- `zluda_ops/fla_compat.py` — совместимость (новый).
+- `zluda_ops/auto.py` — авто-установка/снятие.
+- `run-zluda.cmd` — дефолт `TRITON_F32_DEFAULT=ieee`.
+- `ptx_parser/src/lib.rs` — float-литералы; `ptx_parser/examples/check_ptx.rs` — диагностика.
+- `bench/fla_probe.py`, `bench/fla_fixtest.py`, `bench/fla_gdn_diag.py`,
+  `bench/fla_tf32_ieee.py`, `bench/fla_ptx_scan.py`, `bench/fla_repro.py`,
+  `bench/fla_load_steps.py` — тесты и диагностика.
