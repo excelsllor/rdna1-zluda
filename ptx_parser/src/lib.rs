@@ -4046,6 +4046,11 @@ derive_parser!(
                 CpAsyncCpSize::Bytes4
             });
 
+        // A register operand makes the copy a runtime zero-fill copy.
+        let src_size_reg = src_size.as_ref().and_then(|op| match op {
+            ast::ParsedOperand::Reg(_) => Some(op.clone()),
+            _ => None,
+        });
         let src_size = src_size
             .and_then(|op| op.as_immediate())
             .and_then(|imm| imm.as_u64());
@@ -4060,6 +4065,7 @@ derive_parser!(
             arguments: CpAsyncArgs {
                 src_to: dst,
                 src_from: src,
+                src_size: src_size_reg,
             }
         }
     }

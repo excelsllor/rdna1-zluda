@@ -253,3 +253,33 @@ fwd+bwd OK (расхождение с эталоном 1.2e-04 / 5.0e-03 / 9.8e-
 умолчанию разный у chunk/recurrent. Авто-подключение проверено отдельно
 (`ZLUDA_AUTO_OPS=1` + свежий кэш, `bench/fla_autoinstall_check.py` →
 `AUTOINSTALL OK`). Подробности: docs/FLA_ZLUDA.md.
+
+## 2026-12-07: Mamba2/Mamba3 — быстрый путь через pure-Triton mamba_ssm
+
+- Найден и исправлен **общий баг ZLUDA**: runtime src-size `cp.async` для
+  маскированных загрузок в software-pipelined циклах (`num_stages>=2`).
+  ZLUDA отбрасывала регистр размера и копировала 16 байт вместо zero-fill —
+  любые pipelined Triton-ядра получали мусор (bmm dstate=16: max err 77 → 0;
+  chunk_scan: 36 → 1.9e-6). Фикс: `ptx_parser/src/{ast.rs,lib.rs}` +
+  `ptx/src/pass/llvm/emit.rs`; регрессия `bench/cpasync_zero_fill_test.py`
+  (5/5, max_err 0.0).
+- `mamba_ssm`-шим `integrations/mamba_ssm/` — только Triton-кернелы из upstream
+  `state-spaces/mamba` main (commit e9594ce, Apache-2.0), без CUDA/C++ сборки.
+  Mamba3 SISO forward портирован с TMA на masked `tl.load`/`tl.store`, autotune
+  приглушён до одной безопасной конфигурации; step-ядро (pointer-based) +
+  адаптер `ops/cute/mamba3/mamba3_step_fn.py` для decode-пути FLA.
+- Активация автоматическая: `venv/zluda_ecosystem.pth` добавляет
+  `G:\zluda\integrations` в sys.path (`tools/install_ecosystem.py`), FLA видит
+  `is_fast_path_available=True`.
+- Скорость Mamba2 (fast vs naive `torch_forward`, CUDA events, batch=1, fp16):
+  hidden=512 — T=512 **2.2x** (1.45 vs 3.19 мс), T=2048 **5.6x** (2.73 vs
+  15.31 мс); hidden=64 — naive быстрее на малых T (0.4–0.5x), fast выигрывает
+  с ~2k (2.9x). Численно fast совпадает с naive: max err 1.95e-3, rel 5e-4.
+- Mamba3 (без шима не работает вовсе): prefill hidden=512 T=512 — 1.49 мс
+  (344k ток/с), T=2048 — 6.18 мс (332k ток/с); decode hidden=64 — 0.85 мс/ток
+  (1173 ток/с). Cached-vs-full расхождение 4.0e-3 (T=16) / 6.4e-3 (T=65);
+  kernel-level forward vs upstream ref — rel 3.4–3.8e-2 (в пределах upstream
+  `rtol=1e-1`, приближённые inline-PTX exp/tanh/cos/sin).
+- Ограничения: только инференс (тренировочный fused-путь требует
+  `causal_conv1d` CUDA-расширение), MIMO/TileLang-варианты не поддерживаются,
+  Mamba3 только через шим. Детали: docs/MAMBA_ZLUDA.md.
