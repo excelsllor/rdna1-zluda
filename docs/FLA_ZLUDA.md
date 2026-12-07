@@ -98,6 +98,10 @@ RuntimeError: Triton Error [CUDA]: error   # triton/compiler/compiler.py в load
 - слои: `GatedLinearAttention`, `GatedDeltaNet`, `DeltaNet`, `RWKV6Attention`,
   `Mamba2`.
 - Тайминги: `chunk_gla` 0.625 ms, `chunk_delta_rule` 0.720 ms (B=2, T=64, H=4, K=32, fp16).
+- `bench/fla_autoinstall_check.py` — проверка «как у обычного пользователя»:
+  `ZLUDA_AUTO_OPS=1` + **свежий** `TRITON_CACHE_DIR`, без явного импорта
+  `fla_compat`; `IS_TF32_SUPPORTED=False`, `chunk_gated_delta_rule` OK,
+  `AUTOINSTALL OK` (то есть слой действительно подхватывается автоматически).
 
 ### Тесты в процессе написания
 
@@ -140,14 +144,27 @@ FLA 0.6.0 — только врапперы над внешним `mamba_ssm`:
 ## Запуск
 
 ```powershell
-# всё под ZLUDA-обёрткой (она же ставит TRITON_F32_DEFAULT=ieee)
+# 1) Самый простой путь: включить авто-патчи zluda_ops (тогда fla_compat
+#    подхватится сам — без этого шага rewrite'атся только дефолтные
+#    точности tl.dot через TRITON_F32_DEFAULT, а явные 'tf32'-constexpr в GDN
+#    останутся и kernels не загрузятся).
+$env:ZLUDA_AUTO_OPS = '1'
+.\run-zluda.cmd venv\Scripts\python.exe your_script.py
+
+# 2) В своём скрипте: явно импортировать слой один раз до импорта fla-операций.
+#    import zluda_ops.auto   # ставит все авто-патчи, включая fla_compat
+
+# Проверки/диагностика:
 .\run-zluda.cmd venv\Scripts\python.exe bench\fla_probe.py
 .\run-zluda.cmd venv\Scripts\python.exe bench\fla_fixtest.py
-
-# свои скрипты: достаточно import zluda_ops.auto (fla_compat подхватится сам)
 ```
 
-Переменные: `ZLUDA_AUTO_FLA=0`, `ZLUDA_FLA_DISABLE=1`, `ZLUDA_FLA_PURGE_CACHE=0`.
+`fla_compat` ставится и без `run-zluda.cmd` (переменные окружения выставляет
+сам), но `run-zluda.cmd` нужен для ZLUDA-драйвера/PTXAS и дефолта
+`TRITON_F32_DEFAULT=ieee`.
+
+Переменные: `ZLUDA_AUTO_OPS=1` (включить авто-патчи вообще),
+`ZLUDA_AUTO_FLA=0`, `ZLUDA_FLA_DISABLE=1`, `ZLUDA_FLA_PURGE_CACHE=0`.
 
 ## Файлы
 
@@ -156,5 +173,6 @@ FLA 0.6.0 — только врапперы над внешним `mamba_ssm`:
 - `run-zluda.cmd` — дефолт `TRITON_F32_DEFAULT=ieee`.
 - `ptx_parser/src/lib.rs` — float-литералы; `ptx_parser/examples/check_ptx.rs` — диагностика.
 - `bench/fla_probe.py`, `bench/fla_fixtest.py`, `bench/fla_gdn_diag.py`,
-  `bench/fla_tf32_ieee.py`, `bench/fla_ptx_scan.py`, `bench/fla_repro.py`,
-  `bench/fla_load_steps.py` — тесты и диагностика.
+  `bench/fla_autoinstall_check.py`, `bench/fla_tf32_ieee.py`,
+  `bench/fla_ptx_scan.py`, `bench/fla_repro.py`, `bench/fla_load_steps.py` —
+  тесты и диагностика.
