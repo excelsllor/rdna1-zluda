@@ -250,7 +250,11 @@ ptx_parser_macros::generate_instruction_type!(
                 src_from: {
                     repr: T,
                     space: StateSpace::Global
-                }
+                },
+                // Runtime cp.async src-size operand: bytes above it are zero-filled
+                // and the source is not read at all when it is zero. Triton emits
+                // this form for masked loads inside software-pipelined loops.
+                src_size: Option<T>
             }
         },
         CpAsyncCommitGroup { },

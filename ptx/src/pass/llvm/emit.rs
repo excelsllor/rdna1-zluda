@@ -3341,6 +3341,16 @@ impl<'a> MethodEmitContext<'a> {
             ptx_parser::CpAsyncCacheOperator::L2Only
         );
 
+        // A runtime `src-size` operand makes the copy a zero-fill copy: bytes
+        // past `src-size` must be written as zeros, and no source bytes are
+        // read when it is zero. Triton emits this form for masked loads inside
+        // software-pipelined loops, so it must be handled before the static
+        // size logic below.
+        if let Some(src_size_arg) = arguments.src_size {
+            let src_size_reg = self.resolver.value(src_size_arg)?;
+            return self.emit_cp_async_runtime(to, from, src_size_reg, cp_size.as_u64(), streaming);
+        }
+
         if cp_size.as_u64() == 16 && src_size == 16 {
             let i64_type = unsafe { LLVMInt64TypeInContext(self.context) };
             let i8_type = unsafe { LLVMInt8TypeInContext(self.context) };
@@ -3405,6 +3415,130 @@ impl<'a> MethodEmitContext<'a> {
         let store = unsafe { LLVMBuildStore(self.builder, extended, to) };
         unsafe {
             LLVMSetAlignment(store, cp_size.as_u64() as u32);
+        }
+        Ok(())
+    }
+
+    fn emit_cp_async_runtime(
+        &mut self,
+        to: LLVMValueRef,
+        from: LLVMValueRef,
+        src_size: LLVMValueRef,
+        cp_size: u64,
+        streaming: bool,
+    ) -> Result<(), TranslateError> {
+        // The runtime `src-size` form copies `src-size` bytes and zero-fills
+        // the rest of the destination; Triton only ever passes 0 or the full
+        // cp-size here, so a full-copy / zero-fill branch is enough.
+        unsafe {
+            let i32_type = LLVMInt32TypeInContext(self.context);
+            let full = LLVMConstInt(i32_type, cp_size, 0);
+            let is_full = LLVMBuildICmp(
+                self.builder,
+                LLVMIntPredicate::LLVMIntEQ,
+                src_size,
+                full,
+                LLVM_UNNAMED.as_ptr(),
+            );
+            let copy_block =
+                LLVMAppendBasicBlockInContext(self.context, self.method, LLVM_UNNAMED.as_ptr());
+            let zero_block =
+                LLVMAppendBasicBlockInContext(self.context, self.method, LLVM_UNNAMED.as_ptr());
+            let cont_block =
+                LLVMAppendBasicBlockInContext(self.context, self.method, LLVM_UNNAMED.as_ptr());
+            LLVMBuildCondBr(self.builder, is_full, copy_block, zero_block);
+            LLVMPositionBuilderAtEnd(self.builder, copy_block);
+            self.emit_cp_async_copy(to, from, cp_size, streaming)?;
+            LLVMBuildBr(self.builder, cont_block);
+            LLVMPositionBuilderAtEnd(self.builder, zero_block);
+            self.emit_cp_async_zero(to, cp_size)?;
+            LLVMBuildBr(self.builder, cont_block);
+            LLVMPositionBuilderAtEnd(self.builder, cont_block);
+        }
+        Ok(())
+    }
+
+    fn emit_cp_async_copy(
+        &mut self,
+        to: LLVMValueRef,
+        from: LLVMValueRef,
+        cp_size: u64,
+        streaming: bool,
+    ) -> Result<(), TranslateError> {
+        // Synchronous copy that emulates cp.async. RDNA1 A5: 16-byte copies
+        // go as 2xi64 (a single i128 legalizes poorly on gfx10); L2-only (.cg)
+        // loads get !nontemporal so the streaming tiles don't thrash L1.
+        unsafe {
+            let i8_type = LLVMInt8TypeInContext(self.context);
+            let i64_type = LLVMInt64TypeInContext(self.context);
+            let (elem_type, parts) = match cp_size {
+                16 => (i64_type, 2u64),
+                8 => (i64_type, 1u64),
+                4 => (LLVMInt32TypeInContext(self.context), 1u64),
+                _ => return Err(error_unreachable()),
+            };
+            let stride = cp_size / parts;
+            for part in 0..parts {
+                let mut offset = LLVMConstInt(i64_type, part * stride, 0);
+                let from_part = LLVMBuildGEP2(
+                    self.builder,
+                    i8_type,
+                    from,
+                    &mut offset,
+                    1,
+                    LLVM_UNNAMED.as_ptr(),
+                );
+                let mut offset = LLVMConstInt(i64_type, part * stride, 0);
+                let to_part = LLVMBuildGEP2(
+                    self.builder,
+                    i8_type,
+                    to,
+                    &mut offset,
+                    1,
+                    LLVM_UNNAMED.as_ptr(),
+                );
+                let load =
+                    LLVMBuildLoad2(self.builder, elem_type, from_part, LLVM_UNNAMED.as_ptr());
+                LLVMSetAlignment(load, stride as u32);
+                if streaming {
+                    self.set_nontemporal(load);
+                }
+                let store = LLVMBuildStore(self.builder, load, to_part);
+                LLVMSetAlignment(store, stride as u32);
+            }
+        }
+        Ok(())
+    }
+
+    fn emit_cp_async_zero(
+        &mut self,
+        to: LLVMValueRef,
+        cp_size: u64,
+    ) -> Result<(), TranslateError> {
+        unsafe {
+            let i8_type = LLVMInt8TypeInContext(self.context);
+            let i64_type = LLVMInt64TypeInContext(self.context);
+            let (elem_type, parts) = match cp_size {
+                16 => (i64_type, 2u64),
+                8 => (i64_type, 1u64),
+                4 => (LLVMInt32TypeInContext(self.context), 1u64),
+                _ => return Err(error_unreachable()),
+            };
+            let stride = cp_size / parts;
+            let zero = LLVMConstNull(elem_type);
+            for part in 0..parts {
+                let mut offset = LLVMConstInt(i64_type, part * stride, 0);
+                let to_part = LLVMBuildGEP2(
+                    self.builder,
+                    i8_type,
+                    to,
+                    &mut offset,
+                    1,
+                    LLVM_UNNAMED.as_ptr(),
+                );
+                let store = LLVMBuildStore(self.builder, zero, to_part);
+                LLVMSetAlignment(store, stride as u32);
+            }
         }
         Ok(())
     }
