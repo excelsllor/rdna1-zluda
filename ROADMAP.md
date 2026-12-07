@@ -647,6 +647,23 @@ guarantee selection; transforms add memory traffic and may lose accuracy.
   from uninitialised `hipMalloc` buffers in raw-HIP scripts; there is no
   ZLUDA/torch gap, and the 8.8–9.2 TF SS target is withdrawn.
 
+### 2026-12-07 — FLA (flash-linear-attention) на ZLUDA
+
+- Причина падения FLA-кернелов: tf32 `mma.m16n8k8` (FLA думает, что sm86 —
+  это tensor cores) + устаревший кэш Triton + float-литерал `20.` в PTX-парсере.
+- Сделано: `zluda_ops/fla_compat.py`, дефолт `TRITON_F32_DEFAULT=ieee` в
+  `run-zluda.cmd`, фикс лексера `ptx_parser/src/lib.rs`, пример
+  `ptx_parser/examples/check_ptx.rs`, тесты `bench/fla_*.py`.
+- Результат: GLA/GDN chunk fwd+bwd и слои GLA/GDN/DeltaNet/RWKV6/Mamba2 — OK;
+  `bench/fla_probe.py` 13/14 (SKIP только Mamba3 — внешний `mamba_ssm`).
+  Детали: docs/FLA_ZLUDA.md.
+- Mamba2/3 — обёртки над `mamba_ssm` (в FLA нет mamba-кернелов): Mamba2 идёт
+  через naive fallback, Mamba3 требует внешний пакет с Mamba-3/TileLang
+  кернелами (отдельная задача, вне ZLUDA).
+- Осталось (отложено): программная эмуляция tf32 `m16n8k8` в PTX-парсере
+  (на RDNA1 нет аппаратного tf32), context-parallel
+  `fla/ops/cp/chunk_merge.py` (жёсткий `tf32x3`), `torch.compile` поверх FLA.
+
 ## P0 status (2026-11-24)
 
 | Item | Status | Note |

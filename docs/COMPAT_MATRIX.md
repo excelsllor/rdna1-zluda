@@ -235,3 +235,16 @@ Capture/replay работает полноценно (multi-kernel, rocBLAS+Trit
 decode-шаг). Скорость декода 0.5B/1k ctx: eager 44.2 ток/с, graph replay
 91.9 ток/с, graph+fused 115.8 ток/с; end-to-end graph generate 72.6/90.4 ток/с,
 токены 8/8 совпадают с eager. Детали: docs/CUDA_GRAPHS_ZLUDA.md.
+
+## 2026-12-07: FLA (flash-linear-attention) — GLA/GDN/RWKV6/DeltaNet работают
+
+Причина «Triton Error [CUDA]: error» при загрузке FLA-кернелов: FLA включает
+tf32 `tl.dot` (считает, что cc>=8 ⇒ есть tensor cores), а ZLUDA не парсит
+`mma.m16n8k8.tf32`; дополнительно мешали устаревший кэш Triton и
+float-литерал `20.` в PTX. Исправлено: `zluda_ops/fla_compat.py`
+(`IS_TF32_SUPPORTED=False`, переписывание `tl.constexpr('tf32'/'tf32x3')`,
+`TRITON_F32_DEFAULT=ieee`, чистка кэша), дефолт в `run-zluda.cmd`, фикс
+лексера PTX-литералов. Проверка: `bench/fla_fixtest.py` — GLA/GDN fwd+bwd OK
+(расхождение с эталоном 1.2e-04 / 5.0e-03), `bench/fla_probe.py` — 13/14 OK
+(единственный SKIP — Mamba3, внешний `mamba_ssm`; Mamba2 работает через naive
+fallback). Подробности: docs/FLA_ZLUDA.md.

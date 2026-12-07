@@ -198,6 +198,12 @@ def uninstall():
         _conv.uninstall()
     except Exception:  # noqa: BLE001
         pass
+    try:
+        from . import fla_compat
+
+        fla_compat.uninstall()
+    except Exception:  # noqa: BLE001
+        pass
     _orig_linear = None
     _orig_sdpa = None
     return True
@@ -209,5 +215,15 @@ if os.environ.get("ZLUDA_OPS_DISABLE") != "1":
     _installed_now = install()
     if _installed_now and os.environ.get("ZLUDA_AUTO_VERBOSE") == "1":
         print("zluda_ops.auto: patched F.linear and F.scaled_dot_product_attention", flush=True)
+
+# FLA enables TF32 dots on sm80+; ZLUDA reports sm86 but RDNA1 has no tensor
+# cores and cannot load tf32 mma kernels. Switch FLA to IEEE fp32 dots.
+if os.environ.get("ZLUDA_AUTO_FLA", "1") == "1" and os.environ.get("ZLUDA_OPS_DISABLE") != "1":
+    try:
+        from . import fla_compat
+
+        fla_compat.maybe_install()
+    except Exception:  # noqa: BLE001
+        pass
 
 __all__ = ["install", "uninstall", "installed"]

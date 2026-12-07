@@ -2011,7 +2011,10 @@ derive_parser!(
         F64Hex(&'input str),
         #[regex(r"0[xX][0-9a-zA-Z]+U?", |lex| lex.slice())]
         Hex(&'input str),
-        #[regex(r"[0-9]*\.[0-9]+([eE][-+]?[0-9]+)?", |lex| lex.slice())]
+        // PTX floating-point literals may omit the fractional part ("20.")
+        // or the integer part (".5"); Triton emits the former for integral
+        // float constants (e.g. clamp bounds in FLA kernels).
+        #[regex(r"([0-9]+\.[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?", |lex| lex.slice())]
         F64(&'input str),
         #[regex(r"[0-9]+U?", |lex| lex.slice())]
         Decimal(&'input str),
@@ -5075,5 +5078,10 @@ mod tests {
         assert_eq!(parse_value("-1.5"), crate::ImmediateValue::F64(-1.5));
         assert_eq!(parse_value("-1.5e-2"), crate::ImmediateValue::F64(-0.015));
         assert_eq!(parse_value("-1.5E+2"), crate::ImmediateValue::F64(-150.0));
+        // Triton emits integral float constants without a fractional part
+        // (e.g. `setp.gt.f32 %p, %r2, 20.;`), and leading-dot forms are legal.
+        assert_eq!(parse_value("20."), crate::ImmediateValue::F64(20.0));
+        assert_eq!(parse_value("20.e3"), crate::ImmediateValue::F64(20000.0));
+        assert_eq!(parse_value(".5"), crate::ImmediateValue::F64(0.5));
     }
 }
