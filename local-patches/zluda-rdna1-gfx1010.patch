@@ -6628,6 +6628,64 @@ index 0000000000000000000000000000000000000000..185778479c142ca2935308e35300471a
 +
 +if __name__ == "__main__":
 +    sys.exit(main())
+diff --git a/bench/fla_autoinstall_check.py b/bench/fla_autoinstall_check.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3c7f169beb53b4b7c7c9663be3434dce303552e0
+--- /dev/null
++++ b/bench/fla_autoinstall_check.py
+@@ -0,0 +1,52 @@
++"""Check that FLA works through the auto-install path only.
++
++Run under the ZLUDA launcher with
++``ZLUDA_AUTO_OPS=1`` and a *fresh* Triton cache directory:
++
++    $env:ZLUDA_AUTO_OPS = '1'
++    $env:TRITON_CACHE_DIR = "$env:TEMP\fla_auto_cache"
++    .\run-zluda.cmd venv\Scripts\python.exe bench\fla_autoinstall_check.py
++
++Nothing here imports ``zluda_ops.fla_compat`` directly: the compat layer must be
++installed by ``zluda_ops.auto`` (which the venv's ``zluda_auto.pth`` imports when
++``ZLUDA_AUTO_OPS=1``), i.e. this reproduces what a normal training/serving
++script sees.
++"""
++import sys
++
++import torch
++
++import fla  # imported before anything else from the FLA stack
++from fla.ops.gated_delta_rule import chunk_gated_delta_rule
++from fla.utils import IS_TF32_SUPPORTED
++
++DEV = "cuda"
++DT = torch.float16
++B, T, H, K, V = 2, 32, 4, 32, 32
++
++torch.manual_seed(0)
++q = torch.randn(B, T, H, K, device=DEV, dtype=DT)
++k = torch.randn(B, T, H, K, device=DEV, dtype=DT)
++v = torch.randn(B, T, H, V, device=DEV, dtype=DT)
++g = torch.nn.functional.logsigmoid(torch.randn(B, T, H, device=DEV, dtype=DT))
++beta = torch.rand(B, T, H, device=DEV, dtype=DT) * 0.5
++q = q / q.norm(dim=-1, keepdim=True)
++k = k / k.norm(dim=-1, keepdim=True)
++
++ok = True
++print(f"IS_TF32_SUPPORTED={IS_TF32_SUPPORTED}", flush=True)
++if IS_TF32_SUPPORTED:
++    ok = False
++    print("FAIL: auto-install did not switch FLA to IEEE", flush=True)
++
++try:
++    o, _ = chunk_gated_delta_rule(q, k, v, g, beta, output_final_state=True)
++    finite = bool(torch.isfinite(o).all())
++    print(f"OK   chunk_gated_delta_rule shape={tuple(o.shape)} finite={finite}", flush=True)
++    ok = ok and finite
++except Exception as e:  # noqa: BLE001
++    ok = False
++    print(f"FAIL chunk_gated_delta_rule: {type(e).__name__}: {e}", flush=True)
++
++print("AUTOINSTALL", "OK" if ok else "FAIL", flush=True)
++sys.exit(0 if ok else 1)
 diff --git a/bench/fla_fixtest.py b/bench/fla_fixtest.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..920f59c257ed419ab3b5a989519374d22c4ca80b
@@ -31143,10 +31201,10 @@ index 0000000000000000000000000000000000000000..82c3b4d2e1117e04f122c378af7c46ff
 +   артефактах 29.11 + двух лёгких проверках (torch-import/is_pinned, CPU pre-commit).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..a56e2eba7ff4de6759e82c4aea73a72b96721015
+index 0000000000000000000000000000000000000000..dbe82340393c81fb66edce2337d7e17232b15615
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,250 @@
+@@ -0,0 +1,252 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -31396,7 +31454,9 @@ index 0000000000000000000000000000000000000000..a56e2eba7ff4de6759e82c4aea73a72b
 +лексера PTX-литералов. Проверка: `bench/fla_fixtest.py` — GLA/GDN fwd+bwd OK
 +(расхождение с эталоном 1.2e-04 / 5.0e-03), `bench/fla_probe.py` — 13/14 OK
 +(единственный SKIP — Mamba3, внешний `mamba_ssm`; Mamba2 работает через naive
-+fallback). Подробности: docs/FLA_ZLUDA.md.
++fallback). Авто-подключение проверено отдельно (`ZLUDA_AUTO_OPS=1` + свежий
++кэш, `bench/fla_autoinstall_check.py` → `AUTOINSTALL OK`). Подробности:
++docs/FLA_ZLUDA.md.
 diff --git a/docs/CROSS_BACKEND_COMPARISON.md b/docs/CROSS_BACKEND_COMPARISON.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a7530564f
@@ -31815,10 +31875,10 @@ index 0000000000000000000000000000000000000000..aa6786a7e4c5d83d96eae7036b392920
 +
 diff --git a/docs/FLA_ZLUDA.md b/docs/FLA_ZLUDA.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..140e4dfbd706e4406b7bb2714ce3cf3445208426
+index 0000000000000000000000000000000000000000..9a73e099d2ff20fd4b34c1730fcdb203d7c5a475
 --- /dev/null
 +++ b/docs/FLA_ZLUDA.md
-@@ -0,0 +1,160 @@
+@@ -0,0 +1,178 @@
 +# FLA (flash-linear-attention) под ZLUDA: GLA / GDN / RWKV6 / DeltaNet
 +
 +**Дата:** 2026-12-07. Пакеты: `fla-core 0.6.0`, `flash-linear-attention 0.6.0`,
@@ -31919,6 +31979,10 @@ index 0000000000000000000000000000000000000000..140e4dfbd706e4406b7bb2714ce3cf34
 +- слои: `GatedLinearAttention`, `GatedDeltaNet`, `DeltaNet`, `RWKV6Attention`,
 +  `Mamba2`.
 +- Тайминги: `chunk_gla` 0.625 ms, `chunk_delta_rule` 0.720 ms (B=2, T=64, H=4, K=32, fp16).
++- `bench/fla_autoinstall_check.py` — проверка «как у обычного пользователя»:
++  `ZLUDA_AUTO_OPS=1` + **свежий** `TRITON_CACHE_DIR`, без явного импорта
++  `fla_compat`; `IS_TF32_SUPPORTED=False`, `chunk_gated_delta_rule` OK,
++  `AUTOINSTALL OK` (то есть слой действительно подхватывается автоматически).
 +
 +### Тесты в процессе написания
 +
@@ -31961,14 +32025,27 @@ index 0000000000000000000000000000000000000000..140e4dfbd706e4406b7bb2714ce3cf34
 +## Запуск
 +
 +```powershell
-+# всё под ZLUDA-обёрткой (она же ставит TRITON_F32_DEFAULT=ieee)
++# 1) Самый простой путь: включить авто-патчи zluda_ops (тогда fla_compat
++#    подхватится сам — без этого шага rewrite'атся только дефолтные
++#    точности tl.dot через TRITON_F32_DEFAULT, а явные 'tf32'-constexpr в GDN
++#    останутся и kernels не загрузятся).
++$env:ZLUDA_AUTO_OPS = '1'
++.\run-zluda.cmd venv\Scripts\python.exe your_script.py
++
++# 2) В своём скрипте: явно импортировать слой один раз до импорта fla-операций.
++#    import zluda_ops.auto   # ставит все авто-патчи, включая fla_compat
++
++# Проверки/диагностика:
 +.\run-zluda.cmd venv\Scripts\python.exe bench\fla_probe.py
 +.\run-zluda.cmd venv\Scripts\python.exe bench\fla_fixtest.py
-+
-+# свои скрипты: достаточно import zluda_ops.auto (fla_compat подхватится сам)
 +```
 +
-+Переменные: `ZLUDA_AUTO_FLA=0`, `ZLUDA_FLA_DISABLE=1`, `ZLUDA_FLA_PURGE_CACHE=0`.
++`fla_compat` ставится и без `run-zluda.cmd` (переменные окружения выставляет
++сам), но `run-zluda.cmd` нужен для ZLUDA-драйвера/PTXAS и дефолта
++`TRITON_F32_DEFAULT=ieee`.
++
++Переменные: `ZLUDA_AUTO_OPS=1` (включить авто-патчи вообще),
++`ZLUDA_AUTO_FLA=0`, `ZLUDA_FLA_DISABLE=1`, `ZLUDA_FLA_PURGE_CACHE=0`.
 +
 +## Файлы
 +
@@ -31977,8 +32054,9 @@ index 0000000000000000000000000000000000000000..140e4dfbd706e4406b7bb2714ce3cf34
 +- `run-zluda.cmd` — дефолт `TRITON_F32_DEFAULT=ieee`.
 +- `ptx_parser/src/lib.rs` — float-литералы; `ptx_parser/examples/check_ptx.rs` — диагностика.
 +- `bench/fla_probe.py`, `bench/fla_fixtest.py`, `bench/fla_gdn_diag.py`,
-+  `bench/fla_tf32_ieee.py`, `bench/fla_ptx_scan.py`, `bench/fla_repro.py`,
-+  `bench/fla_load_steps.py` — тесты и диагностика.
++  `bench/fla_autoinstall_check.py`, `bench/fla_tf32_ieee.py`,
++  `bench/fla_ptx_scan.py`, `bench/fla_repro.py`, `bench/fla_load_steps.py` —
++  тесты и диагностика.
 diff --git a/docs/INFRA_FIXES.md b/docs/INFRA_FIXES.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..01dd243b8e12759a2e20d854f8e4506675c2e8e1
