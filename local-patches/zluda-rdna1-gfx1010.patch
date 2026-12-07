@@ -2262,10 +2262,10 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..10d713f1795c89911b083404c1ce18201e31ec6a
+index 0000000000000000000000000000000000000000..d4d69b6fbdde653f427fdd76140acfa6d8937b0e
 --- /dev/null
 +++ b/ROADMAP.md
-@@ -0,0 +1,717 @@
+@@ -0,0 +1,734 @@
 +# Roadmap — ZLUDA on gfx1010 (Radeon RX 5700 XT)
 +
 +Status: ZLUDA v7-preview.21 builds and runs on gfx1010 with a unified ROCm 10.1
@@ -2914,6 +2914,23 @@ index 0000000000000000000000000000000000000000..10d713f1795c89911b083404c1ce1820
 +  caused by lower power draw/higher clocks. The old 9.2–9.6 TF readings came
 +  from uninitialised `hipMalloc` buffers in raw-HIP scripts; there is no
 +  ZLUDA/torch gap, and the 8.8–9.2 TF SS target is withdrawn.
++
++### 2026-12-07 — FLA (flash-linear-attention) на ZLUDA
++
++- Причина падения FLA-кернелов: tf32 `mma.m16n8k8` (FLA думает, что sm86 —
++  это tensor cores) + устаревший кэш Triton + float-литерал `20.` в PTX-парсере.
++- Сделано: `zluda_ops/fla_compat.py`, дефолт `TRITON_F32_DEFAULT=ieee` в
++  `run-zluda.cmd`, фикс лексера `ptx_parser/src/lib.rs`, пример
++  `ptx_parser/examples/check_ptx.rs`, тесты `bench/fla_*.py`.
++- Результат: GLA/GDN chunk fwd+bwd и слои GLA/GDN/DeltaNet/RWKV6/Mamba2 — OK;
++  `bench/fla_probe.py` 13/14 (SKIP только Mamba3 — внешний `mamba_ssm`).
++  Детали: docs/FLA_ZLUDA.md.
++- Mamba2/3 — обёртки над `mamba_ssm` (в FLA нет mamba-кернелов): Mamba2 идёт
++  через naive fallback, Mamba3 требует внешний пакет с Mamba-3/TileLang
++  кернелами (отдельная задача, вне ZLUDA).
++- Осталось (отложено): программная эмуляция tf32 `m16n8k8` в PTX-парсере
++  (на RDNA1 нет аппаратного tf32), context-parallel
++  `fla/ops/cp/chunk_merge.py` (жёсткий `tf32x3`), `torch.compile` поверх FLA.
 +
 +## P0 status (2026-11-24)
 +
@@ -6611,6 +6628,893 @@ index 0000000000000000000000000000000000000000..185778479c142ca2935308e35300471a
 +
 +if __name__ == "__main__":
 +    sys.exit(main())
+diff --git a/bench/fla_fixtest.py b/bench/fla_fixtest.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..920f59c257ed419ab3b5a989519374d22c4ca80b
+--- /dev/null
++++ b/bench/fla_fixtest.py
+@@ -0,0 +1,254 @@
++"""Validate the FLA compatibility layer (IEEE dots) under ZLUDA.
++
++Runs GLA / GatedDeltaNet chunk forward+backward and Mamba2/Mamba3 layer forward
++after zluda_ops.fla_compat.install(), comparing chunk kernels against the
++fused-recurrent implementations where the decay layouts match.
++"""
++import os
++import time
++import traceback
++
++# Simulate a plain user process: no global Triton precision override, the
++# compat layer must set it itself.
++os.environ.pop("TRITON_F32_DEFAULT", None)
++
++import torch
++
++import zluda_ops.fla_compat as fla_compat
++
++print("install ->", fla_compat.install(verbose=True), flush=True)
++print("TRITON_F32_DEFAULT =", os.environ.get("TRITON_F32_DEFAULT"), flush=True)
++
++DEV = "cuda"
++DT = torch.float16
++B, T, H, K, V = 2, 64, 4, 32, 32
++torch.manual_seed(0)
++
++q = torch.randn(B, T, H, K, device=DEV, dtype=DT, requires_grad=True)
++k = torch.randn(B, T, H, K, device=DEV, dtype=DT, requires_grad=True)
++v = torch.randn(B, T, H, V, device=DEV, dtype=DT, requires_grad=True)
++g4 = torch.nn.functional.logsigmoid(
++    torch.randn(B, T, H, K, device=DEV, dtype=DT, requires_grad=True)
++)
++beta = torch.rand(B, T, H, device=DEV, dtype=DT, requires_grad=True)
++
++from fla.ops.gla import chunk_gla, fused_recurrent_gla
++from fla.ops.gated_delta_rule import (
++    chunk_gated_delta_rule,
++    fused_recurrent_gated_delta_rule,
++)
++
++import fla.ops.gated_delta_rule.chunk_fwd as gdn_chunk_fwd
++
++print("SOLVE_TRIL_DOT_PRECISION =", gdn_chunk_fwd.SOLVE_TRIL_DOT_PRECISION, flush=True)
++
++
++def first(x):
++    return x[0] if isinstance(x, tuple) else x
++
++
++def run(name, fn, needs_grad=False):
++    try:
++        out = fn()
++        o = first(out)
++        if not torch.is_tensor(o):
++            print(f"OK   {name:<42} returned {type(o).__name__}", flush=True)
++            return o
++        print(f"OK   {name:<42} shape={tuple(o.shape)} "
++              f"finite={bool(torch.isfinite(o).all())} "
++              f"mean_abs={o.float().abs().mean().item():.5f}", flush=True)
++        if needs_grad:
++            try:
++                o.float().sum().backward()
++                ok = all(
++                    x.grad is None or bool(torch.isfinite(x.grad).all())
++                    for x in (q, k, v, g4, beta)
++                )
++                print(f"OK   {name + ' backward':<42} grads_finite={ok}", flush=True)
++            except Exception:  # noqa: BLE001
++                print(f"FAIL {name + ' backward':<42}\n"
++                      f"{traceback.format_exc()[-1200:]}", flush=True)
++        return o
++    except Exception as e:  # noqa: BLE001
++        msg = str(e)
++        dep = ("unavailable" in msg or "Install " in msg or "mamba_ssm" in msg
++               or isinstance(e, ImportError))
++        if dep:
++            print(f"SKIP {name:<42} external dependency: {msg.splitlines()[0][:160]}", flush=True)
++        else:
++            print(f"FAIL {name:<42}\n{traceback.format_exc()[-1800:]}", flush=True)
++        return None
++
++
++def timeit(fn, n=5):
++    for _ in range(2):
++        fn()
++    torch.cuda.synchronize()
++    ts = []
++    for _ in range(n):
++        torch.cuda.synchronize()
++        t0 = time.perf_counter()
++        fn()
++        torch.cuda.synchronize()
++        ts.append((time.perf_counter() - t0) * 1e3)
++    ts.sort()
++    return ts[len(ts) // 2]
++
++
++def fresh(requires_grad=False):
++    q = torch.randn(B, T, H, K, device=DEV, dtype=DT)
++    k = torch.randn(B, T, H, K, device=DEV, dtype=DT)
++    v = torch.randn(B, T, H, V, device=DEV, dtype=DT, requires_grad=requires_grad)
++    g4 = torch.nn.functional.logsigmoid(
++        torch.randn(B, T, H, K, device=DEV, dtype=DT, requires_grad=requires_grad)
++    )
++    beta = torch.rand(B, T, H, device=DEV, dtype=DT, requires_grad=requires_grad) * 0.5
++    # Normalise before enabling autograd so q/k stay leaf tensors.
++    q = q / q.norm(dim=-1, keepdim=True)
++    k = k / k.norm(dim=-1, keepdim=True)
++    if requires_grad:
++        q.requires_grad_(True)
++        k.requires_grad_(True)
++    return q, k, v, g4, beta
++
++
++def run_fwd_bwd(name, fwd, ref):
++    # Fresh leaf tensors per op: the chunk kernels and the Triton autotuner
++    # reuse graphs, so sharing tensors between the GLA and GDN checks makes
++    # autograd complain about a second backward pass through the same graph.
++    q, k, v, g4, beta = fresh(requires_grad=True)
++    try:
++        out = first(fwd(q, k, v, g4, beta))
++        if not torch.is_tensor(out):
++            print(f"OK   {name:<42} returned {type(out).__name__}", flush=True)
++            return out
++        print(f"OK   {name:<42} shape={tuple(out.shape)} "
++              f"finite={bool(torch.isfinite(out).all())} "
++              f"mean_abs={out.float().abs().mean().item():.5f}", flush=True)
++        out.float().sum().backward()
++        named = [(n, g) for n, g in zip("qkvbg", [q.grad, k.grad, v.grad, beta.grad, g4.grad])
++                 if g is not None]
++        ok = bool(named) and all(bool(torch.isfinite(g).all()) for _, g in named)
++        missing = [n for n, g in zip("qkvbg", [q.grad, k.grad, v.grad, beta.grad, g4.grad])
++                   if g is None]
++        print(f"OK   {name + ' backward':<42} grads_finite={ok} "
++              f"checked={[n for n, _ in named]} missing={missing}", flush=True)
++    except Exception:  # noqa: BLE001
++        print(f"FAIL {name:<42}\n{traceback.format_exc()[-1800:]}", flush=True)
++        return None
++    # Reference check on detached inputs, same values as the forward above.
++    try:
++        args = [x.detach() for x in (q, k, v, g4, beta)]
++        r = first(ref(*args))
++        d = (out.detach().float() - r.float()).abs()
++        nan = int(torch.isnan(d).sum())
++        good = d[torch.isfinite(d)]
++        mx = good.max().item() if good.numel() else float("nan")
++        mn = good.mean().item() if good.numel() else float("nan")
++        print(f"OK   {name} vs recurrent max={mx:.4e} mean={mn:.4e} "
++              f"nan={nan}/{d.numel()}", flush=True)
++    except Exception:  # noqa: BLE001
++        print(f"     {name} recurrences compare skipped: "
++              f"{traceback.format_exc().splitlines()[-1]}", flush=True)
++    return out.detach()
++
++
++def timeit_op(name, fwd):
++    q, k, v, g4, beta = fresh()
++    args = (q, k, v, g4, beta)
++    try:
++        ms = timeit(lambda: first(fwd(*args)))
++        print(f"     {name} ms={ms:.3f}", flush=True)
++    except Exception:  # noqa: BLE001
++        print(f"FAIL {name} timing\n{traceback.format_exc()[-800:]}", flush=True)
++
++
++def manual_gdn(q, k, v, g4, beta):
++    """Plain fp32 delta-rule recurrence (FLA fused_recurrent GDN disagrees with
++    the chunk kernel in fp16, so the kernel is checked against first principles
++    instead).  FLA's gated delta rule takes a per-head log decay g [B,T,H]
++    (the per-key g4 is reduced exactly like the call site does)."""
++    qf, kf, vf, gf, bf = [x.float() for x in (q, k, v, g4, beta)]
++    gf = gf.mean(-1)
++    scale = K ** -0.5
++    s = torch.zeros(B, H, K, V, device=DEV, dtype=torch.float32)
++    outs = []
++    for t in range(T):
++        kt = kf[:, t]
++        vt = vf[:, t]
++        qs = qf[:, t] * scale
++        v_new = bf[:, t].unsqueeze(-1) * (
++            vt - torch.einsum('bhk,bhkv->bhv', kt, s)
++        )
++        s = torch.exp(gf[:, t]).unsqueeze(-1).unsqueeze(-1) * s + \
++            kt.unsqueeze(-1) * v_new.unsqueeze(-2)
++        outs.append(torch.einsum('bhk,bhkv->bhv', qs, s))
++    return torch.stack(outs, dim=1)
++
++
++gla = run_fwd_bwd(
++    "chunk_gla fwd+bwd",
++    lambda q, k, v, g, b: chunk_gla(q, k, v, g),
++    lambda q, k, v, g, b: fused_recurrent_gla(q, k, v, g),
++)
++if gla is not None:
++    timeit_op("chunk_gla", lambda q, k, v, g, b: chunk_gla(q, k, v, g))
++
++gd = run_fwd_bwd(
++    "chunk_gated_delta_rule fwd+bwd",
++    lambda q, k, v, g, b: chunk_gated_delta_rule(q, k, v, g.mean(-1), b),
++    lambda q, k, v, g, b: manual_gdn(q, k, v, g, b),
++)
++if gd is not None:
++    timeit_op("chunk_gdn", lambda q, k, v, g, b: chunk_gated_delta_rule(q, k, v, g.mean(-1), b))
++
++
++# ---- layers --------------------------------------------------------------
++# FLA 0.6.0 layer constructors differ from the raw ops: GLA derives K/V from
++# hidden_size*expand_k / hidden_size*expand_v, GatedDeltaNet takes head_dim,
++# and Mamba2/Mamba3 are thin wrappers around the external `mamba_ssm` package
++# (their Triton/SSM kernels are NOT part of FLA), so without mamba_ssm they are
++# expected to skip with a clear message rather than fail on ZLUDA.
++x = torch.randn(B, T, 64, device=DEV, dtype=DT)
++
++
++def mamba2_layer():
++    from fla.layers.mamba2 import Mamba2
++
++    m = Mamba2(hidden_size=64, num_heads=8, head_dim=16, state_size=16, expand=2,
++               conv_kernel=4, chunk_size=64).to(DEV, DT)
++    return m(x)
++
++
++def mamba3_layer():
++    from fla.layers.mamba3 import Mamba3
++
++    m = Mamba3(hidden_size=64, head_dim=16, state_size=16, expand=2,
++               chunk_size=16).to(DEV, DT)
++    return m(x)
++
++
++def gla_layer():
++    from fla.layers.gla import GatedLinearAttention
++
++    m = GatedLinearAttention(hidden_size=64, num_heads=H, mode="chunk").to(DEV, DT)
++    return m(x)
++
++
++def gdn_layer():
++    from fla.layers.gated_deltanet import GatedDeltaNet
++
++    m = GatedDeltaNet(hidden_size=64, num_heads=H, head_dim=K, expand_v=2,
++                      mode="chunk").to(DEV, DT)
++    return m(x)
++
++
++for name, fn in (
++    ("layer GatedLinearAttention", gla_layer),
++    ("layer GatedDeltaNet", gdn_layer),
++    ("layer Mamba2", mamba2_layer),
++    ("layer Mamba3", mamba3_layer),
++):
++    run(name, fn)
++
++print("DONE", flush=True)
+diff --git a/bench/fla_gdn_diag.py b/bench/fla_gdn_diag.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..61377c7d067ba698af95629593ecf525a225faaf
+--- /dev/null
++++ b/bench/fla_gdn_diag.py
+@@ -0,0 +1,102 @@
++"""Diagnose FLA chunked GDN/delta-rule numerics on ZLUDA.
++
++The chunk kernels now compile and load (TF32 MMA removed), but their output
++disagreed with FLA's fused-recurrent reference.  This script checks both
++flavours against a straightforward fp64 PyTorch recurrence on the same shape
++(so the compiled kernels are reused from the Triton cache).
++
++Delta-rule state update (matches FLA's fused_recurrent kernel):
++    S <- exp(g) * S  +  k^T * v_new
++    v_new = beta * (v - k S)
++    o = (q * scale) S
++"""
++import torch
++
++import zluda_ops.fla_compat as fla_compat
++
++fla_compat.install()
++
++DEV = "cuda"
++DT = torch.float16
++torch.manual_seed(0)
++
++B, T, H, K, V = 2, 64, 4, 32, 32
++scale = K ** -0.5
++
++q = torch.randn(B, T, H, K, device=DEV, dtype=DT)
++k = torch.randn(B, T, H, K, device=DEV, dtype=DT)
++v = torch.randn(B, T, H, V, device=DEV, dtype=DT)
++g = torch.nn.functional.logsigmoid(torch.randn(B, T, H, device=DEV, dtype=DT))
++beta = torch.rand(B, T, H, device=DEV, dtype=DT) * 0.5
++
++# Delta-rule updates are only contractive for normalised keys; with raw N(0,1)
++# keys of norm sqrt(K) the state update (I - beta k k^T) explodes and fp16
++# overflows in both FLA implementations (a test-harness bug, not a kernel bug).
++q = q / q.norm(dim=-1, keepdim=True)
++k = k / k.norm(dim=-1, keepdim=True)
++
++
++def stats(name, x):
++    x = x.float()
++    print(f"{name:<30} finite={bool(torch.isfinite(x).all())} "
++          f"nan={int(torch.isnan(x).sum())} inf={int(torch.isinf(x).sum())} "
++          f"mean_abs={x.abs().mean().item():.6g} max_abs={x.abs().max().item():.6g}",
++          flush=True)
++
++
++def manual():
++    # fp32: ZLUDA has no fp64 batched GEMM (cublasDgemmStridedBatched is
++    # NOT_SUPPORTED), and the comparison tolerance is fp16-level anyway.
++    qf, kf, vf, gf, bf = [x.float() for x in (q, k, v, g, beta)]
++    S = torch.zeros(B, H, K, V, dtype=torch.float32, device=DEV)
++    outs = []
++    for t in range(T):
++        kt = kf[:, t]                                   # [B,H,K]
++        vt = vf[:, t]
++        qt = qf[:, t] * scale
++        v_new = bf[:, t].unsqueeze(-1) * (vt - torch.einsum('bhk,bhkv->bhv', kt, S))
++        S = torch.exp(gf[:, t]).unsqueeze(-1).unsqueeze(-1) * S + \
++            kt.unsqueeze(-1) * v_new.unsqueeze(-2)
++        outs.append(torch.einsum('bhk,bhkv->bhv', qt, S))
++    return torch.stack(outs, dim=1).float()
++
++
++from fla.ops.gated_delta_rule import (
++    chunk_gated_delta_rule,
++    fused_recurrent_gated_delta_rule,
++)
++from fla.ops.delta_rule import chunk_delta_rule, fused_recurrent_delta_rule
++
++ref = manual()
++stats("manual fp32", ref)
++
++gden = g  # [B,T,H] already
++outs = {}
++for name, fn, args in (
++    ("gdn.chunk", chunk_gated_delta_rule, (q, k, v, gden, beta)),
++    ("gdn.fused_recurrent", fused_recurrent_gated_delta_rule, (q, k, v, gden, beta)),
++    ("delta.chunk", chunk_delta_rule, (q, k, v, beta)),
++    ("delta.fused_recurrent", fused_recurrent_delta_rule, (q, k, v, beta)),
++):
++    try:
++        out = fn(*args)
++        out = out[0] if isinstance(out, tuple) else out
++        outs[name] = out
++        stats(name, out)
++        d = (out.float() - ref).abs()
++        print(f"     vs manual: max={d.max().item():.6g} mean={d.mean().item():.6g} "
++              f"nan={int(torch.isnan(d).sum())}", flush=True)
++    except Exception as e:  # noqa: BLE001
++        print(f"{name} FAILED: {type(e).__name__}: {str(e).splitlines()[0][:200]}",
++              flush=True)
++
++if "gdn.chunk" in outs and "gdn.fused_recurrent" in outs:
++    d = (outs["gdn.chunk"].float() - outs["gdn.fused_recurrent"].float()).abs()
++    print(f"gdn chunk vs recurrent: max={d.max().item():.6g} "
++          f"mean={d.mean().item():.6g} nan={int(torch.isnan(d).sum())}", flush=True)
++if "delta.chunk" in outs and "delta.fused_recurrent" in outs:
++    d = (outs["delta.chunk"].float() - outs["delta.fused_recurrent"].float()).abs()
++    print(f"delta chunk vs recurrent: max={d.max().item():.6g} "
++          f"mean={d.mean().item():.6g} nan={int(torch.isnan(d).sum())}", flush=True)
++
++print("DONE", flush=True)
+diff --git a/bench/fla_load_steps.py b/bench/fla_load_steps.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b7da574883e5dc732c04c06f30741e6648149dfe
+--- /dev/null
++++ b/bench/fla_load_steps.py
+@@ -0,0 +1,66 @@
++"""Step through what triton's loadBinary does, on the dumped FLA PTX kernel."""
++import ctypes
++import glob
++import os
++import sys
++
++import torch  # noqa: F401  (initialises ZLUDA nvcuda/context)
++torch.zeros(1, device="cuda")
++torch.cuda.synchronize()
++
++lib = ctypes.WinDLL("nvcuda.dll")
++lib.cuModuleLoadData.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_char_p]
++lib.cuModuleLoadData.restype = ctypes.c_int
++lib.cuModuleGetFunction.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_void_p, ctypes.c_char_p]
++lib.cuModuleGetFunction.restype = ctypes.c_int
++lib.cuFuncGetAttribute.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_int, ctypes.c_void_p]
++lib.cuFuncGetAttribute.restype = ctypes.c_int
++lib.cuDeviceGetAttribute.argtypes = [ctypes.POINTER(ctypes.c_int), ctypes.c_int, ctypes.c_int]
++lib.cuDeviceGetAttribute.restype = ctypes.c_int
++lib.cuGetErrorString.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_char_p)]
++lib.cuGetErrorString.restype = ctypes.c_int
++
++
++def err(rc):
++    msg = ctypes.c_char_p()
++    lib.cuGetErrorString(rc, ctypes.byref(msg))
++    return f"rc={rc} {msg.value!r}"
++
++
++def main(path):
++    raw = open(path, "rb").read()
++    name = None
++    for line in raw.decode("utf-8", "replace").splitlines():
++        s = line.strip()
++        if s.startswith(".visible .entry") or s.startswith(".entry"):
++            name = s.split()[-1].split("(")[0]
++            break
++    print("file:", os.path.basename(path), "bytes:", len(raw), "entry:", name, flush=True)
++
++    mod = ctypes.c_void_p()
++    rc = lib.cuModuleLoadData(ctypes.byref(mod), raw)
++    print("cuModuleLoadData      ", err(rc), flush=True)
++    if rc != 0:
++        return
++    fun = ctypes.c_void_p()
++    rc = lib.cuModuleGetFunction(ctypes.byref(fun), mod, name.encode())
++    print("cuModuleGetFunction   ", err(rc), flush=True)
++    if rc != 0:
++        return
++    for attr, label in [(4, "NUM_REGS"), (3, "LOCAL_SIZE_BYTES"), (1, "SHARED_SIZE_BYTES"),
++                        (8, "MAX_DYNAMIC_SHARED"), (0, "MAX_THREADS_PER_BLOCK")]:
++        val = ctypes.c_int(0)
++        rc = lib.cuFuncGetAttribute(ctypes.byref(val), attr, fun)
++        print(f"cuFuncGetAttribute {label:<18}", err(rc), "value=", val.value, flush=True)
++    for attr, label in [(97, "MAX_SHARED_PER_BLOCK_OPTIN"), (16, "MAX_SHARED_PER_MP"),
++                        (81, "MAX_THREADS_PER_MP")]:
++        val = ctypes.c_int(0)
++        rc = lib.cuDeviceGetAttribute(ctypes.byref(val), attr, 0)
++        print(f"cuDeviceGetAttribute {label:<18}", err(rc), "value=", val.value, flush=True)
++
++
++if __name__ == "__main__":
++    files = sys.argv[1:] or glob.glob(os.path.join(os.path.dirname(__file__), "results", "fla_fail_*.ptx"))
++    for f in files:
++        main(f)
++        print("-" * 70, flush=True)
+diff --git a/bench/fla_probe.py b/bench/fla_probe.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..1c2c5a66027eb49f1c36c9dbc4651eedadbaa06f
+--- /dev/null
++++ b/bench/fla_probe.py
+@@ -0,0 +1,182 @@
++"""Probe FLA Triton kernels under ZLUDA: GLA, DeltaNet, GDN, RWKV6, GSA, Mamba.
++
++The compat layer (``zluda_ops.fla_compat``) switches FLA away from TF32 dots,
++because ZLUDA's PTX parser has no ``mma.*.tf32`` support and RDNA1 has no tensor
++cores.  Every case is run in the same process; failures print the Triton/JIT
++exception tail so the unsupported instruction is visible.
++
++Layers for Mamba2/Mamba3 are pure FLA wrappers around the external `mamba_ssm`
++package (its Triton/CUTLASS kernels are *not* shipped by FLA), so without
++`mamba_ssm` they are expected to report an external-dependency skip.
++"""
++import sys
++import time
++import traceback
++
++import torch
++
++import zluda_ops.fla_compat as fla_compat
++
++fla_compat.install(verbose=True)
++
++DEV = "cuda"
++DT = torch.float16
++B, T, H, K, V = 2, 64, 4, 32, 32
++torch.manual_seed(0)
++
++RESULTS = []
++
++
++def case(name, fn, dep_ok=False):
++    t0 = time.perf_counter()
++    is_dep = False
++    try:
++        out = fn()
++        if isinstance(out, tuple):
++            info = tuple(x.shape if torch.is_tensor(x) else x for x in out[:2])
++        elif torch.is_tensor(out):
++            info = tuple(out.shape)
++        else:
++            info = repr(out)
++        ok = True
++        print(f"OK   {name:<38} {info}", flush=True)
++    except Exception as e:  # noqa: BLE001
++        msg = str(e)
++        is_dep = any(s in msg for s in (
++            "mamba_ssm", "TileLang", "unavailable", "Install ",
++            "causal_conv1d",
++        )) or isinstance(e, (ImportError, ModuleNotFoundError))
++        ok = False
++        if is_dep:
++            print(f"SKIP {name:<38} external dependency: {msg.splitlines()[0][:150]}",
++                  flush=True)
++        else:
++            print(f"FAIL {name:<38}\n{traceback.format_exc()[-1600:]}", flush=True)
++    RESULTS.append((name, None if is_dep else ok))
++    return ok
++
++
++def first(x):
++    return x[0] if isinstance(x, tuple) else x
++
++
++def bench(name, fn, n=3):
++    try:
++        for _ in range(2):
++            fn()
++        torch.cuda.synchronize()
++        ts = []
++        for _ in range(n):
++            torch.cuda.synchronize()
++            t0 = time.perf_counter()
++            fn()
++            torch.cuda.synchronize()
++            ts.append((time.perf_counter() - t0) * 1e3)
++        ts.sort()
++        print(f"     {name} ms={ts[len(ts) // 2]:.3f}", flush=True)
++    except Exception:  # noqa: BLE001
++        pass
++
++
++# ---------------- raw ops ---------------------------------------------------
++from fla.ops.gla import chunk_gla, fused_recurrent_gla
++from fla.ops.gated_delta_rule import (
++    chunk_gated_delta_rule,
++    fused_recurrent_gated_delta_rule,
++)
++from fla.ops.delta_rule import chunk_delta_rule, fused_recurrent_delta_rule
++from fla.ops.rwkv6 import chunk_rwkv6, fused_recurrent_rwkv6
++
++q = torch.randn(B, T, H, K, device=DEV, dtype=DT)
++k = torch.randn(B, T, H, K, device=DEV, dtype=DT)
++v = torch.randn(B, T, H, V, device=DEV, dtype=DT)
++g = torch.randn(B, T, H, device=DEV, dtype=DT)
++g4 = torch.nn.functional.logsigmoid(torch.randn(B, T, H, K, device=DEV, dtype=DT))
++beta = torch.rand(B, T, H, device=DEV, dtype=DT) * 0.5
++# Delta-rule state updates are only contractive for normalised keys; raw N(0,1)
++# keys (norm sqrt(K)) overflow in fp16 in every implementation.
++q = q / q.norm(dim=-1, keepdim=True)
++k = k / k.norm(dim=-1, keepdim=True)
++
++case("gla.chunk_gla", lambda: chunk_gla(q, k, v, g4))
++case("gla.fused_recurrent_gla", lambda: fused_recurrent_gla(q, k, v, g4))
++case("gdn.chunk_gated_delta_rule",
++     lambda: chunk_gated_delta_rule(q, k, v, g, beta))
++case("gdn.fused_recurrent_gdr",
++     lambda: fused_recurrent_gated_delta_rule(q, k, v, g, beta))
++case("delta_rule.chunk_delta_rule", lambda: chunk_delta_rule(q, k, v, beta))
++case("delta_rule.fused_recurrent_delta_rule",
++     lambda: fused_recurrent_delta_rule(q, k, v, beta))
++
++# RWKV6: r, k, v plus per-key log-decay w and per-head bonus u.
++w = torch.nn.functional.logsigmoid(torch.randn(B, T, H, K, device=DEV, dtype=DT))
++u = torch.zeros(H, K, device=DEV, dtype=DT)
++case("rwkv6.chunk_rwkv6", lambda: chunk_rwkv6(q, k, v, w, u))
++case("rwkv6.fused_recurrent_rwkv6", lambda: fused_recurrent_rwkv6(q, k, v, w, u))
++
++# ---------------- layers ----------------------------------------------------
++x = torch.randn(B, T, 64, device=DEV, dtype=DT)
++
++
++def layer_gla():
++    from fla.layers.gla import GatedLinearAttention
++
++    m = GatedLinearAttention(hidden_size=64, num_heads=H, mode="chunk").to(DEV, DT)
++    return first(m(x))
++
++
++def layer_gdn():
++    from fla.layers.gated_deltanet import GatedDeltaNet
++
++    m = GatedDeltaNet(hidden_size=64, num_heads=H, head_dim=K, expand_v=2,
++                      mode="chunk").to(DEV, DT)
++    return first(m(x))
++
++
++def layer_delta_net():
++    from fla.layers.delta_net import DeltaNet
++
++    m = DeltaNet(hidden_size=64, num_heads=H, expand_k=1.0, expand_v=1.0,
++                 mode="chunk").to(DEV, DT)
++    return first(m(x))
++
++
++def layer_rwkv6():
++    from fla.layers.rwkv6 import RWKV6Attention
++
++    m = RWKV6Attention(hidden_size=64, num_heads=H, mode="chunk").to(DEV, DT)
++    return first(m(x))
++
++
++def layer_mamba2():
++    from fla.layers.mamba2 import Mamba2
++
++    m = Mamba2(hidden_size=64, num_heads=8, head_dim=16, state_size=16, expand=2,
++               conv_kernel=4, chunk_size=64).to(DEV, DT)
++    return first(m(x))
++
++
++def layer_mamba3():
++    from fla.layers.mamba3 import Mamba3
++
++    m = Mamba3(hidden_size=64, head_dim=16, state_size=16, expand=2,
++               chunk_size=16).to(DEV, DT)
++    return first(m(x))
++
++
++case("layer.GatedLinearAttention", layer_gla)
++case("layer.GatedDeltaNet", layer_gdn)
++case("layer.DeltaNet", layer_delta_net)
++case("layer.RWKV6", layer_rwkv6)
++case("layer.Mamba2", layer_mamba2)
++case("layer.Mamba3", layer_mamba3)
++
++bench("gla.chunk_gla", lambda: chunk_gla(q, k, v, g4))
++bench("delta_rule.chunk_delta_rule", lambda: chunk_delta_rule(q, k, v, beta))
++
++ok = sum(1 for _, v in RESULTS if v)
++skips = [n for n, v in RESULTS if v is None]
++hard = [n for n, v in RESULTS if v is False]
++print(f"SUMMARY {ok}/{len(RESULTS)} cases imported+ran; "
++      f"external-dependency skips={skips}; failures={hard}", flush=True)
++sys.exit(0 if not hard else 1)
+diff --git a/bench/fla_ptx_scan.py b/bench/fla_ptx_scan.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..b29958d994572dcd9d4db390abf68e7ae2efdc4b
+--- /dev/null
++++ b/bench/fla_ptx_scan.py
+@@ -0,0 +1,37 @@
++"""Dump FLA GDN chunk kernels' PTX under a fresh Triton cache to find the next
++unsupported instruction (with IEEE fp32 dots to rule out TF32 MMA)."""
++import os
++import pathlib
++import traceback
++
++import torch
++
++print("TRITON_CACHE_DIR =", os.environ.get("TRITON_CACHE_DIR"), flush=True)
++print("TRITON_F32_DEFAULT =", os.environ.get("TRITON_F32_DEFAULT"), flush=True)
++torch.zeros(1, device="cuda")
++
++from fla.ops.gated_delta_rule import chunk_gated_delta_rule
++
++B, T, H, K, V = 2, 64, 4, 32, 32
++dt = torch.float16
++torch.manual_seed(0)
++q = torch.randn(B, T, H, K, device="cuda", dtype=dt)
++k = torch.randn(B, T, H, K, device="cuda", dtype=dt)
++v = torch.randn(B, T, H, V, device="cuda", dtype=dt)
++g = torch.nn.functional.logsigmoid(torch.randn(B, T, H, device="cuda", dtype=dt))
++beta = torch.rand(B, T, H, device="cuda", dtype=dt)
++
++try:
++    out = chunk_gated_delta_rule(q, k, v, g, beta)
++    o = out[0] if isinstance(out, tuple) else out
++    print("OK chunk_gated_delta_rule", tuple(o.shape), flush=True)
++except Exception:  # noqa: BLE001
++    print("FAIL chunk_gated_delta_rule", flush=True)
++    print(traceback.format_exc()[-2000:], flush=True)
++
++cache = pathlib.Path(os.environ.get("TRITON_CACHE_DIR", "."))
++files = sorted(cache.rglob("*.ptx")) if cache.exists() else []
++print(f"PTX_FILES {len(files)}", flush=True)
++for f in files:
++    print(f"PTX {f}", flush=True)
++print("DONE", flush=True)
+diff --git a/bench/fla_repro.py b/bench/fla_repro.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..6015bc1c506cc77ca91a6e2e030dee87f108ca70
+--- /dev/null
++++ b/bench/fla_repro.py
+@@ -0,0 +1,96 @@
++"""Reproduce FLA chunk-kernel load failure and capture the exact CUDA/ZLUDA error."""
++import ctypes
++import os
++import traceback
++
++os.environ.setdefault("TRITON_ALWAYS_COMPILE", "1")
++import torch  # noqa: E402  (must load ZLUDA nvcuda first)
++import triton  # noqa: E402
++from triton.runtime import driver  # noqa: E402
++
++DEV = "cuda"
++H, K, V = 4, 32, 32
++B, T = 2, 64
++DT = torch.float16
++
++# ---- wrap kernel binary loading ------------------------------------------
++utils = driver.active.utils
++orig_load = utils.load_binary
++
++
++def probe_load(name, data, shared, device):
++    print(f"[load] name={name} shared={shared} bytes={len(data)} head={data[:12]!r}", flush=True)
++    try:
++        return orig_load(name, data, shared, device)
++    except Exception as exc:  # noqa: BLE001
++        print(f"[load] FAILED {name}: {exc}", flush=True)
++        try:
++            lib = ctypes.WinDLL("nvcuda.dll")
++            lib.cuModuleLoadData.argtypes = [ctypes.POINTER(ctypes.c_void_p), ctypes.c_char_p]
++            lib.cuModuleLoadData.restype = ctypes.c_int
++            lib.cuGetErrorString.argtypes = [ctypes.c_int, ctypes.POINTER(ctypes.c_char_p)]
++            lib.cuGetErrorString.restype = ctypes.c_int
++            mod = ctypes.c_void_p()
++            rc = lib.cuModuleLoadData(ctypes.byref(mod), data)
++            msg = ctypes.c_char_p()
++            lib.cuGetErrorString(rc, ctypes.byref(msg))
++            print(f"[load] manual cuModuleLoadData rc={rc} msg={msg.value!r} module={mod.value}", flush=True)
++        except Exception as inner:  # noqa: BLE001
++            print(f"[load] manual load crashed: {inner}", flush=True)
++        dump = os.path.join(os.path.dirname(__file__), "results", f"fla_fail_{name}.ptx")
++        with open(dump, "wb") as f:
++            f.write(data)
++        print(f"[load] dumped {dump}", flush=True)
++        raise
++
++
++utils.load_binary = probe_load
++
++# ---- log autotune configs ------------------------------------------------
++from triton.runtime.autotuner import Autotuner  # noqa: E402
++
++orig_bench = Autotuner._bench
++bench_count = {"n": 0}
++
++
++def probe_bench(self, *args, **kwargs):
++    bench_count["n"] += 1
++    cfg = kwargs.get("config")
++    desc = None
++    if cfg is not None:
++        desc = f"kwargs={getattr(cfg, 'kwargs', None)} warps={getattr(cfg, 'num_warps', None)} stages={getattr(cfg, 'num_stages', None)}"
++    print(f"[autotune] try #{bench_count['n']} {desc}", flush=True)
++    try:
++        return orig_bench(self, *args, **kwargs)
++    except Exception:  # noqa: BLE001
++        print(f"[autotune] config FAILED: {desc}", flush=True)
++        raise
++
++
++Autotuner._bench = probe_bench
++
++torch.manual_seed(0)
++q = torch.randn(B, T, H, K, device=DEV, dtype=DT)
++k = torch.randn(B, T, H, K, device=DEV, dtype=DT)
++v = torch.randn(B, T, H, V, device=DEV, dtype=DT)
++g = torch.nn.functional.logsigmoid(torch.randn(B, T, H, K, device=DEV, dtype=DT))
++beta = torch.rand(B, T, H, device=DEV, dtype=DT)
++
++# ---- raw ops with correct shapes ---------------------------------------
++from fla.ops.gla import chunk_gla  # noqa: E402
++
++try:
++    o = chunk_gla(q, k, v, g)
++    print("OK chunk_gla", o[0].shape, "err vs torch? (skipped)", flush=True)
++except Exception:  # noqa: BLE001
++    print("FAIL chunk_gla\n" + "\n".join(traceback.format_exc().splitlines()[-8:]), flush=True)
++
++from fla.ops.gated_delta_rule import chunk_gated_delta_rule  # noqa: E402
++
++try:
++    o = chunk_gated_delta_rule(q, k, v, g[..., 0].contiguous(), beta)
++    print("OK chunk_gated_delta_rule", o[0].shape, flush=True)
++except Exception:  # noqa: BLE001
++    print("FAIL chunk_gated_delta_rule\n" + "\n".join(traceback.format_exc().splitlines()[-8:]), flush=True)
++
++print("DONE", flush=True)
+diff --git a/bench/fla_tf32_ieee.py b/bench/fla_tf32_ieee.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..11e7ffb841e9ef1f32dfcf8b23c5802bfaf6c4ae
+--- /dev/null
++++ b/bench/fla_tf32_ieee.py
+@@ -0,0 +1,108 @@
++"""FLA chunk kernels with IEEE fp32 dots (TRITON_F32_DEFAULT=ieee).
++
++Checks that GLA / GatedDeltaNet chunk forward+backward load and compute under
++ZLUDA when Triton does not emit TF32 MMA, and compares against fused-recurrent
++implementations when they accept the same decay layout.
++"""
++import os
++import time
++import traceback
++
++import torch
++
++DEV = "cuda"
++DT = torch.float16
++B, T, H, K, V = 2, 64, 4, 32, 32
++torch.manual_seed(0)
++print("TRITON_F32_DEFAULT =", os.environ.get("TRITON_F32_DEFAULT"), flush=True)
++
++q = torch.randn(B, T, H, K, device=DEV, dtype=DT)
++k = torch.randn(B, T, H, K, device=DEV, dtype=DT)
++v = torch.randn(B, T, H, V, device=DEV, dtype=DT)
++g4 = torch.nn.functional.logsigmoid(torch.randn(B, T, H, K, device=DEV, dtype=DT))
++beta = torch.rand(B, T, H, device=DEV, dtype=DT)
++
++from fla.ops.gla import chunk_gla, fused_recurrent_gla
++from fla.ops.gated_delta_rule import (
++    chunk_gated_delta_rule,
++    fused_recurrent_gated_delta_rule,
++)
++
++
++def first(x):
++    return x[0] if isinstance(x, tuple) else x
++
++
++def run(name, fn):
++    try:
++        out = fn()
++        print(f"OK   {name:<44} shape={tuple(out.shape)} "
++              f"mean_abs={out.float().abs().mean().item():.5f} "
++              f"finite={bool(torch.isfinite(out).all())}", flush=True)
++        return out
++    except Exception:  # noqa: BLE001
++        print(f"FAIL {name:<44}", flush=True)
++        print(traceback.format_exc()[-1800:], flush=True)
++        return None
++
++
++def timeit(fn, n=5):
++    for _ in range(2):
++        fn()
++    torch.cuda.synchronize()
++    ts = []
++    for _ in range(n):
++        torch.cuda.synchronize()
++        t0 = time.perf_counter()
++        fn()
++        torch.cuda.synchronize()
++        ts.append((time.perf_counter() - t0) * 1e3)
++    ts.sort()
++    return ts[len(ts) // 2]
++
++
++def gradcheck(name, out, inputs):
++    try:
++        out.float().sum().backward()
++        for i, x in enumerate(inputs):
++            if x.grad is not None:
++                x.grad = None
++        print(f"OK   {name:<44} backward", flush=True)
++    except Exception:  # noqa: BLE001
++        print(f"FAIL {name:<44}\n{traceback.format_exc()[-1200:]}", flush=True)
++
++
++# ---- GLA chunk -----------------------------------------------------------
++gl = run("chunk_gla fwd (g=[B,T,H,K])", lambda: first(chunk_gla(q, k, v, g4)))
++if gl is not None:
++    print(f"     chunk_gla ms={timeit(lambda: first(chunk_gla(q, k, v, g4))):.3f}", flush=True)
++
++# reference: fused recurrent accepts per-channel decay? try both layouts
++for lbl, g in (("g4", g4), ("g_mean", g4.mean(-1))):
++    try:
++        ref = first(fused_recurrent_gla(q, k, v, g))
++        if gl is not None:
++            d = (gl.float() - ref.float()).abs()
++            print(f"OK   chunk vs recurrent ({lbl}) max={d.max().item():.4e} "
++                  f"mean={d.mean().item():.4e}", flush=True)
++        break
++    except Exception:  # noqa: BLE001
++        print(f"     recurrent_gla with {lbl} failed: "
++              f"{traceback.format_exc().strip().splitlines()[-1]}", flush=True)
++
++# ---- GDN chunk -----------------------------------------------------------
++gd = run("chunk_gated_delta_rule fwd", lambda: first(chunk_gated_delta_rule(q, k, v, g4.mean(-1), beta)))
++if gd is not None:
++    print(f"     chunk_gdn ms={timeit(lambda: first(chunk_gated_delta_rule(q, k, v, g4.mean(-1), beta))):.3f}", flush=True)
++
++# ---- backward paths ------------------------------------------------------
++for name, fn, ins in [
++    ("chunk_gla bwd", lambda: first(chunk_gla(q, k, v, g4)), [q, k, v, g4]),
++    ("chunk_gdn bwd", lambda: first(chunk_gated_delta_rule(q, k, v, g4.mean(-1), beta)),
++     [q, k, v, g4, beta]),
++]:
++    out = run(name, fn)
++    if out is not None:
++        gradcheck(name, out, ins)
++
++print("DONE", flush=True)
 diff --git a/bench/flash_decode.py b/bench/flash_decode.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..d61ce6468738b0407cf1a337319c09024274daad
@@ -30239,10 +31143,10 @@ index 0000000000000000000000000000000000000000..82c3b4d2e1117e04f122c378af7c46ff
 +   артефактах 29.11 + двух лёгких проверках (torch-import/is_pinned, CPU pre-commit).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..40a3cc335c8769c08e1be8dab03d9469a4f6441c
+index 0000000000000000000000000000000000000000..a56e2eba7ff4de6759e82c4aea73a72b96721015
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,250 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -30480,6 +31384,19 @@ index 0000000000000000000000000000000000000000..40a3cc335c8769c08e1be8dab03d9469
 +decode-шаг). Скорость декода 0.5B/1k ctx: eager 44.2 ток/с, graph replay
 +91.9 ток/с, graph+fused 115.8 ток/с; end-to-end graph generate 72.6/90.4 ток/с,
 +токены 8/8 совпадают с eager. Детали: docs/CUDA_GRAPHS_ZLUDA.md.
++
++## 2026-12-07: FLA (flash-linear-attention) — GLA/GDN/RWKV6/DeltaNet работают
++
++Причина «Triton Error [CUDA]: error» при загрузке FLA-кернелов: FLA включает
++tf32 `tl.dot` (считает, что cc>=8 ⇒ есть tensor cores), а ZLUDA не парсит
++`mma.m16n8k8.tf32`; дополнительно мешали устаревший кэш Triton и
++float-литерал `20.` в PTX. Исправлено: `zluda_ops/fla_compat.py`
++(`IS_TF32_SUPPORTED=False`, переписывание `tl.constexpr('tf32'/'tf32x3')`,
++`TRITON_F32_DEFAULT=ieee`, чистка кэша), дефолт в `run-zluda.cmd`, фикс
++лексера PTX-литералов. Проверка: `bench/fla_fixtest.py` — GLA/GDN fwd+bwd OK
++(расхождение с эталоном 1.2e-04 / 5.0e-03), `bench/fla_probe.py` — 13/14 OK
++(единственный SKIP — Mamba3, внешний `mamba_ssm`; Mamba2 работает через naive
++fallback). Подробности: docs/FLA_ZLUDA.md.
 diff --git a/docs/CROSS_BACKEND_COMPARISON.md b/docs/CROSS_BACKEND_COMPARISON.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a7530564f
@@ -30896,6 +31813,172 @@ index 0000000000000000000000000000000000000000..aa6786a7e4c5d83d96eae7036b392920
 +| q4 (int4 -> dequant fp32) | Q4_K_M GGUF | |
 +| attention math/sdpa | FA=0 kernels | Vulkan FA=1 excluded from this run |
 +
+diff --git a/docs/FLA_ZLUDA.md b/docs/FLA_ZLUDA.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..140e4dfbd706e4406b7bb2714ce3cf3445208426
+--- /dev/null
++++ b/docs/FLA_ZLUDA.md
+@@ -0,0 +1,160 @@
++# FLA (flash-linear-attention) под ZLUDA: GLA / GDN / RWKV6 / DeltaNet
++
++**Дата:** 2026-12-07. Пакеты: `fla-core 0.6.0`, `flash-linear-attention 0.6.0`,
++`triton-windows 3.3.1.post21`, torch 2.7.1+cu118, ROCm 10.1 (`G:\zluda\hip`),
++ZLUDA fork `rdna1-gfx1010` на gfx1010 (RX 5700 XT, RDNA1, без tensor cores).
++
++## Исходная проблема
++
++Кернелы FLA не грузились:
++
++```
++RuntimeError: Triton Error [CUDA]: error   # triton/compiler/compiler.py в load_binary
++```
++
++Ломалось всё, что компилирует чанковые (chunk) кернелы: GLA, gated delta rule
++(GDN), delta rule, RWKV6, а слои Mamba2/Mamba3 падали целиком. `fused_recurrent`
++варианты при этом работали.
++
++## Причины (три независимые)
++
++1. **tf32 MMA в PTX.** FLA считает, что tensor cores доступны:
++   `fla/utils/hardware.py:111` → `IS_TF32_SUPPORTED = IS_NVIDIA and cc[0] >= 8`.
++   ZLUDA рапортует `sm_86`, поэтому FLA выбирает
++   `SOLVE_TRIL_DOT_PRECISION = tl.constexpr('tf32')`
++   (`fla/ops/gated_delta_rule/chunk_fwd.py:18-23` и аналоги в `gdn2/kda/
++   precond_kda chunk_intra`) и Triton генерит `mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32`.
++   PTX-парсер ZLUDA знает только m16n8k16 f16/bf16 и m16n8k32 s8
++   (`ptx_parser/src/lib.rs:4213-4237`), tf32 не разбирает; release-путь
++   `parse_module_unchecked` глотает ошибки → в модуле нет функций →
++   `cuModuleGetFunction` возвращает ошибку 500 → «Triton Error [CUDA]: error».
++   На RDNA1 tensor cores нет, ускорять tf32 нечем — правильное поведение это IEEE fp32.
++
++2. **Устаревший кэш Triton.** Кернелы, скомпилированные до фикса (с tf32),
++   переиспользовались из общего кэша (`TRITON_CACHE_DIR=D:\comfyui\.inductor_cache\triton`),
++   поэтому даже после переключения на IEEE падение сохранялось.
++
++3. **Float-литерал `20.` в PTX.** Triton печатает целочисленные float-константы
++   без дробной части: `setp.gt.f32 %p, %r2, 20.;`. Лексер PTX-парсера
++   (`ptx_parser/src/lib.rs:2014`) требовал цифры после точки, поэтому
++   `gdn_gate_chunk_cumsum_scalar_kernel` (16 758 B) давал 2 `UnrecognizedStatement`.
++
++## Что сделано
++
++### `zluda_ops/fla_compat.py` (новый)
++
++- `install()/maybe_install()/uninstall()/installed()`.
++- Ставит `TRITON_F32_DEFAULT=ieee` (глобальный дефолт точности `tl.dot`,
++  читается в `triton/language/core.py:1809`).
++- Принудительно `fla.utils.IS_TF32_SUPPORTED = False` и переписывает
++  `tl.constexpr('tf32')` и `tl.constexpr('tf32x3')` в уже импортированных
++  модулях FLA на `'ieee'` (найдено 6 мест в fla 0.6.0).
++- Чистит устаревшие tf32-кернелы из кэша Triton (`_purge_tf32_kernels()`:
++  ищет `mma.sync.aligned.m16n8k8` + `tf32` в `*.ptx` и удаляет каталоги
++  кернелов; учитывает `TRITON_CACHE_DIR`; отключается `ZLUDA_FLA_PURGE_CACHE=0`).
++- `ZLUDA_FLA_DISABLE=1` — полный обход; по умолчанию слой ставится
++  автоматически из `zluda_ops/auto.py` (`ZLUDA_AUTO_FLA=0` чтобы выключить).
++
++### `run-zluda.cmd`
++
++`TRITON_F32_DEFAULT` теперь по умолчанию `ieee` (если не задан снаружи) —
++иначе любой Triton-код с fp32 `tl.dot` рискует собрать tf32 mma.
++
++### `ptx_parser/src/lib.rs`
++
++Регулярка float-литералов:
++
++```rust
++([0-9]+\.[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?
++```
++
++плюс тесты на `20.`, `20.e3`, `.5`. Примечание: `cargo test -p ptx_parser`
++в целом не компилируется (пре-существующие E0369 в старых assert_eq на
++`ImmediateValue`), проверять парсер надо через `ptx_parser/examples/check_ptx.rs`
++(`cargo build --release -p ptx_parser --example check_ptx`).
++
++## Проверка
++
++### `bench/fla_fixtest.py` — корректность (флагманский тест)
++
++| кейс | результат |
++|---|---|
++| `chunk_gla` fwd+bwd (2,64,4,32, fp16) | OK, 0.586 ms, графы и греды конечны |
++| `chunk_gla` vs `fused_recurrent_gla` | max 1.2207e-04, mean 5.14e-06, nan 0/16384 |
++| `chunk_gated_delta_rule` fwd+bwd | OK, 0.854 ms |
++| GDN chunk vs ручная fp32-рекуррентность | max 4.9940e-03, mean 1.66e-04, nan 0/16384 |
++| слой `GatedLinearAttention` (2,64,64) | OK, mean_abs 0.14377 |
++| слой `GatedDeltaNet` (2,64,64) | OK, mean_abs 0.11825 |
++| слой `Mamba2` (2,64,64) | OK, mean_abs 0.46372 (naive fallback) |
++| слой `Mamba3` | SKIP — внешняя зависимость `mamba_ssm` |
++
++### `bench/fla_probe.py` — матрица ядер и слоёв
++
++13/14 OK, пропущен только `layer.Mamba3` (внешняя зависимость):
++
++- raw ops: `chunk_gla`, `fused_recurrent_gla`, `chunk_gated_delta_rule`,
++  `fused_recurrent_gated_delta_rule`, `chunk_delta_rule`,
++  `fused_recurrent_delta_rule`, `chunk_rwkv6`, `fused_recurrent_rwkv6`;
++- слои: `GatedLinearAttention`, `GatedDeltaNet`, `DeltaNet`, `RWKV6Attention`,
++  `Mamba2`.
++- Тайминги: `chunk_gla` 0.625 ms, `chunk_delta_rule` 0.720 ms (B=2, T=64, H=4, K=32, fp16).
++
++### Тесты в процессе написания
++
++- Не-normalized ключи с нормой √K делают delta-rule обновление
++  `(I - beta k kᵀ)` неконтрактивным — fp16 переполняется в **обеих** реализациях
++  FLA. Это баг тестового харнесса, а не кернелов; в тестах q/k нормализуются
++  по K, beta ≤ 0.5. По той же причине `fused_recurrent_gated_delta_rule`
++  не годится как эталон для чанкового GDN — сравнение идёт с ручной
++  fp32-рекуррентностью.
++- `chunk_gla` в fla 0.6.0 требует `g` формы `[B,T,H,K]` (как q/k), а GDN —
++  `[B,T,H]` (на голову).
++
++## Mamba2 / Mamba3: это не FLA-кернелы
++
++FLA 0.6.0 — только врапперы над внешним `mamba_ssm`:
++
++- `fla/layers/mamba2.py:26-27` импортирует `mamba_ssm.ops.triton.selective_state_update`,
++  `mamba_ssm.ops.triton.ssd_combined`; без них работает **naive** реализация
++  (предупреждение в логе), conv — Triton-бэкенд (`causal_conv1d` отсутствует).
++  Поэтому слой Mamba2 проходит, но медленно.
++- `fla/layers/mamba3.py:31-43` требует `mamba_ssm.ops.triton.mamba3.mamba3_siso_combined`,
++  `mamba_ssm.ops.tilelang.mamba3.mamba3_mimo` (TileLang), `mamba_ssm.ops.cute.mamba3.mamba3_step_fn`.
++  Без пакета `mamba_ssm` с поддержкой Mamba-3 слой не запускается —
++  `RuntimeError: Mamba-3 SISO kernels are unavailable. Install mamba_ssm with Mamba-3 support.`
++- В `fla/ops/` каталогов mamba нет вообще. То есть «Mamba2/3 не грузятся» —
++  это отсутствие внешнего пакета, а не проблема ZLUDA; установка `mamba_ssm`
++  с CUDA-кернелами под ZLUDA отдельная большая задача (CUTLASS/CuTe).
++
++## Ограничения (документированы)
++
++- `fla/ops/cp/chunk_merge.py:15` жёстко задаёт
++  `CP_DOT_PRECISION = tl.constexpr('ieee' if IS_NPU else 'tf32x3')` —
++  context-parallel путь; модуль импортируется поздно, compat-слой его не
++  переписывает. На gfx1010 не поддерживается; обычные (не-CP) пути не затронуты.
++- tf32 MMA в PTX-парсере по-прежнему нет: это осознанно отложено, на RDNA1
++  аппаратного ускорения tf32 всё равно нет (при желании можно добавить
++  программную эмуляцию m16n8k8 — геометрия фрагментов та же, что у f16).
++- `torch.compile` поверх FLA-слоёв не проверялся.
++
++## Запуск
++
++```powershell
++# всё под ZLUDA-обёрткой (она же ставит TRITON_F32_DEFAULT=ieee)
++.\run-zluda.cmd venv\Scripts\python.exe bench\fla_probe.py
++.\run-zluda.cmd venv\Scripts\python.exe bench\fla_fixtest.py
++
++# свои скрипты: достаточно import zluda_ops.auto (fla_compat подхватится сам)
++```
++
++Переменные: `ZLUDA_AUTO_FLA=0`, `ZLUDA_FLA_DISABLE=1`, `ZLUDA_FLA_PURGE_CACHE=0`.
++
++## Файлы
++
++- `zluda_ops/fla_compat.py` — совместимость (новый).
++- `zluda_ops/auto.py` — авто-установка/снятие.
++- `run-zluda.cmd` — дефолт `TRITON_F32_DEFAULT=ieee`.
++- `ptx_parser/src/lib.rs` — float-литералы; `ptx_parser/examples/check_ptx.rs` — диагностика.
++- `bench/fla_probe.py`, `bench/fla_fixtest.py`, `bench/fla_gdn_diag.py`,
++  `bench/fla_tf32_ieee.py`, `bench/fla_ptx_scan.py`, `bench/fla_repro.py`,
++  `bench/fla_load_steps.py` — тесты и диагностика.
 diff --git a/docs/INFRA_FIXES.md b/docs/INFRA_FIXES.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..01dd243b8e12759a2e20d854f8e4506675c2e8e1
@@ -34638,11 +35721,55 @@ index c22726baf9669ad887423a1920c37725ebea81fd..ff91a9150c2548ff25e2ac83b8fbdf30
          },
          |_| {},
      )
+diff --git a/ptx_parser/examples/check_ptx.rs b/ptx_parser/examples/check_ptx.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..50f954c60d0cd88a0beea63ff090e2eb4fc28682
+--- /dev/null
++++ b/ptx_parser/examples/check_ptx.rs
+@@ -0,0 +1,26 @@
++use std::env;
++use std::fs;
++
++fn main() {
++    let path = env::args().nth(1).expect("usage: check_ptx <file.ptx>");
++    let text = match fs::read_to_string(&path) {
++        Ok(t) => t,
++        Err(e) => {
++            eprintln!("read error: {e}");
++            std::process::exit(2);
++        }
++    };
++    match ptx_parser::parse_module_checked(&text) {
++        Ok(module) => println!(
++            "OK directives={} invalid_directives={}",
++            module.directives.len(),
++            module.invalid_directives
++        ),
++        Err(errors) => {
++            println!("ERR count={}", errors.len());
++            for error in errors.iter().take(12) {
++                println!("{error:?}");
++            }
++        }
++    }
++}
 diff --git a/ptx_parser/src/lib.rs b/ptx_parser/src/lib.rs
-index 16ec787772b043e03fa09f62e919aa638651dd59..c66ad6131f0093ada24e9e1845f88d8d682f9759 100644
+index 16ec787772b043e03fa09f62e919aa638651dd59..a2199d387a559c3f6814354444f3c6a270d2dc78 100644
 --- a/ptx_parser/src/lib.rs
 +++ b/ptx_parser/src/lib.rs
-@@ -2143,9 +2143,6 @@ derive_parser!(
+@@ -2011,7 +2011,10 @@ derive_parser!(
+         F64Hex(&'input str),
+         #[regex(r"0[xX][0-9a-zA-Z]+U?", |lex| lex.slice())]
+         Hex(&'input str),
+-        #[regex(r"[0-9]*\.[0-9]+([eE][-+]?[0-9]+)?", |lex| lex.slice())]
++        // PTX floating-point literals may omit the fractional part ("20.")
++        // or the integer part (".5"); Triton emits the former for integral
++        // float constants (e.g. clamp bounds in FLA kernels).
++        #[regex(r"([0-9]+\.[0-9]*|\.[0-9]+)([eE][-+]?[0-9]+)?", |lex| lex.slice())]
+         F64(&'input str),
+         #[regex(r"[0-9]+U?", |lex| lex.slice())]
+         Decimal(&'input str),
+@@ -2143,9 +2146,6 @@ derive_parser!(
  
      // https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-st
      st{.weak}{.ss}{.cop}{.level::eviction_priority}{.level::cache_hint}{.vec}.type  [a], b{, cache_policy} => {
@@ -34652,7 +35779,7 @@ index 16ec787772b043e03fa09f62e919aa638651dd59..c66ad6131f0093ada24e9e1845f88d8d
          Instruction::St {
              data: StData {
                  qualifier: weak.unwrap_or(RawLdStQualifier::Weak).into(),
-@@ -2168,9 +2165,6 @@ derive_parser!(
+@@ -2168,9 +2168,6 @@ derive_parser!(
          }
      }
      st.relaxed.scope{.ss}{.level::eviction_priority}{.level::cache_hint}{.vec}.type [a], b{, cache_policy} => {
@@ -34662,7 +35789,7 @@ index 16ec787772b043e03fa09f62e919aa638651dd59..c66ad6131f0093ada24e9e1845f88d8d
          Instruction::St {
              data: StData {
                  qualifier: ast::LdStQualifier::Relaxed(scope),
-@@ -2182,9 +2176,6 @@ derive_parser!(
+@@ -2182,9 +2179,6 @@ derive_parser!(
          }
      }
      st.release.scope{.ss}{.level::eviction_priority}{.level::cache_hint}{.vec}.type [a], b{, cache_policy} => {
@@ -34672,7 +35799,7 @@ index 16ec787772b043e03fa09f62e919aa638651dd59..c66ad6131f0093ada24e9e1845f88d8d
          Instruction::St {
              data: StData {
                  qualifier: ast::LdStQualifier::Release(scope),
-@@ -2223,10 +2214,7 @@ derive_parser!(
+@@ -2223,10 +2217,7 @@ derive_parser!(
  
      // https://docs.nvidia.com/cuda/parallel-thread-execution/#data-movement-and-conversion-instructions-ld
      ld{.weak}{.ss}{.cop}{.level::eviction_priority}{.level::cache_hint}{.level::prefetch_size}{.vec}.type   d, [a]{.unified}{, cache_policy} => {
@@ -34684,7 +35811,7 @@ index 16ec787772b043e03fa09f62e919aa638651dd59..c66ad6131f0093ada24e9e1845f88d8d
          Instruction::Ld {
              data: LdDetails {
                  qualifier: weak.unwrap_or(RawLdStQualifier::Weak).into(),
-@@ -2239,9 +2227,6 @@ derive_parser!(
+@@ -2239,9 +2230,6 @@ derive_parser!(
          }
      }
      ld.volatile{.ss}{.level::prefetch_size}{.vec}.type                                                      d, [a] => {
@@ -34694,7 +35821,7 @@ index 16ec787772b043e03fa09f62e919aa638651dd59..c66ad6131f0093ada24e9e1845f88d8d
          Instruction::Ld {
              data: LdDetails {
                  qualifier: volatile.into(),
-@@ -2254,9 +2239,6 @@ derive_parser!(
+@@ -2254,9 +2242,6 @@ derive_parser!(
          }
      }
      ld.relaxed.scope{.ss}{.level::eviction_priority}{.level::cache_hint}{.level::prefetch_size}{.vec}.type  d, [a]{, cache_policy} => {
@@ -34704,7 +35831,7 @@ index 16ec787772b043e03fa09f62e919aa638651dd59..c66ad6131f0093ada24e9e1845f88d8d
          Instruction::Ld {
              data: LdDetails {
                  qualifier: ast::LdStQualifier::Relaxed(scope),
-@@ -2269,9 +2251,6 @@ derive_parser!(
+@@ -2269,9 +2254,6 @@ derive_parser!(
          }
      }
      ld.acquire.scope{.ss}{.level::eviction_priority}{.level::cache_hint}{.level::prefetch_size}{.vec}.type  d, [a]{, cache_policy} => {
@@ -34714,7 +35841,7 @@ index 16ec787772b043e03fa09f62e919aa638651dd59..c66ad6131f0093ada24e9e1845f88d8d
          Instruction::Ld {
              data: LdDetails {
                  qualifier: ast::LdStQualifier::Acquire(scope),
-@@ -2318,9 +2297,6 @@ derive_parser!(
+@@ -2318,9 +2300,6 @@ derive_parser!(
                  state.errors.push(PtxError::SyntaxError(format!("cannot have both {} and {} in {:?}", cop, level_eviction_priority, state.text)));
              }
          }
@@ -34724,6 +35851,17 @@ index 16ec787772b043e03fa09f62e919aa638651dd59..c66ad6131f0093ada24e9e1845f88d8d
          Instruction::Ld {
              data: LdDetails {
                  qualifier: ast::LdStQualifier::Weak,
+@@ -5099,5 +5078,10 @@ mod tests {
+         assert_eq!(parse_value("-1.5"), crate::ImmediateValue::F64(-1.5));
+         assert_eq!(parse_value("-1.5e-2"), crate::ImmediateValue::F64(-0.015));
+         assert_eq!(parse_value("-1.5E+2"), crate::ImmediateValue::F64(-150.0));
++        // Triton emits integral float constants without a fractional part
++        // (e.g. `setp.gt.f32 %p, %r2, 20.;`), and leading-dot forms are legal.
++        assert_eq!(parse_value("20."), crate::ImmediateValue::F64(20.0));
++        assert_eq!(parse_value("20.e3"), crate::ImmediateValue::F64(20000.0));
++        assert_eq!(parse_value(".5"), crate::ImmediateValue::F64(0.5));
+     }
+ }
 diff --git a/rebuild-shims.cmd b/rebuild-shims.cmd
 new file mode 100644
 index 0000000000000000000000000000000000000000..ed06f28d3d92fa76ef503f6a55148b2c8e888134
@@ -34831,10 +35969,10 @@ index 0000000000000000000000000000000000000000..45fe5fbfcdf8683a72153758310ab7cc
 +call "%~dp0run-zluda.cmd" "%~dp0venv\Scripts\python.exe" "%~dp0tools\run_with_auto.py" %*
 diff --git a/run-zluda.cmd b/run-zluda.cmd
 new file mode 100644
-index 0000000000000000000000000000000000000000..3c5e1840f0daea05b0b191e3624cfef3cd2cd345
+index 0000000000000000000000000000000000000000..d1f1539773cd988bdca7cd5446277c3425edee2f
 --- /dev/null
 +++ b/run-zluda.cmd
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,32 @@
 +@echo off
 +rem Run a command through ZLUDA.
 +rem All paths are relative to this repository; every variable can be overridden
@@ -34859,6 +35997,9 @@ index 0000000000000000000000000000000000000000..3c5e1840f0daea05b0b191e3624cfef3
 +if not defined TRITON_PTXAS_PATH set "TRITON_PTXAS_PATH=%ROOT%\target\release\ptxas.exe"
 +if not defined TRITON_CACHE_DIR set "TRITON_CACHE_DIR=%ROOT%\.triton_cache"
 +if not defined TORCHINDUCTOR_CACHE_DIR set "TORCHINDUCTOR_CACHE_DIR=%ROOT%\.inductor_cache"
++rem RDNA1 has no tensor cores and ZLUDA cannot load tf32 mma kernels, so Triton
++rem fp32 dots must use IEEE precision (otherwise kernels fail with "Triton Error [CUDA]: error").
++if not defined TRITON_F32_DEFAULT set "TRITON_F32_DEFAULT=ieee"
 +set "PATH=%ROOT%\target\release;%HIP_PATH%\bin;%PATH%"
 +set "ROCBLAS_USE_HIPBLASLT=0"
 +if not defined ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH if exist "%ROOT%\tensile_overrides\gfx1010_hh.csv" set "ROCBLAS_TENSILE_GEMM_OVERRIDE_PATH=%ROOT%\tensile_overrides\gfx1010_hh.csv"
@@ -40835,10 +41976,10 @@ index 0000000000000000000000000000000000000000..12534726362e7c34041dfebe41923db9
 +__all__ = ["install_attention", "uninstall_attention", "stats", "reset_stats"]
 diff --git a/zluda_ops/auto.py b/zluda_ops/auto.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..672871e3c485df1ad225e377fef3d6d3a2d14624
+index 0000000000000000000000000000000000000000..73b5661bd98cbbda6396eb137b7584fe876f951f
 --- /dev/null
 +++ b/zluda_ops/auto.py
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,229 @@
 +import os
 +
 +import torch
@@ -41039,6 +42180,12 @@ index 0000000000000000000000000000000000000000..672871e3c485df1ad225e377fef3d6d3
 +        _conv.uninstall()
 +    except Exception:  # noqa: BLE001
 +        pass
++    try:
++        from . import fla_compat
++
++        fla_compat.uninstall()
++    except Exception:  # noqa: BLE001
++        pass
 +    _orig_linear = None
 +    _orig_sdpa = None
 +    return True
@@ -41050,6 +42197,16 @@ index 0000000000000000000000000000000000000000..672871e3c485df1ad225e377fef3d6d3
 +    _installed_now = install()
 +    if _installed_now and os.environ.get("ZLUDA_AUTO_VERBOSE") == "1":
 +        print("zluda_ops.auto: patched F.linear and F.scaled_dot_product_attention", flush=True)
++
++# FLA enables TF32 dots on sm80+; ZLUDA reports sm86 but RDNA1 has no tensor
++# cores and cannot load tf32 mma kernels. Switch FLA to IEEE fp32 dots.
++if os.environ.get("ZLUDA_AUTO_FLA", "1") == "1" and os.environ.get("ZLUDA_OPS_DISABLE") != "1":
++    try:
++        from . import fla_compat
++
++        fla_compat.maybe_install()
++    except Exception:  # noqa: BLE001
++        pass
 +
 +__all__ = ["install", "uninstall", "installed"]
 diff --git a/zluda_ops/bf16.py b/zluda_ops/bf16.py
@@ -41610,6 +42767,231 @@ index 0000000000000000000000000000000000000000..911e1780c466f8c850bb71de843dfd93
 +
 +
 +__all__ = ["hard_exit", "install_atexit", "auto_install_from_env"]
+diff --git a/zluda_ops/fla_compat.py b/zluda_ops/fla_compat.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..00a9979b02a8507dd19b36e56b8d4fa278cd3711
+--- /dev/null
++++ b/zluda_ops/fla_compat.py
+@@ -0,0 +1,219 @@
++"""FLA (flash-linear-attention) compatibility for ZLUDA on RDNA1.
++
++FLA enables TF32 dots whenever torch reports an NVIDIA compute capability >= 8.
++ZLUDA reports sm_86 (for PTX codegen), so FLA emits Triton kernels containing
++`mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32`. ZLUDA's PTX parser does
++not implement TF32 MMA (and RDNA1 has no tensor cores at all), so those kernels
++cannot be loaded: Triton reports `RuntimeError: Triton Error [CUDA]: error`
++(the parser silently returns an empty module).
++
++This module switches FLA to IEEE fp32 dots, which ZLUDA supports well:
++
++* sets ``TRITON_F32_DEFAULT=ieee`` so Triton's default fp32 ``tl.dot``
++  precision is IEEE instead of TF32;
++* flips ``fla.utils.IS_TF32_SUPPORTED`` to ``False`` so FLA's per-module
++  precision constants (``SOLVE_TRIL_DOT_PRECISION``, ``CP_DOT_PRECISION``, ...)
++  resolve to ``'ieee'`` when those modules are imported;
++* rewrites ``tl.constexpr('tf32')`` constants in FLA modules that are already
++  imported;
++* purges stale Triton cache entries whose PTX still contains TF32 MMA
++  instructions (compiled before this patch): such binaries can never load on
++  ZLUDA and Triton would otherwise keep reusing them instead of recompiling
++  with IEEE precision.
++
++Usage::
++
++    import zluda_ops.fla_compat as fla_compat
++    fla_compat.install()
++
++or rely on ``zluda_ops.auto`` (loaded by the venv ``zluda_auto.pth`` when
++``ZLUDA_AUTO_OPS=1``), which calls :func:`maybe_install` unless
++``ZLUDA_AUTO_FLA=0``.
++"""
++from __future__ import annotations
++
++import importlib.util
++import os
++import shutil
++import sys
++
++_SAVED_CONSTEXPR = []  # (module, attr, original tl.constexpr)
++_SAVED_ENV = []  # (name, original value or None)
++_ORIG_IS_TF32 = []  # (module, attr, original object)
++
++
++def _flutter(modules):
++    """Yield (module, attr, value) for tl.constexpr('tf32'/'tf32x3') globals."""
++    import triton.language as tl
++
++    for name, mod in modules:
++        try:
++            items = list(vars(mod).items())
++        except Exception:  # noqa: BLE001
++            continue
++        for attr, val in items:
++            try:
++                if isinstance(val, tl.constexpr) and val.value in ("tf32", "tf32x3"):
++                    yield mod, attr, val
++            except Exception:  # noqa: BLE001
++                continue
++
++
++def _fla_modules():
++    return [
++        (name, mod)
++        for name, mod in list(sys.modules.items())
++        if name == "fla" or name.startswith("fla.")
++    ]
++
++
++def _flip_tf32_constexpr():
++    n = 0
++    for mod, attr, val in _flutter(_fla_modules()):
++        _SAVED_CONSTEXPR.append((mod, attr, val))
++        setattr(mod, attr, __import__("triton").language.constexpr("ieee"))
++        n += 1
++    return n
++
++
++def _force_env_ieee():
++    for name in ("TRITON_F32_DEFAULT",):
++        old = os.environ.get(name)
++        _SAVED_ENV.append((name, old))
++        os.environ[name] = "ieee"
++
++
++def _triton_cache_dir() -> str:
++    # Honour an explicit override ourselves: Triton resolves TRITON_CACHE_DIR
++    # when its knobs/cache module is first imported, which may already have
++    # happened before this module is imported.
++    env = os.environ.get("TRITON_CACHE_DIR")
++    if env:
++        return env
++    try:
++        from triton.runtime.cache import default_cache_dir
++
++        return default_cache_dir()
++    except Exception:  # noqa: BLE001
++        return os.path.join(os.path.expanduser("~"), ".triton", "cache")
++
++
++def _purge_tf32_kernels(verbose: bool = False) -> int:
++    """Delete stale Triton cache directories holding unloadable TF32 MMA PTX.
++
++    Kernels compiled before ``TRITON_F32_DEFAULT``/precision constants were
++    forced to IEEE contain ``mma.sync.aligned.m16n8k8...tf32``; ZLUDA's parser
++    rejects those instructions, so the cached binary can never load.  Removing
++    the entry makes Triton recompile from source with the current (IEEE)
++    settings.  Only cache entries whose PTX mentions TF32 MMA are touched.
++    """
++    if os.environ.get("ZLUDA_FLA_PURGE_CACHE", "1") == "0":
++        return 0
++    root = _triton_cache_dir()
++    if not os.path.isdir(root):
++        return 0
++    removed = 0
++    for entry in os.listdir(root):
++        path = os.path.join(root, entry)
++        if not os.path.isdir(path):
++            continue
++        stale = False
++        try:
++            names = os.listdir(path)
++        except OSError:
++            continue
++        for name in names:
++            if not name.endswith(".ptx"):
++                continue
++            try:
++                with open(os.path.join(path, name), "r", errors="ignore") as fh:
++                    text = fh.read()
++            except OSError:
++                continue
++            if "mma.sync.aligned.m16n8k8" in text and "tf32" in text:
++                stale = True
++                break
++        if stale:
++            shutil.rmtree(path, ignore_errors=True)
++            removed += 1
++    if verbose and removed:
++        print(
++            f"zluda_ops.fla_compat: purged {removed} stale TF32 kernel cache "
++            f"entr{'y' if removed == 1 else 'ies'} from {root}",
++            flush=True,
++        )
++    return removed
++
++
++def install(verbose: bool = False) -> bool:
++    """Patch FLA to use IEEE fp32 dots. Returns True if FLA is installed."""
++    if os.environ.get("ZLUDA_FLA_DISABLE") == "1":
++        return False
++    try:
++        import fla.utils as fla_utils  # noqa: F401
++    except Exception:  # noqa: BLE001
++        return False
++
++    _force_env_ieee()
++
++    _ORIG_IS_TF32.append((fla_utils, "IS_TF32_SUPPORTED", fla_utils.IS_TF32_SUPPORTED))
++    fla_utils.IS_TF32_SUPPORTED = False
++    try:
++        import fla.utils.hardware as hw
++
++        _ORIG_IS_TF32.append((hw, "IS_TF32_SUPPORTED", hw.IS_TF32_SUPPORTED))
++        hw.IS_TF32_SUPPORTED = False
++    except Exception:  # noqa: BLE001
++        pass
++
++    flipped = _flip_tf32_constexpr()
++    _purge_tf32_kernels(verbose=verbose)
++    if verbose:
++        print(
++            f"zluda_ops.fla_compat: IS_TF32_SUPPORTED=False, "
++            f"TRITON_F32_DEFAULT=ieee, flipped {flipped} tf32 constexpr(s)",
++            flush=True,
++        )
++    return True
++
++
++def maybe_install(verbose: bool = False) -> bool:
++    """Install only if FLA is importable in this environment."""
++    if os.environ.get("ZLUDA_FLA_DISABLE") == "1":
++        return False
++    try:
++        if importlib.util.find_spec("fla") is None:
++            return False
++    except (ImportError, ValueError):
++        return False
++    return install(verbose=verbose)
++
++
++def installed() -> bool:
++    return bool(_SAVED_CONSTEXPR or _ORIG_IS_TF32 or _SAVED_ENV)
++
++
++def uninstall() -> bool:
++    """Restore original environment and FLA module state."""
++    for mod, attr, original in reversed(_SAVED_CONSTEXPR):
++        try:
++            setattr(mod, attr, original)
++        except Exception:  # noqa: BLE001
++            pass
++    del _SAVED_CONSTEXPR[:]
++    for mod, attr, original in reversed(_ORIG_IS_TF32):
++        try:
++            setattr(mod, attr, original)
++        except Exception:  # noqa: BLE001
++            pass
++    del _ORIG_IS_TF32[:]
++    for name, old in reversed(_SAVED_ENV):
++        if old is None:
++            os.environ.pop(name, None)
++        else:
++            os.environ[name] = old
++    del _SAVED_ENV[:]
++    return True
++
++
++__all__ = ["install", "maybe_install", "uninstall", "installed"]
 diff --git a/zluda_ops/flash_attention.py b/zluda_ops/flash_attention.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..2057cfabac282ea9a70fd6f56e1369495109d0e6
