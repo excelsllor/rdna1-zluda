@@ -27,6 +27,19 @@ llama.cpp-эксперименты 29.11: FA=1 падает на cudaFuncSetAttr
 - **2026-11-29 - анализ второй ветки форка `RDNA1_Doman`:** 61 собственный коммит на базе нашего main (не апстрим; origin/master уже в нашем HEAD). Главное: bf16 lazy-map +56% GEMM (4.21->6.60 TF, BB_HPA Tensile); PTX/ISA shim-трек (wave64 shfl/ldmatrix, FMF, cp.async; A5.2 откатан); журнал треков и тупиков (Tensile-transfer NO-GO, skinny tuning -13..-29%, M=1 Tensile dead end); GEMV hsaco-шим и CUDA-graph WIP перекрыты нашими решениями. План: P2a быстрый bf16-тест на fallback-ядрах, P2b генерация BB_HPA Tensile (+56%), P1 выборочный перенос PTX-shims. Детали: docs/RDNA1_DOMAN_BRANCH_ANALYSIS.md, материалы в docs/external и tools/external.
 - **2026-11-29 (внедрение из RDNA1_Doman):** перенесены PTX-shim правки (wave64 shfl/ldmatrix, ldmatrix x1/x1_trans, FMF, cp.async/nontemporal, cache-key, ZLUDA_DUMP_DIR) -> nvcuda пересобран, регрессия PASS (matmul 19/19, fused-attn 110.8 tok/s 1.255x). bf16: Tensile lazy-map напрямую недоступен (нет Tensile-генератора; .co=CCOB vs fallback hsaco), вместо него внедрена fp32-эмуляция bf16 (zluda_ops/bf16_emul.py): 1.05x/1.56x/1.76x/1.88x на 1k/2k/4k/8k, точность как у bf16, opt-in (2x память на matmul). GEMV-шим и graph-WIP не переносились (перекрыты). Перезапуск драйвера невозможен без admin. Детали: docs/RDNA1_DOMAN_BRANCH_ANALYSIS.md.
 Закрыто 29.11 (вечер): fused QKV+RoPE+KV-append валидирован — GraphDecoder с `fused_attention=True` даёт 11.28 -> 8.99 ms/tok (88.7 -> 111.2 tok/s, 1.25x), logits err 0.0215 (prefill 0.0); опция встроена в GraphDecoder, артефакт в bench/results.\nЗакрыто 29.11: multi-row GEMV M=3..15 (down_proj ~2x rocBLAS, остальное fallback; bench/gemv_multirow.py PASS 18 кейсов), загрузчик GPTQ/AWQ-чекпойнта (quant_loader.py, loader_selftest 6e-5, в pre-commit), multirow-бенч.\nЗакрыто вечером 28.11: P0 safe-run (`tools/safe-run.ps1`, `tools/doctor.ps1`; preflight+watchdog проверены end-to-end), CPU pre-commit (`tools/pre_commit_cpu.ps1` + хук, PASS), GPU-гейт без --update (36 проверок, 0 регрессий, PASS), фикс багов watchdog и rematrix-пайплайна; доки приведены к артефактам. Осталось: llama.cpp FA/MMQ-эксперименты, torch.compile decode, проводка fused QKV/GQA, ComfyUI e2e, MIOpen RNN, загрузчик GPTQ/AWQ, телеметрия/профайлер.\nДополнительно сделано: GPTQ/AWQ-распаковка (`unpack_gptq_int4`/`unpack_awq_int4`, selftest 6e-5), GPU-CI (`bench/regression_gate.py` + `tools/run_gpu_ci.ps1`, PASS, baseline 10 метрик), HIP-GEMV harness (`bench/hip_gemv_proto.py`), метка «sdpa (fast off)» в rematrix.
+- **2026-12-07 (Mamba2/Mamba3 fast path):** найден и исправлен общий баг ZLUDA:
+  runtime src-size `cp.async` для маскированных загрузок в software-pipelined
+  циклах (`num_stages>=2`) — ZLUDA отбрасывала регистр размера и копировала
+  16 байт вместо zero-fill, из-за чего любые pipelined Triton-ядра считали мусор
+  (bmm dstate=16 max err 77→0, chunk_scan 36→1.9e-6). Фикс:
+  `ptx_parser/src/{ast.rs,lib.rs}` + `ptx/src/pass/llvm/emit.rs`; регрессия
+  `bench/cpasync_zero_fill_test.py` (5/5). Добавлен pure-Triton шим
+  `integrations/mamba_ssm/` (upstream mamba main e9594ce, Apache-2.0): Mamba2
+  fast path включается автоматически, Mamba3 SISO портирован с TMA на masked
+  load/store + decode-адаптер. Итог: Mamba2 fast vs naive hidden=512 — 2.2x
+  (T=512) / 5.6x (T=2048), rel err 5e-4; Mamba3 prefill 344k ток/с, decode
+  0.85 мс/ток; cached-vs-full 4e-3..6.4e-3. Ограничения: инференс-онли,
+  MIMO/TileLang нет. Детали: docs/MAMBA_ZLUDA.md.
 Топ-приоритеты из аудита: P0 стабилизация драйвера/safe-run;
 P1 llama.cpp FA/MMQ, torch.compile decode, проводка fused QKV/GQA,
 ComfyUI e2e, MIOpen RNN, GPTQ/AWQ, профайлер+GPU-CI.
