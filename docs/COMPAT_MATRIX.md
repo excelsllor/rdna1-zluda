@@ -247,4 +247,6 @@ float-литерал `20.` в PTX. Исправлено: `zluda_ops/fla_compat.p
 лексера PTX-литералов. Проверка: `bench/fla_fixtest.py` — GLA/GDN fwd+bwd OK
 (расхождение с эталоном 1.2e-04 / 5.0e-03), `bench/fla_probe.py` — 13/14 OK
 (единственный SKIP — Mamba3, внешний `mamba_ssm`; Mamba2 работает через naive
-fallback). Подробности: docs/FLA_ZLUDA.md.
+fallback). Авто-подключение проверено отдельно (`ZLUDA_AUTO_OPS=1` + свежий
+кэш, `bench/fla_autoinstall_check.py` → `AUTOINSTALL OK`). Подробности:
+docs/FLA_ZLUDA.md.
