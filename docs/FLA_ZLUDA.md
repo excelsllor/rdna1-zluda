@@ -1,4 +1,4 @@
-# FLA (flash-linear-attention) под ZLUDA: GLA / GDN / RWKV6 / DeltaNet
+# FLA (flash-linear-attention) под ZLUDA: GLA / GDN / RWKV6 / RWKV7 / DeltaNet
 
 **Дата:** 2026-12-07. Пакеты: `fla-core 0.6.0`, `flash-linear-attention 0.6.0`,
 `triton-windows 3.3.1.post21`, torch 2.7.1+cu118, ROCm 10.1 (`G:\zluda\hip`),
@@ -79,25 +79,29 @@ RuntimeError: Triton Error [CUDA]: error   # triton/compiler/compiler.py в load
 
 | кейс | результат |
 |---|---|
-| `chunk_gla` fwd+bwd (2,64,4,32, fp16) | OK, 0.586 ms, графы и греды конечны |
+| `chunk_gla` fwd+bwd (2,64,4,32, fp16) | OK, 0.579 ms, графы и греды конечны |
 | `chunk_gla` vs `fused_recurrent_gla` | max 1.2207e-04, mean 5.14e-06, nan 0/16384 |
-| `chunk_gated_delta_rule` fwd+bwd | OK, 0.854 ms |
+| `chunk_gated_delta_rule` fwd+bwd | OK, 0.822 ms |
 | GDN chunk vs ручная fp32-рекуррентность | max 4.9940e-03, mean 1.66e-04, nan 0/16384 |
-| слой `GatedLinearAttention` (2,64,64) | OK, mean_abs 0.14377 |
-| слой `GatedDeltaNet` (2,64,64) | OK, mean_abs 0.11825 |
-| слой `Mamba2` (2,64,64) | OK, mean_abs 0.46372 (naive fallback) |
+| `chunk_rwkv7` fwd+bwd | OK, 0.619 ms, графы и греды конечны |
+| `chunk_rwkv7` vs `fused_recurrent_rwkv7` (scale=1.0) | max 9.7656e-04, mean 4.78e-05 |
+| слой `GatedLinearAttention` (2,64,64) | OK, mean_abs 0.14704 |
+| слой `GatedDeltaNet` (2,64,64) | OK, mean_abs 0.11471 |
+| слой `RWKV7Attention` (2,64,64) | OK, mean_abs 0.00269 |
+| слой `Mamba2` (2,64,64) | OK, mean_abs 0.46410 (naive fallback) |
 | слой `Mamba3` | SKIP — внешняя зависимость `mamba_ssm` |
 
 ### `bench/fla_probe.py` — матрица ядер и слоёв
 
-13/14 OK, пропущен только `layer.Mamba3` (внешняя зависимость):
+16/17 OK, пропущен только `layer.Mamba3` (внешняя зависимость):
 
 - raw ops: `chunk_gla`, `fused_recurrent_gla`, `chunk_gated_delta_rule`,
   `fused_recurrent_gated_delta_rule`, `chunk_delta_rule`,
-  `fused_recurrent_delta_rule`, `chunk_rwkv6`, `fused_recurrent_rwkv6`;
+  `fused_recurrent_delta_rule`, `chunk_rwkv6`, `fused_recurrent_rwkv6`,
+  `chunk_rwkv7`, `fused_recurrent_rwkv7`;
 - слои: `GatedLinearAttention`, `GatedDeltaNet`, `DeltaNet`, `RWKV6Attention`,
-  `Mamba2`.
-- Тайминги: `chunk_gla` 0.625 ms, `chunk_delta_rule` 0.720 ms (B=2, T=64, H=4, K=32, fp16).
+  `RWKV7Attention`, `Mamba2`.
+- Тайминги: `chunk_gla` 0.606 ms, `chunk_delta_rule` 0.653 ms (B=2, T=64, H=4, K=32, fp16).
 - `bench/fla_autoinstall_check.py` — проверка «как у обычного пользователя»:
   `ZLUDA_AUTO_OPS=1` + **свежий** `TRITON_CACHE_DIR`, без явного импорта
   `fla_compat`; `IS_TF32_SUPPORTED=False`, `chunk_gated_delta_rule` OK,
@@ -129,6 +133,34 @@ FLA 0.6.0 — только врапперы над внешним `mamba_ssm`:
 - В `fla/ops/` каталогов mamba нет вообще. То есть «Mamba2/3 не грузятся» —
   это отсутствие внешнего пакета, а не проблема ZLUDA; установка `mamba_ssm`
   с CUDA-кернелами под ZLUDA отдельная большая задача (CUTLASS/CuTe).
+
+## RWKV-7: работает
+
+RWKV-7 (Goose, DPLR delta rule) в fla 0.6.0 — собственные Triton-кернелы
+(`fla/ops/rwkv7/`), `chunk_rwkv7` делегирует в `chunk_dplr_delta_rule`.
+На ZLUDA после общего фикса грузятся и выполняются:
+
+- `chunk_rwkv7` fwd+bwd OK; сверка с `fused_recurrent_rwkv7` при одинаковом
+  `scale` — max 9.77e-04 / mean 4.78e-05 (fp16);
+- слой `RWKV7Attention` OK (2,64,64);
+- `bench/fla_probe.py`: `rwkv7.chunk_rwkv7`, `rwkv7.fused_recurrent_rwkv7`,
+  `layer.RWKV7` — все OK.
+
+Особенности API (не баги ZLUDA, но легко наступить):
+
+- у `chunk_rwkv7` default `scale=1.0`, у `fused_recurrent_rwkv7` —
+  `scale=1/sqrt(K)`; для сверки задавать `scale` явно, иначе расхождение
+  ~1.5 только из-за масштаба;
+- standalone-слой требует `layer_idx=0` (создаёт `v_first`) и
+  `num_hidden_layers` (иначе `TypeError` в `_initialize_weights`,
+  `rwkv7.py:166`); глубокие слои ожидают `v_first` от модели;
+- FLA обнуляет `o_proj` при инициализации (`rwkv7.py:211`), поэтому
+  необученный слой возвращает ровно нули — в тестах `o_proj` перемешивается;
+- на triton-windows 3.3.1 `TRITON_ABOVE_3_4_0=False`, поэтому слой
+  (`chunk_size=64`) откатывается на 16 с предупреждением
+  `Set chunk_size to 16, to avoid triton compiler erorr`
+  (`fla/ops/generalized_delta_rule/dplr/chunk.py:174-184`) — корректно,
+  просто медленнее.
 
 ## Ограничения (документированы)
 
@@ -173,6 +205,6 @@ $env:ZLUDA_AUTO_OPS = '1'
 - `run-zluda.cmd` — дефолт `TRITON_F32_DEFAULT=ieee`.
 - `ptx_parser/src/lib.rs` — float-литералы; `ptx_parser/examples/check_ptx.rs` — диагностика.
 - `bench/fla_probe.py`, `bench/fla_fixtest.py`, `bench/fla_gdn_diag.py`,
-  `bench/fla_autoinstall_check.py`, `bench/fla_tf32_ieee.py`,
-  `bench/fla_ptx_scan.py`, `bench/fla_repro.py`, `bench/fla_load_steps.py` —
-  тесты и диагностика.
+  `bench/fla_rwkv7_diag.py`, `bench/fla_autoinstall_check.py`,
+  `bench/fla_tf32_ieee.py`, `bench/fla_ptx_scan.py`, `bench/fla_repro.py`,
+  `bench/fla_load_steps.py` — тесты и диагностика.

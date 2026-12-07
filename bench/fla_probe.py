@@ -86,6 +86,7 @@ from fla.ops.gated_delta_rule import (
 )
 from fla.ops.delta_rule import chunk_delta_rule, fused_recurrent_delta_rule
 from fla.ops.rwkv6 import chunk_rwkv6, fused_recurrent_rwkv6
+from fla.ops.rwkv7 import chunk_rwkv7, fused_recurrent_rwkv7
 
 q = torch.randn(B, T, H, K, device=DEV, dtype=DT)
 k = torch.randn(B, T, H, K, device=DEV, dtype=DT)
@@ -113,6 +114,16 @@ w = torch.nn.functional.logsigmoid(torch.randn(B, T, H, K, device=DEV, dtype=DT)
 u = torch.zeros(H, K, device=DEV, dtype=DT)
 case("rwkv6.chunk_rwkv6", lambda: chunk_rwkv6(q, k, v, w, u))
 case("rwkv6.fused_recurrent_rwkv6", lambda: fused_recurrent_rwkv6(q, k, v, w, u))
+
+# RWKV-7 (Goose): DPLR delta rule -- per-key log decay w [B,T,H,K],
+# low-rank correction vectors a, b [B,T,H,K].
+w7 = torch.nn.functional.logsigmoid(torch.randn(B, T, H, K, device=DEV, dtype=DT) * 2)
+a7 = torch.randn(B, T, H, K, device=DEV, dtype=DT) * 0.1
+b7 = torch.randn(B, T, H, K, device=DEV, dtype=DT) * 0.1
+r7 = q
+case("rwkv7.chunk_rwkv7", lambda: chunk_rwkv7(r7, w7, k, v, a7, b7))
+case("rwkv7.fused_recurrent_rwkv7",
+     lambda: fused_recurrent_rwkv7(r7, w7, k, v, a7, b7))
 
 # ---------------- layers ----------------------------------------------------
 x = torch.randn(B, T, 64, device=DEV, dtype=DT)
@@ -148,6 +159,21 @@ def layer_rwkv6():
     return first(m(x))
 
 
+def layer_rwkv7():
+    from fla.layers.rwkv7 import RWKV7Attention
+
+    # layer_idx=0 is the layer that *creates* v_first; deeper layers expect the
+    # model to pass v_first explicitly, so a standalone layer needs idx 0.
+    # num_hidden_layers is used for per-layer decay initialisation, so it too
+    # must be a real number (None crashes in _initialize_weights).
+    m = RWKV7Attention(hidden_size=64, num_heads=H, mode="chunk",
+                       layer_idx=0, num_hidden_layers=2).to(DEV, DT)
+    # FLA zero-initialises o_proj, so an untrained layer returns exact zeros;
+    # randomise it so this case actually exercises the kernels.
+    torch.nn.init.normal_(m.o_proj.weight, std=0.02)
+    return first(m(x))
+
+
 def layer_mamba2():
     from fla.layers.mamba2 import Mamba2
 
@@ -168,6 +194,7 @@ case("layer.GatedLinearAttention", layer_gla)
 case("layer.GatedDeltaNet", layer_gdn)
 case("layer.DeltaNet", layer_delta_net)
 case("layer.RWKV6", layer_rwkv6)
+case("layer.RWKV7", layer_rwkv7)
 case("layer.Mamba2", layer_mamba2)
 case("layer.Mamba3", layer_mamba3)
 

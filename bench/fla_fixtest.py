@@ -37,6 +37,7 @@ from fla.ops.gated_delta_rule import (
     chunk_gated_delta_rule,
     fused_recurrent_gated_delta_rule,
 )
+from fla.ops.rwkv7 import chunk_rwkv7, fused_recurrent_rwkv7
 
 import fla.ops.gated_delta_rule.chunk_fwd as gdn_chunk_fwd
 
@@ -138,6 +139,10 @@ def run_fwd_bwd(name, fwd, ref):
         return None
     # Reference check on detached inputs, same values as the forward above.
     try:
+        if ref is None:
+            print(f"     {name} no independent reference (forward/backward only)",
+                  flush=True)
+            return out.detach()
         args = [x.detach() for x in (q, k, v, g4, beta)]
         r = first(ref(*args))
         d = (out.detach().float() - r.float()).abs()
@@ -203,6 +208,57 @@ if gd is not None:
     timeit_op("chunk_gdn", lambda q, k, v, g, b: chunk_gated_delta_rule(q, k, v, g.mean(-1), b))
 
 
+# ---- RWKV-7 (Goose, DPLR delta rule) -------------------------------------
+def fresh7():
+    r = torch.randn(B, T, H, K, device=DEV, dtype=DT)
+    k = torch.randn(B, T, H, K, device=DEV, dtype=DT)
+    v = torch.randn(B, T, H, V, device=DEV, dtype=DT)
+    w = torch.randn(B, T, H, K, device=DEV, dtype=DT) * 2
+    a = torch.randn(B, T, H, K, device=DEV, dtype=DT) * 0.1
+    b = torch.randn(B, T, H, K, device=DEV, dtype=DT) * 0.1
+    r = r / r.norm(dim=-1, keepdim=True)
+    k = k / k.norm(dim=-1, keepdim=True)
+    w = torch.nn.functional.logsigmoid(w)
+    for x in (r, k, v, a, b):
+        x.requires_grad_(True)
+    return r, w, k, v, a, b
+
+
+def rwkv7_case():
+    r, w, k, v, a, b = fresh7()
+    try:
+        # chunk_rwkv7() defaults scale=1.0 while fused_recurrent_rwkv7() defaults
+        # scale=1/sqrt(K); pass the same explicit scale to both or the comparison
+        # is meaningless (observed diff 1.46 from the default-scale mismatch alone).
+        o = first(chunk_rwkv7(r, w, k, v, a, b, scale=1.0))
+        print(f"OK   {'chunk_rwkv7 fwd+bwd':<42} shape={tuple(o.shape)} "
+              f"finite={bool(torch.isfinite(o).all())} "
+              f"mean_abs={o.float().abs().mean().item():.5f}", flush=True)
+        o.float().sum().backward()
+        grads = [r.grad, k.grad, v.grad, a.grad, b.grad]
+        ok = all(g is not None and bool(torch.isfinite(g).all()) for g in grads)
+        print(f"OK   {'chunk_rwkv7 fwd+bwd backward':<42} grads_finite={ok}",
+              flush=True)
+        # fused_recurrent_rwkv7 is an independent (exact) recurrent path.
+        with torch.no_grad():
+            ref = first(fused_recurrent_rwkv7(
+                *(x.detach() for x in (r, w, k, v, a, b)), scale=1.0))
+        d = (o.detach().float() - ref.float()).abs()
+        good = d[torch.isfinite(d)]
+        print(f"OK   chunk_rwkv7 vs fused_recurrent max={good.max().item():.4e} "
+              f"mean={good.mean().item():.4e}", flush=True)
+        ms = timeit(lambda: first(chunk_rwkv7(r.detach(), w.detach(), k.detach(),
+                                              v.detach(), a.detach(), b.detach(),
+                                              scale=1.0)))
+        print(f"     chunk_rwkv7 ms={ms:.3f}", flush=True)
+    except Exception:  # noqa: BLE001
+        print(f"FAIL {'chunk_rwkv7 fwd+bwd':<42}\n"
+              f"{traceback.format_exc()[-1800:]}", flush=True)
+
+
+rwkv7_case()
+
+
 # ---- layers --------------------------------------------------------------
 # FLA 0.6.0 layer constructors differ from the raw ops: GLA derives K/V from
 # hidden_size*expand_k / hidden_size*expand_v, GatedDeltaNet takes head_dim,
@@ -243,9 +299,23 @@ def gdn_layer():
     return m(x)
 
 
+def rwkv7_layer():
+    from fla.layers.rwkv7 import RWKV7Attention
+
+    # layer_idx=0 creates v_first; deeper layers expect the model to hand it over.
+    # num_hidden_layers feeds the per-layer decay init (None would crash).
+    m = RWKV7Attention(hidden_size=64, num_heads=H, mode="chunk",
+                       layer_idx=0, num_hidden_layers=2).to(DEV, DT)
+    # FLA RWKV-7 zero-initialises o_proj (rwkv7.py:211), so an untrained layer
+    # returns exactly zeros; randomise it so the forward pass is actually checked.
+    torch.nn.init.normal_(m.o_proj.weight, std=0.02)
+    return m(x)
+
+
 for name, fn in (
     ("layer GatedLinearAttention", gla_layer),
     ("layer GatedDeltaNet", gdn_layer),
+    ("layer RWKV7", rwkv7_layer),
     ("layer Mamba2", mamba2_layer),
     ("layer Mamba3", mamba3_layer),
 ):
