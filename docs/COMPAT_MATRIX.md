@@ -236,7 +236,7 @@ decode-шаг). Скорость декода 0.5B/1k ctx: eager 44.2 ток/с,
 91.9 ток/с, graph+fused 115.8 ток/с; end-to-end graph generate 72.6/90.4 ток/с,
 токены 8/8 совпадают с eager. Детали: docs/CUDA_GRAPHS_ZLUDA.md.
 
-## 2026-12-07: FLA (flash-linear-attention) — GLA/GDN/RWKV6/DeltaNet работают
+## 2026-12-07: FLA (flash-linear-attention) — GLA/GDN/RWKV6/RWKV7/DeltaNet работают
 
 Причина «Triton Error [CUDA]: error» при загрузке FLA-кернелов: FLA включает
 tf32 `tl.dot` (считает, что cc>=8 ⇒ есть tensor cores), а ZLUDA не парсит
@@ -244,9 +244,12 @@ tf32 `tl.dot` (считает, что cc>=8 ⇒ есть tensor cores), а ZLUDA
 float-литерал `20.` в PTX. Исправлено: `zluda_ops/fla_compat.py`
 (`IS_TF32_SUPPORTED=False`, переписывание `tl.constexpr('tf32'/'tf32x3')`,
 `TRITON_F32_DEFAULT=ieee`, чистка кэша), дефолт в `run-zluda.cmd`, фикс
-лексера PTX-литералов. Проверка: `bench/fla_fixtest.py` — GLA/GDN fwd+bwd OK
-(расхождение с эталоном 1.2e-04 / 5.0e-03), `bench/fla_probe.py` — 13/14 OK
-(единственный SKIP — Mamba3, внешний `mamba_ssm`; Mamba2 работает через naive
-fallback). Авто-подключение проверено отдельно (`ZLUDA_AUTO_OPS=1` + свежий
-кэш, `bench/fla_autoinstall_check.py` → `AUTOINSTALL OK`). Подробности:
-docs/FLA_ZLUDA.md.
+лексера PTX-литералов. Проверка: `bench/fla_fixtest.py` — GLA/GDN/RWKV7
+fwd+bwd OK (расхождение с эталоном 1.2e-04 / 5.0e-03 / 9.8e-04),
+`bench/fla_probe.py` — 16/17 OK (единственный SKIP — Mamba3, внешний
+`mamba_ssm`; Mamba2 работает через naive fallback). RWKV-7: работают
+`chunk_rwkv7`, `fused_recurrent_rwkv7` и слой `RWKV7Attention`; нюансы —
+`layer_idx=0` + `num_hidden_layers`, `o_proj` zero-init, `scale` по
+умолчанию разный у chunk/recurrent. Авто-подключение проверено отдельно
+(`ZLUDA_AUTO_OPS=1` + свежий кэш, `bench/fla_autoinstall_check.py` →
+`AUTOINSTALL OK`). Подробности: docs/FLA_ZLUDA.md.

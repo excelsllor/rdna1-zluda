@@ -654,9 +654,14 @@ guarantee selection; transforms add memory traffic and may lose accuracy.
 - Сделано: `zluda_ops/fla_compat.py`, дефолт `TRITON_F32_DEFAULT=ieee` в
   `run-zluda.cmd`, фикс лексера `ptx_parser/src/lib.rs`, пример
   `ptx_parser/examples/check_ptx.rs`, тесты `bench/fla_*.py`.
-- Результат: GLA/GDN chunk fwd+bwd и слои GLA/GDN/DeltaNet/RWKV6/Mamba2 — OK;
-  `bench/fla_probe.py` 13/14 (SKIP только Mamba3 — внешний `mamba_ssm`).
-  Детали: docs/FLA_ZLUDA.md.
+- Результат: GLA/GDN/RWKV7 chunk fwd+bwd и слои GLA/GDN/DeltaNet/RWKV6/
+  RWKV7/Mamba2 — OK; `bench/fla_probe.py` 16/17 (SKIP только Mamba3 — внешний
+  `mamba_ssm`). Детали: docs/FLA_ZLUDA.md.
+- RWKV-7 (m02805): `chunk_rwkv7`/`fused_recurrent_rwkv7`/слой `RWKV7Attention`
+  работают; сверка chunk vs recurrent при одинаковом `scale` — max 9.8e-04.
+  Нюансы: standalone-слою нужны `layer_idx=0` + `num_hidden_layers`, FLA
+  обнуляет `o_proj` (слой возвращает нули до обучения), на triton 3.3.1
+  `chunk_size=64` сам откатывается на 16.
 - Mamba2/3 — обёртки над `mamba_ssm` (в FLA нет mamba-кернелов): Mamba2 идёт
   через naive fallback, Mamba3 требует внешний пакет с Mamba-3/TileLang
   кернелами (отдельная задача, вне ZLUDA).
