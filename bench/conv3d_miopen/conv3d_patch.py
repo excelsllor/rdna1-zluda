@@ -41,10 +41,20 @@ def _buf(key, shape, dtype, device):
 
 
 def _im2col_conv3d(x, w, bias, tile_h):
-    """3x3x3 / stride 1 / pad 1. x is (N,C,T,H,W), w is (O,C,3,3,3)."""
+    """3x3x3 / stride 1 / pad 1. x is (N,C,T,H,W), w is (O,C,3,3,3).
+
+    tile_h = 0 picks the tallest tile that fits the patch-matrix budget. That matters: a fixed
+    small tile turned one big convolution into hundreds of small GEMMs, which is why the tiled
+    decode pass went from 200 s to 400 s with an earlier version of this patch.
+    """
     n, c, t, h, wd = x.shape
     o = w.shape[0]
     x = x.contiguous()
+
+    if tile_h <= 0:
+        budget = int(os.environ.get('CONV3D_IM2COL_BUDGET_MB', '512')) << 20
+        per_row = c * 27 * x.element_size()          # bytes per output position in the patch matrix
+        tile_h = max(32, min(h, budget // max(1, wd * per_row)))
 
     xt = _buf(('xt', c, t, h, wd, x.dtype), (n, c, t + 2, h, wd), x.dtype, x.device)
     xt.zero_()
@@ -93,7 +103,14 @@ def _patched(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1
         # Size threshold: on small volumes MIOpen is already fine (2.47 TFLOP/s at 4x64x64) and the
         # im2col copy makes it slightly slower. The win only exists at the big VAE shapes
         # (2.43 TFLOP/s at 21x144x448 against MIOpen's 0.10).
-        and (input.shape[2] * input.shape[3] * input.shape[4]) >= 262144
+        # Decide on arithmetic size, not on tensor shape. End-to-end runs on this pipeline showed
+        # im2col winning enormously on the monolithic encoder pass (25 min -> 7 s) and losing on the
+        # tiled decode pass, where the same weights are applied to hundreds of small tiles and the
+        # per-call overhead dominates: 200 s -> 400 s. FLOPs per call separates the two cleanly --
+        # 7.5 TFLOP for an encoder layer against 1.9 TFLOP for a 256x256 decode tile.
+        and (2.0 * input.shape[1] * weight.shape[0] * 27
+             * input.shape[2] * input.shape[3] * input.shape[4]
+             >= float(os.environ.get('CONV3D_IM2COL_MIN_TFLOPS', '4')) * 1e12)
         # torch.mm(out=...) cannot participate in autograd, and falling back is cheaper than a
         # silent gradient break. ComfyUI runs inference under no_grad, so the fast path applies.
         and not (torch.is_grad_enabled() and (input.requires_grad or weight.requires_grad))
@@ -105,7 +122,8 @@ def _patched(input, weight, bias=None, stride=1, padding=0, dilation=1, groups=1
         print(f'[conv3d-im2col] {tuple(input.shape)} -> {weight.shape[0]} ch, {input.dtype}')
 
     # Keep the working set small: this runs on an 8 GB card alongside the rest of the pipeline.
-    return _im2col_conv3d(input, weight, bias, tile_h=int(os.environ.get('CONV3D_IM2COL_TILE', '16')))
+    tile = int(os.environ.get('CONV3D_IM2COL_TILE', '0'))   # 0 = choose from the memory budget
+    return _im2col_conv3d(input, weight, bias, tile_h=tile)
 
 
 def install():

@@ -85,8 +85,32 @@ def make_patched(original, model_management):
         if os.environ.get('ATTENTION_KCHUNK', '1') == '0':
             return original(q, k, v, heads, mask, attn_precision, skip_reshape, skip_output_reshape, **kwargs)
 
+        # Defensive: ComfyUI wraps q/k/v in AttentionTensorContainer for some models (Wan among them).
+        # They have no .dtype/.shape, so unwrap before touching the tensors.
+        if not isinstance(q, torch.Tensor) and hasattr(q, 'take'):
+            q = q.take()
+            k = k.take() if hasattr(k, 'take') else k
+            v = v.take() if hasattr(v, 'take') else v
+
         from comfy.ldm.modules.attention import get_attn_precision, _reshape_qkv_to_heads
         import comfy.ops
+
+        # Decide before reshaping: the built-in path is faster whenever it can fit, so only take over
+        # when it would give up (attention_split raises once steps > 64, i.e. it needs free*64 bytes).
+        try:
+            if skip_reshape:
+                _b, _nq = q.shape[0], q.shape[2]
+            else:
+                _b, _nq = q.shape[0], q.shape[1]
+            _nk = k.shape[-2]
+            _elem = 4 if (attn_precision == torch.float32) else q.element_size()
+            _need = 3 * _b * heads * _nq * _nk * _elem
+            _free = model_management.get_free_memory(q.device)
+            if _need <= _free * 64:
+                return original(q, k, v, heads, mask, attn_precision, skip_reshape,
+                                skip_output_reshape, **kwargs)
+        except Exception:
+            pass
 
         attn_precision = get_attn_precision(attn_precision, q.dtype)
         if skip_reshape:
@@ -114,6 +138,18 @@ def make_patched(original, model_management):
             mask = mask.reshape(bs, -1, mask.shape[-2], mask.shape[-1]).expand(b, heads, -1, -1).reshape(-1, mask.shape[-2], mask.shape[-1])
 
         free = model_management.get_free_memory(q.device)
+
+        # Only take over when the shipped path would actually fail. End-to-end runs showed the
+        # chunked path is slightly slower wherever the Q-split still fits (552 s vs 538 s total),
+        # and it is the only thing that works where the Q-split raises.
+        tensor_size = q.shape[0] * q.shape[1] * k.shape[1] * elem
+        need = tensor_size * 3
+        steps = 1
+        if need > free:
+            steps = 2 ** math.ceil(math.log2(need / free))
+        if steps <= 64:
+            return original(q, k, v, heads, mask, attn_precision, skip_reshape, skip_output_reshape, **kwargs)
+
         cq, ck = _pick_chunks(q.shape[1], k.shape[1], q.shape[0], elem, free)
         if os.environ.get('ATTENTION_KCHUNK_DEBUG') == '1':
             print(f'[attn-kchunk] nq={q.shape[1]} nk={k.shape[1]} bh={q.shape[0]} '
@@ -132,6 +168,28 @@ def make_patched(original, model_management):
     return attention_split_chunked
 
 
+def _rebind_all(old_func, new_func):
+    """ComfyUI does `from ... import optimized_attention`, so modules hold their own reference.
+
+    Rebinding only comfy.ldm.modules.attention is not enough: comfy/ldm/wan/model.py captured the
+    function at import time and would keep calling the original. Walk sys.modules and repoint every
+    attribute that still refers to the old function object.
+    """
+    import sys
+
+    names = ('optimized_attention', 'optimized_attention_masked', 'attention_split')
+    rebound = []
+    for module in list(sys.modules.values()):
+        for name in names:
+            try:
+                if getattr(module, name, None) is old_func:
+                    setattr(module, name, new_func)
+                    rebound.append(f'{getattr(module, "__name__", "?")}.{name}')
+            except Exception:
+                continue
+    return rebound
+
+
 def install():
     global _installed, _original
     if _installed:
@@ -141,15 +199,41 @@ def install():
         from comfy.ldm.modules import attention as attn_mod
     except Exception:
         return   # imported outside ComfyUI, e.g. by the benchmark scripts
-    _original = attn_mod.attention_split
-    attn_mod.attention_split = make_patched(_original, mm)
-    # attention_split is often captured at import time by callers; refresh the table if present
-    try:
-        from comfy.ldm.modules.attention import attention_split
-        import comfy.ldm.modules.attention as m
-        m.attention_split = attn_mod.attention_split
-    except Exception:
-        pass
+
+    # Whatever the flags selected (attention_split, attention_pytorch, ...) is what we wrap.
+    # optimized_attention is decorated with @wrap_attn, which unwraps AttentionTensorContainer and
+    # applies per-model overrides. Wrapping the decorated function would skip all of that, so wrap
+    # the inner function (__wrapped__) and rebuild the decorator around it.
+    current = attn_mod.optimized_attention
+    inner = getattr(current, "__wrapped__", None)
+    patched_inner = make_patched(inner if inner is not None else current, mm)
+
+    wrap = getattr(attn_mod, "wrap_attn", None)
+    if inner is not None and callable(wrap):
+        new_fn = wrap(patched_inner)
+        container_fn = getattr(current, "container_function", None)
+        if container_fn is not None:
+            try:
+                new_fn.container_function = container_fn
+            except Exception:
+                pass
+    else:
+        new_fn = patched_inner
+
+    _original = inner if inner is not None else current
+
+    attn_mod.optimized_attention = new_fn
+    attn_mod.attention_split = new_fn
+    if getattr(attn_mod, 'optimized_attention_masked', None) is current:
+        attn_mod.optimized_attention_masked = new_fn
+
+    rebound = _rebind_all(current, new_fn)
+    if os.environ.get('ATTENTION_KCHUNK_DEBUG') == '1':
+        print(f'[attn-kchunk] wrapped {getattr(_original, "__name__", "?")}; rebound {len(rebound)} refs')
+        for name in rebound:
+            print(f'[attn-kchunk]   {name}')
+
+    globals()['_rebound'] = rebound
     _installed = True
 
 
