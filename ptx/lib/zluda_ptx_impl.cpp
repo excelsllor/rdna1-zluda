@@ -1141,6 +1141,73 @@ extern "C"
         }
     }
 
+    // TF32 MMA (mma.sync.aligned.m16n8k8.row.col.f32.tf32.tf32.f32).
+    // RDNA1 has no matrix cores, so it is emulated with FMAs after gathering the
+    // per-thread fragments across the warp. Operands are truncated to the TF32
+    // mantissa (10 bits) to match the precision of hardware mma.tf32.
+    static __device__ float zluda_tf32_truncate(float value)
+    {
+        return std::bit_cast<float>(std::bit_cast<uint32_t>(value) & 0xFFFFE000u);
+    }
+
+    float4::Native_vec_ FUNC(mma_sync_aligned_m16n8k8_row_col_f32_tf32_tf32_f32)(uint4::Native_vec_ a_reg, uint2::Native_vec_ b_reg, float4::Native_vec_ c_reg)
+    {
+        uint8_t laneid = uint8_t(FUNC_CALL(sreg_laneid)());
+        uint8_t lane_in_quad = laneid & 3;
+        int32_t quad_base = int32_t(laneid & ~3u) << 2;
+
+        int32_t a0 = int32_t(a_reg[0]);
+        int32_t a1 = int32_t(a_reg[1]);
+        int32_t a2 = int32_t(a_reg[2]);
+        int32_t a3 = int32_t(a_reg[3]);
+        int32_t b0 = int32_t(b_reg[0]);
+        int32_t b1 = int32_t(b_reg[1]);
+
+        // A fragment (row-major m16n8k8): a0 = A[g][t], a1 = A[g+8][t],
+        // a2 = A[g][t+4], a3 = A[g+8][t+4], with g = laneid/4 and t = laneid%4.
+        // Gather the whole quad so every thread sees full rows g and g+8.
+        float row_lo[8];
+        float row_hi[8];
+#pragma unroll
+        for (int k = 0; k < 4; k++)
+        {
+            int32_t src = quad_base + (k << 2);
+            row_lo[k] = zluda_tf32_truncate(std::bit_cast<float>(__builtin_amdgcn_ds_bpermute(src, a0)));
+            row_hi[k] = zluda_tf32_truncate(std::bit_cast<float>(__builtin_amdgcn_ds_bpermute(src, a1)));
+            row_lo[k + 4] = zluda_tf32_truncate(std::bit_cast<float>(__builtin_amdgcn_ds_bpermute(src, a2)));
+            row_hi[k + 4] = zluda_tf32_truncate(std::bit_cast<float>(__builtin_amdgcn_ds_bpermute(src, a3)));
+        }
+
+        // B fragment (col-major KxN=8x8): b0 = B[t][g], b1 = B[t+4][g].
+        // C column 2t and 2t+1 of the output need B[k][2t] and B[k][2t+1].
+        float col_lo[8];
+        float col_hi[8];
+        int32_t col_lo_lane = 4 * (2 * int32_t(lane_in_quad));
+        int32_t col_hi_lane = 4 * (2 * int32_t(lane_in_quad) + 1);
+#pragma unroll
+        for (int k = 0; k < 8; k++)
+        {
+            int32_t reg = (k < 4) ? b0 : b1;
+            int32_t offset = (k & 3) << 2;
+            col_lo[k] = zluda_tf32_truncate(std::bit_cast<float>(__builtin_amdgcn_ds_bpermute((col_lo_lane << 2) + offset, reg)));
+            col_hi[k] = zluda_tf32_truncate(std::bit_cast<float>(__builtin_amdgcn_ds_bpermute((col_hi_lane << 2) + offset, reg)));
+        }
+
+        float d0 = c_reg.x;
+        float d1 = c_reg.y;
+        float d2 = c_reg.z;
+        float d3 = c_reg.w;
+#pragma unroll
+        for (int k = 0; k < 8; k++)
+        {
+            d0 = __builtin_fmaf(row_lo[k], col_lo[k], d0);
+            d1 = __builtin_fmaf(row_lo[k], col_hi[k], d1);
+            d2 = __builtin_fmaf(row_hi[k], col_lo[k], d2);
+            d3 = __builtin_fmaf(row_hi[k], col_hi[k], d3);
+        }
+        return {d0, d1, d2, d3};
+    }
+
     // We wrap the intrinsic in an optnone function to prevent ZLUDA-specific
     // passes from optimizing away the intrinsic call
     static __device__ uint4::Native_vec_ __llvm_zluda_mma_m16n8k32_s32_s8_s8_fs32_optnone [[clang::optnone]](uint4::Native_vec_ a_reg, uint2::Native_vec_ b_reg, uint4::Native_vec_ c_reg)

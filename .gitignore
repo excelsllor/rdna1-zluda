@@ -33,3 +33,9 @@ smoke/local/
 models/
 tools/llamacpp-cuda/
 tools/llamacpp-cuda-old/
+
+# Local toolchains and scratch state (machine-specific)
+.toolchains/
+app_torch*/
+engine_*.json
+

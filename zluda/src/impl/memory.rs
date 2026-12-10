@@ -205,11 +205,180 @@ fn remove_allocation(ptr: *mut std::ffi::c_void) -> Result<(), CUerror> {
     Ok(())
 }
 
-pub(crate) unsafe fn retain_allocation_handle(
-    _handle: *mut cuda_types::cuda::CUmemGenericAllocationHandle,
-    _addr: *mut ::core::ffi::c_void,
+fn cu_mem_location_to_hip(location: &cuda_types::cuda::CUmemLocation) -> hipMemLocation {
+    hipMemLocation {
+        type_: hipMemLocationType(location.type_.0),
+        id: location.id,
+    }
+}
+
+fn hip_mem_location_to_cu(location: &hipMemLocation) -> cuda_types::cuda::CUmemLocation {
+    cuda_types::cuda::CUmemLocation {
+        type_: cuda_types::cuda::CUmemLocationType(location.type_.0),
+        id: location.id,
+    }
+}
+
+fn cu_mem_allocation_prop_to_hip(
+    prop: &cuda_types::cuda::CUmemAllocationProp,
+) -> hipMemAllocationProp {
+    hipMemAllocationProp {
+        type_: hipMemAllocationType(prop.type_.0),
+        requestedHandleType: hipMemAllocationHandleType(prop.requestedHandleTypes.0),
+        location: cu_mem_location_to_hip(&prop.location),
+        win32HandleMetaData: prop.win32HandleMetaData,
+        allocFlags: hipMemAllocationProp__bindgen_ty_1 {
+            compressionType: prop.allocFlags.compressionType,
+            gpuDirectRDMACapable: prop.allocFlags.gpuDirectRDMACapable,
+            usage: prop.allocFlags.usage,
+        },
+    }
+}
+
+fn hip_mem_allocation_prop_to_cu(
+    prop: &hipMemAllocationProp,
+) -> cuda_types::cuda::CUmemAllocationProp {
+    cuda_types::cuda::CUmemAllocationProp {
+        type_: cuda_types::cuda::CUmemAllocationType(prop.type_.0),
+        requestedHandleTypes: cuda_types::cuda::CUmemAllocationHandleType(
+            prop.requestedHandleType.0,
+        ),
+        location: hip_mem_location_to_cu(&prop.location),
+        win32HandleMetaData: prop.win32HandleMetaData,
+        allocFlags: cuda_types::cuda::CUmemAllocationProp_st__bindgen_ty_1 {
+            compressionType: prop.allocFlags.compressionType,
+            gpuDirectRDMACapable: prop.allocFlags.gpuDirectRDMACapable,
+            usage: prop.allocFlags.usage,
+            reserved: [0; 4],
+        },
+    }
+}
+
+/// cuMemAddressReserve - reserves a virtual address range with HIP VMM.
+pub(crate) unsafe fn address_reserve(
+    ptr: &mut cuda_types::cuda::CUdeviceptr,
+    size: usize,
+    alignment: usize,
+    addr: cuda_types::cuda::CUdeviceptr,
+    flags: ::core::ffi::c_ulonglong,
 ) -> CUresult {
-    CUresult::ERROR_NOT_SUPPORTED
+    let mut hip_ptr: *mut ::core::ffi::c_void = ptr::null_mut();
+    hipMemAddressReserve(
+        &mut hip_ptr,
+        size,
+        alignment,
+        addr.0,
+        flags,
+    )?;
+    *ptr = cuda_types::cuda::CUdeviceptr_v2(hip_ptr);
+    Ok(())
+}
+
+/// cuMemAddressFree - releases an address reservation made by cuMemAddressReserve.
+pub(crate) unsafe fn address_free(
+    ptr: cuda_types::cuda::CUdeviceptr,
+    size: usize,
+) -> CUresult {
+    hipMemAddressFree(ptr.0, size)?;
+    Ok(())
+}
+
+/// cuMemCreate - creates a physical memory allocation handle with HIP VMM.
+pub(crate) unsafe fn create(
+    handle: &mut cuda_types::cuda::CUmemGenericAllocationHandle,
+    size: usize,
+    prop: &cuda_types::cuda::CUmemAllocationProp,
+    flags: ::core::ffi::c_ulonglong,
+) -> CUresult {
+    let hip_prop = cu_mem_allocation_prop_to_hip(prop);
+    let mut hip_handle: hipMemGenericAllocationHandle_t = ptr::null_mut();
+    hipMemCreate(&mut hip_handle, size, &hip_prop, flags)?;
+    *handle = hip_handle as usize as cuda_types::cuda::CUmemGenericAllocationHandle;
+    Ok(())
+}
+
+/// cuMemRelease - releases a physical memory allocation handle.
+pub(crate) unsafe fn release(
+    handle: cuda_types::cuda::CUmemGenericAllocationHandle,
+) -> CUresult {
+    hipMemRelease(handle as usize as hipMemGenericAllocationHandle_t)?;
+    Ok(())
+}
+
+/// cuMemMap - maps a physical allocation into a reserved virtual address range.
+pub(crate) unsafe fn map(
+    ptr: cuda_types::cuda::CUdeviceptr,
+    size: usize,
+    offset: usize,
+    handle: cuda_types::cuda::CUmemGenericAllocationHandle,
+    flags: ::core::ffi::c_ulonglong,
+) -> CUresult {
+    hipMemMap(
+        ptr.0,
+        size,
+        offset,
+        handle as usize as hipMemGenericAllocationHandle_t,
+        flags,
+    )?;
+    Ok(())
+}
+
+/// cuMemUnmap - unmaps a mapping created by cuMemMap.
+pub(crate) unsafe fn unmap(ptr: cuda_types::cuda::CUdeviceptr, size: usize) -> CUresult {
+    hipMemUnmap(ptr.0, size)?;
+    Ok(())
+}
+
+/// cuMemSetAccess - sets the access flags of a mapped virtual address range.
+pub(crate) unsafe fn set_access(
+    ptr: cuda_types::cuda::CUdeviceptr,
+    size: usize,
+    desc: &cuda_types::cuda::CUmemAccessDesc,
+    count: usize,
+) -> CUresult {
+    let mut hip_descs: Vec<hipMemAccessDesc> = Vec::with_capacity(count);
+    for index in 0..count {
+        let desc = &*(desc as *const cuda_types::cuda::CUmemAccessDesc).add(index);
+        hip_descs.push(hipMemAccessDesc {
+            location: cu_mem_location_to_hip(&desc.location),
+            flags: hipMemAccessFlags(desc.flags.0),
+        });
+    }
+    hipMemSetAccess(
+        ptr.0,
+        size,
+        hip_descs.as_ptr(),
+        count,
+    )?;
+    Ok(())
+}
+
+/// cuMemGetAllocationPropertiesFromHandle - queries the properties of an allocation.
+pub(crate) unsafe fn get_allocation_properties_from_handle(
+    prop: &mut cuda_types::cuda::CUmemAllocationProp,
+    handle: cuda_types::cuda::CUmemGenericAllocationHandle,
+) -> CUresult {
+    let mut hip_prop: hipMemAllocationProp = mem::zeroed();
+    hipMemGetAllocationPropertiesFromHandle(
+        &mut hip_prop,
+        handle as usize as hipMemGenericAllocationHandle_t,
+    )?;
+    *prop = hip_mem_allocation_prop_to_cu(&hip_prop);
+    Ok(())
+}
+
+/// cuMemRetainAllocationHandle - returns the handle backing the given address.
+pub(crate) unsafe fn retain_allocation_handle(
+    handle: *mut cuda_types::cuda::CUmemGenericAllocationHandle,
+    addr: *mut ::core::ffi::c_void,
+) -> CUresult {
+    if handle.is_null() {
+        return CUresult::ERROR_INVALID_VALUE;
+    }
+    let mut hip_handle: hipMemGenericAllocationHandle_t = ptr::null_mut();
+    hipMemRetainAllocationHandle(&mut hip_handle, addr)?;
+    *handle = hip_handle as usize as cuda_types::cuda::CUmemGenericAllocationHandle;
+    Ok(())
 }
 
 pub(crate) unsafe fn copy_hto_d_async_v2(
@@ -255,11 +424,14 @@ pub(crate) unsafe fn copy_async(
 }
 
 pub(crate) fn get_allocation_granularity(
-    _granularity: &mut usize,
-    _property: &cuda_types::cuda::CUmemAllocationProp,
-    _option: cuda_types::cuda::CUmemAllocationGranularity_flags,
+    granularity: &mut usize,
+    property: &cuda_types::cuda::CUmemAllocationProp,
+    option: cuda_types::cuda::CUmemAllocationGranularity_flags,
 ) -> CUresult {
-    CUresult::ERROR_NOT_SUPPORTED
+    let hip_prop = cu_mem_allocation_prop_to_hip(property);
+    let hip_option = hipMemAllocationGranularity_flags(option.0);
+    unsafe { hipMemGetAllocationGranularity(granularity, &hip_prop, hip_option)? };
+    Ok(())
 }
 
 pub(crate) unsafe fn alloc_pitch_v2(

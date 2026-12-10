@@ -11,6 +11,13 @@ pub(crate) fn initialized() -> bool {
     INITIALIZED.load(Ordering::SeqCst)
 }
 
+/// Verbose error log switch. driver.rs logs unresolved Graph/Capture entry
+/// points through it; gated on ZLUDA_ERRLOG so it stays silent by default.
+pub(crate) fn errlog() -> bool {
+    static ERRLOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ERRLOG.get_or_init(|| std::env::var_os("ZLUDA_ERRLOG").is_some())
+}
+
 #[cfg_attr(not(windows), dtor::dtor)]
 fn deinitialize() {
     INITIALIZED.store(false, Ordering::SeqCst);
@@ -169,6 +176,13 @@ cuda_macros::cuda_function_declarations!(
             cuMemAllocManaged,
             cuMemAllocHost_v2,
             cuMemAllocPitch_v2,
+            cuMemAddressFree,
+            cuMemAddressReserve,
+            cuMemCreate,
+            cuMemMap,
+            cuMemRelease,
+            cuMemSetAccess,
+            cuMemUnmap,
             cuMemcpy2D_v2,
             cuMemcpy2DUnaligned_v2,
             cuMemcpy3D_v2,
@@ -188,6 +202,7 @@ cuda_macros::cuda_function_declarations!(
             cuMemFreeHost,
             cuMemGetAddressRange_v2,
             cuMemGetAllocationGranularity,
+            cuMemGetAllocationPropertiesFromHandle,
             cuMemGetInfo_v2,
             cuMemHostRegister,
             cuMemHostRegister_v2,

@@ -65,6 +65,13 @@ Result:
 
 Notes:
 
+- Incremental rebuilds (`cargo build --release -p zluda_blas`, `-p cudnn`, ...)
+  refresh only the unversioned artifacts (`cublas.dll`, ...), while
+  `zluda_redirect` loads the versioned names (`cublas64_11.dll`, ...). Run
+  `tools\deploy_shims.ps1` after such a rebuild (`-Check` verifies without
+  copying); it lists files locked by another process and exits non-zero, in
+  which case close the processes and rerun. A full `cargo xtask zip --release`
+  produces the versioned names itself.
 - The build compiles LLVM (AMDGPU + lld) from `ext/llvm-project`; expect tens of
   minutes and several GB of disk space.
 - The local patch disables LLVM's DIA/PDB support (`LLVM_ENABLE_DIA_SDK=OFF`)

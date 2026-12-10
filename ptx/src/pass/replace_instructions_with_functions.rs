@@ -529,7 +529,11 @@ fn run_instruction<'input>(
         } => {
             let cd_type_name = scalar_to_ptx_name(cd_type_scalar);
             let ab_type_name = scalar_to_ptx_name(ab_type_scalar);
-            let dimensions = if cd_type_scalar.kind() == ast::ScalarKind::Float {
+            // TF32 MMA uses the m16n8k8 shape (RDNA1: emulated in the shim);
+            // f16/bf16 use m16n8k16 and integer s8 uses m16n8k32.
+            let dimensions = if ab_type_scalar == ast::ScalarType::Tf32 {
+                "m16n8k8"
+            } else if cd_type_scalar.kind() == ast::ScalarKind::Float {
                 "m16n8k16"
             } else {
                 "m16n8k32"

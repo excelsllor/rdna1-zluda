@@ -1148,6 +1148,7 @@ fn scalar_to_ptx_name(this: ast::ScalarType) -> &'static str {
         ast::ScalarType::Pred => "pred",
         ast::ScalarType::E4m3x2 => "e4m3x2",
         ast::ScalarType::E5m2x2 => "e5m2x2",
+        ast::ScalarType::Tf32 => "tf32",
     }
 }
 

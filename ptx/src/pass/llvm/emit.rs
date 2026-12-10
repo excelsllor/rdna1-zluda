@@ -4434,7 +4434,10 @@ impl std::fmt::Display for LLVMTypeDisplay {
             | ast::ScalarType::S16
             | ast::ScalarType::E4m3x2
             | ast::ScalarType::E5m2x2 => write!(f, "i16"),
-            ast::ScalarType::B32 | ast::ScalarType::U32 | ast::ScalarType::S32 => write!(f, "i32"),
+            ast::ScalarType::B32
+            | ast::ScalarType::U32
+            | ast::ScalarType::S32
+            | ast::ScalarType::Tf32 => write!(f, "i32"),
             ast::ScalarType::B64 | ast::ScalarType::U64 | ast::ScalarType::S64 => write!(f, "i64"),
             ptx_parser::ScalarType::B128 => write!(f, "i128"),
             ast::ScalarType::F16 => write!(f, "f16"),
