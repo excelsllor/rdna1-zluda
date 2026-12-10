@@ -27,9 +27,10 @@ fn get_scalar_type(context: LLVMContextRef, type_: ast::ScalarType) -> LLVMTypeR
         | ast::ScalarType::S16
         | ast::ScalarType::E4m3x2
         | ast::ScalarType::E5m2x2 => unsafe { LLVMInt16TypeInContext(context) },
-        ast::ScalarType::S32 | ast::ScalarType::B32 | ast::ScalarType::U32 => unsafe {
-            LLVMInt32TypeInContext(context)
-        },
+        ast::ScalarType::S32
+        | ast::ScalarType::B32
+        | ast::ScalarType::U32
+        | ast::ScalarType::Tf32 => unsafe { LLVMInt32TypeInContext(context) },
         ast::ScalarType::U64 | ast::ScalarType::S64 | ast::ScalarType::B64 => unsafe {
             LLVMInt64TypeInContext(context)
         },

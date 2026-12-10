@@ -2458,7 +2458,7 @@ derive_parser!(
         }
     }
     .rnd: RawRoundingMode = { .rn };
-    ScalarType =        { .f16, .f16x2, .bf16, .bf16x2 };
+    ScalarType =        { .f16, .f16x2, .bf16, .bf16x2, .tf32 };
 
     // https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#integer-arithmetic-instructions-mul
     // https://docs.nvidia.com/cuda/parallel-thread-execution/index.html#floating-point-instructions-mul
@@ -4250,6 +4250,20 @@ derive_parser!(
                 blayout,
                 cd_type_scalar: ScalarType::S32,
                 ab_type_scalar: ScalarType::S8,
+            },
+            arguments: MmaArgs { dst: d, src1: a, src2: b, src3: c }
+        }
+    }
+
+    // TF32 MMA (Triton emits this when it believes the target has tensor
+    // cores, e.g. sm_86). RDNA1 has no matrix cores, the shim emulates it.
+    mma.sync.aligned.m16n8k8.alayout.blayout.f32.tf32.tf32.f32 d, a, b, c => {
+        Instruction::Mma {
+            data: MmaDetails {
+                alayout,
+                blayout,
+                cd_type_scalar: ScalarType::F32,
+                ab_type_scalar: ScalarType::Tf32,
             },
             arguments: MmaArgs { dst: d, src1: a, src2: b, src3: c }
         }

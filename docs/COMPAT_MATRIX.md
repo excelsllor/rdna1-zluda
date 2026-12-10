@@ -283,3 +283,45 @@ fwd+bwd OK (расхождение с эталоном 1.2e-04 / 5.0e-03 / 9.8e-
 - Ограничения: только инференс (тренировочный fused-путь требует
   `causal_conv1d` CUDA-расширение), MIMO/TileLang-варианты не поддерживаются,
   Mamba3 только через шим. Детали: docs/MAMBA_ZLUDA.md.
+
+## 2026-12-10: TF32 MMA, VMM, кэш-ключ компилятора, GEMV M=1
+
+- **TF32 MMA.** Добавлена продукция `mma.sync.aligned.m16n8k8` с `.tf32` (A/B):
+  `ptx_parser` (тип `ScalarType::Tf32` + грамматика), эмиттер (`m16n8k8` вместо
+  `m16n8k16` для tf32), шим `mma_sync_aligned_m16n8k8_row_col_f32_tf32_tf32_f32`
+  (сбор A-квада/столбцов B через `ds_bpermute`, 8 FMA на элемент, операнды
+  усекаются маской 0xFFFFE000 до 10-битной мантиссы tf32). Проверка
+  `bench/tf32_mma_test.py`: против эталона на усечённых операндах **max_rel = 0.0**,
+  против полного fp32 — 4.495e-3 (128³). Это исходная причина падения FLA:
+  `load_binary` возвращал пустой модуль из-за нераспознанного `mma…tf32`.
+  Дефолт FLA остаётся IEEE (`zluda_ops/fla_compat.py`), tf32 теперь загружается
+  и работает. E2E-проверка `bench/gla_tf32_e2e.py` (свежий `TRITON_CACHE_DIR`,
+  без fla_compat): `chunk_gla` с tf32-путём компилируется и даёт finite-выход
+  (absmean 0.839, shape (2,64,4,32)), второй вызов — из тёплого кэша.
+- **VMM.** `cuMemGetAllocationGranularity/AddressReserve/Create/Map/SetAccess/
+  GetAllocationPropertiesFromHandle/RetainAllocationHandle/Unmap/AddressFree/Release`
+  реализованы в `zluda/src/impl/memory.rs` через HIP VMM (`hipMemCreate` и др.).
+  `bench/vmm_test.py`: granularity min=65536/recommended=262144, reserve 0x404000000
+  (2 MiB), свойства PINNED/device 0, `cuMemsetD8_v2` + `cuMemcpyDtoH_v2` → 2 MiB
+  нулей записаны 0x2A и прочитаны байт-в-байт. Ограничение: torch 2.7.1+cu118
+  собран без `PYTORCH_C10_DRIVER_API_SUPPORTED`, поэтому `expandable_segments`
+  остаётся недоступен в этом колесе (VMM нужен кастомным аллокаторам/новым колёсам).
+- **Кэш-ключ компилятора (A1) и дамп (A2)** перенесены из `fork/RDNA1_Doman`:
+  в `ExtraCacheAttributes` добавлены `compiler_inputs` (blake3 от
+  `llvm_zluda::compile::baked_inputs()` + `ptx::baked_bitcode()`, т.е. от
+  shim/ockl/PTX-биткодов) и `wave64`; старые записи кэша инвалидируются
+  автоматически. `ZLUDA_DUMP_DIR=<dir>` сохраняет `zluda_NNNN_{asm,elf,linked.ll,
+  opt.ll,o}`; `ZLUDA_ERRLOG=1` печатает разрешение `cuGetProcAddress` для
+  Graph/Capture-символов.
+- **cuBLAS GEMV M=1** (`zluda_blas/src/gemv.rs`, HSACO gfx1010 из ветки, перехват
+  в `gemm_ex`/`gemm_batched_ex`/`gemm_strided_batched_ex` для layout'ов mv/addmm):
+  addmm M=1 на RX 5700 XT (warm, ms/iter) — fp16 2048² 0.084→**0.043 (2.0x)**,
+  8192×2048 1.73→**0.112 (15.4x)**, 1024×16384 0.70→**0.094 (7.4x)**;
+  bf16 2048² 0.775→**0.044 (17.5x)**, 8192×2048 2.27→**0.112 (20.2x)**,
+  1024×16384 3.99→**0.095 (42x)**; fp32 без изменений. `F.linear` идёт тем же путём.
+  Точность: fp32 rel_med ≤2e-6, fp16 ≤1.7e-4, bf16 ≤1.4e-3 (ожидаемое округление).
+  Выключение: `ZLUDA_GEMV_M1=0`; трассировка: `ZLUDA_GEMV_TRACE=1`.
+- **Деплой.** torch грузит `cublas64_11.dll` (а не `cublas.dll`) из `target\release`,
+  поэтому после `cargo build` нужно запускать `tools\deploy_shims.ps1`
+  (обновляет versioned-копии; `-Check` — только проверка). Занятые чужими
+  процессами файлы скрипт перечисляет и завершается с кодом 1.

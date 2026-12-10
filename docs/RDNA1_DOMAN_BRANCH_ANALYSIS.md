@@ -10,6 +10,15 @@
 предком нашего HEAD**, т.е. апстрим vosen/ZLUDA у нас уже включён; «48 чужих
 коммитов» в их документе — это наши же snapshot-коммиты, а не upstream.
 
+> **Обновление 2026-12-10.** Ветка ушла вперёд: HEAD `1053745`, 197 уникальных
+> коммитов над merge-base (`e7f791e`), у нас в `rdna1-gfx1010` — 195.
+> Разделы ниже — снимок 2026-11-29; актуальный статус внедрения — в разделе
+> «Статус внедрения (2026-12-10)» в конце документа. Кратко: A1/A2
+> (кэш-ключ компилятора + `ZLUDA_DUMP_DIR`) и **GEMV M=1 внедрены** (пункты 4/5
+> ниже устарели), TF32 MMA и VMM сделаны на нашей стороне; bf16 lazy-map
+> BB_HPA по-прежнему не переносится (сгенерированных Tensile-артефактов в
+> ветке нет), q4kt/MMQ не переносим (llama.cpp у нас Vulkan-путём).
+
 ## Состояние ветки
 - 61 собственный коммит сверх нашей базы; у нас — 173 коммита, которых в ней нет
   (наши последние фиксы cuSOLVER/LU, canonical cuBLASLt, восстановленные стабы,
@@ -179,3 +188,49 @@ GPU при этом здоров (`gpu_sanity` OK). Для перезапуск�
 
 Вывод: PTX/ISA-порт (8 файлов, +233/−22) и пересобранный `nvcuda.dll` не внесли
 регрессий ни в ядра, ни в обучение, ни в графики/логиты, ни в llama.cpp-путь.
+
+## Статус внедрения (2026-12-10)
+
+Ветка `fork/RDNA1_Doman` = `1053745`; новых чужих коммитов сверх прошлого анализа
+(61) стало 197, в основном вокруг llama.cpp q4kt и bf16 lazy-map. Итог ревизии:
+
+### Внедрено у нас
+1. **A1/A2 (кэш-ключ компилятора + дамп)** — `llvm_zluda/src/compile.rs`
+   (`baked_inputs()`), `zluda/src/impl/module.rs` (`compiler_inputs` = blake3 от
+   baked-биткодов PTX/OCML/LD-шимов, `wave64` в ключе, `ZLUDA_DUMP_DIR`),
+   `zluda/src/impl/driver.rs` (`ZLUDA_ERRLOG` для `cuGetProcAddress`).
+   Проверено: свежий `bench/tf32_mma_test.py` с `ZLUDA_DUMP_DIR` даёт 7 модулей
+   (`zluda_0000…0006_{asm,elf,linked.ll,opt.ll,o}`).
+2. **GEMV M=1** — перенесены `zluda_blas/hsaco/gemv_m1.hip`,
+   `gemv_m1_gfx1010.hsaco` (реальный gfx1010 ELF, 24,504 B) и `zluda_blas/src/gemv.rs`;
+   в `impl.rs` добавлены intercept-хуки `mv`- и `addmm`-layout'ов для
+   `gemm_ex`/`gemm_batched_ex`/`gemm_strided_batched_ex`. Замеры addmm M=1:
+   fp16 2048² 2.0x, 8192×2048 15.4x, 1024×16384 7.4x; bf16 17.5x / 20.2x / 42x;
+   fp32 без изменений. Управление: `ZLUDA_GEMV_M1=0`, `ZLUDA_GEMV_TRACE=1`,
+   `ZLUDA_GEMV_HSACO=<path>`. Деплой: `tools/deploy_shims.ps1`
+   (versioned-копии `cublas64_11.dll` и др., которые грузит `zluda_redirect`).
+3. **TF32 MMA (наше, в ветке отсутствует)** — `mma.sync.aligned.m16n8k8`
+   `.tf32` в парсере/эмиттере/шиме, `bench/tf32_mma_test.py` (max_rel 0.0 против
+   усечённого эталона).
+4. **VMM (наше)** — полный lifecycle `cuMemCreate/AddressReserve/Map/SetAccess`
+   через HIP, `bench/vmm_test.py` PASS.
+
+### Не внедрено
+- **bf16 lazy-map BB_HPA**: в ветке патч помечен SHIPPED, но сгенерированные
+  библиотеки Tensile 4.44 в git отсутствуют (пути `D:/Ai_Progs/...`); у нас есть
+  только `_fallback` BB_HPA-ядра. P2a (тест через `ROCBLAS_TENSILE_LIBPATH`)
+  остаётся возможным, P2b (генерация Tensile) — нет генератора в ROCm 10.1.
+- **q4kt / MMQ / Q4_K_T / RGA** — это llama.cpp HIP-путь; наш llama.cpp работает
+  через Vulkan, поэтому перенос не имеет смысла на текущей архитектуре.
+- **wave64 (A3)** — в ветке закрыто: guest-код предполагает warp-size 32,
+  на уровне шима не чинится.
+- **CUDA-graph G4** — перекрыто нашим работающим GraphDecoder; вывод ветки
+  полезен как подтверждение: графы снимают только dispatch мелких операций
+  (4.75x на 300 мелких op, 0.99x на 96 decode-matvec), а не «6x на всё».
+
+### Факты из ветки, которые стоит помнить
+- Апстрим независимо принял bf16 lazy-map правку (журнал `1053745`).
+- Q4_K_T транспонированный layout: decode +8.7% (140.1→152.3 tok/s, lossless,
+  PPL 2.6599), prefill −23% до MMQ.
+- q4kt-MMV: tg128 +10.2% (157.7 vs 143.1), pp512 801.7.
+- `ZLUDA_WAVE64` не даёт выигрыша и ломает корректность; дефолт — CU/wave32.

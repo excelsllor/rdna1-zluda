@@ -1454,6 +1454,7 @@ impl ScalarType {
             | ScalarType::S32
             | ScalarType::B32
             | ScalarType::F32
+            | ScalarType::Tf32
             | ScalarType::U16x2
             | ScalarType::S16x2
             | ScalarType::F16x2
@@ -1485,6 +1486,7 @@ impl ScalarType {
             | ScalarType::S32
             | ScalarType::B32
             | ScalarType::F32
+            | ScalarType::Tf32
             | ScalarType::U16x2
             | ScalarType::S16x2
             | ScalarType::F16x2
@@ -1518,6 +1520,7 @@ impl ScalarType {
             ScalarType::F16 => ScalarKind::Float,
             ScalarType::F16x2 => ScalarKind::Float,
             ScalarType::F32 => ScalarKind::Float,
+            ScalarType::Tf32 => ScalarKind::Float,
             ScalarType::F64 => ScalarKind::Float,
             ScalarType::BF16 => ScalarKind::Float,
             ScalarType::BF16x2 => ScalarKind::Float,
@@ -1552,7 +1555,8 @@ impl ScalarType {
             | ScalarType::B128
             | ScalarType::U16
             | ScalarType::F64
-            | ScalarType::F16 => None,
+            | ScalarType::F16
+            | ScalarType::Tf32 => None,
         }
     }
 }

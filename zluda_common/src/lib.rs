@@ -262,6 +262,8 @@ from_cuda_nop!(
     cublasLtMatmulDescAttributes_t,
     CUmemAllocationGranularity_flags,
     CUmemAllocationProp,
+CUmemAccessDesc,
+CUdeviceptr,
     CUresult,
     CUfunction_attribute,
     CUgraphExecUpdateResultInfo,

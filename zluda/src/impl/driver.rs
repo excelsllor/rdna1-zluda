@@ -637,6 +637,18 @@ pub(crate) unsafe fn get_proc_address_v2(
         include!("../../../zluda_bindgen/src/process_table.rs")
     }
     let fn_ptr = raw_match(symbol.to_bytes(), flags, cuda_version);
+    if crate::errlog() {
+        let name = symbol.to_string_lossy();
+        if name.contains("Graph") || name.contains("Capture") {
+            eprintln!(
+                "[zluda] cuGetProcAddress({}, v{}) -> {:#x} ({})",
+                name,
+                cuda_version,
+                fn_ptr as usize,
+                if fn_ptr as usize == 0 { "not found" } else { "ok" }
+            );
+        }
+    }
     match fn_ptr as usize {
         0 => {
             if let Some(symbol_status) = symbol_status {

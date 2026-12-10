@@ -2,6 +2,7 @@ mod stubs;
 
 use cuda_types::cublas::cublasError_t;
 
+mod gemv;
 mod r#impl;
 
 macro_rules! unimplemented {
@@ -163,6 +164,8 @@ cuda_macros::rocblas_function_declarations!(
             rocblas_gemm_ex,
             rocblas_gemm_strided_batched_ex,
             rocblas_get_math_mode,
+            rocblas_get_pointer_mode,
+            rocblas_get_stream,
             rocblas_get_vector,
             rocblas_hgemm,
             rocblas_set_math_mode,

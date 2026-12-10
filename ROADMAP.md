@@ -750,3 +750,26 @@ guarantee selection; transforms add memory traffic and may lose accuracy.
   int8 matrix units. Only storage + dequant to fp16 is meaningful.
 - Rolling back ROCm (breaks ZLUDA/native torch on gfx1010).
 - Vulkan/OpenCL backend (loses required functionality).
+
+- **2026-12-10 - TF32 MMA, VMM, кэш-ключ/дамп компилятора, GEMV M=1 (порт из `RDNA1_Doman`):**
+  - `mma.sync.aligned.m16n8k8` с `.tf32` (A/B) в PTX-парсере и шиме: cross-lane
+    `bpermute` + 8 FMA на элемент, операнды усекаются до tf32. `bench/tf32_mma_test.py`
+    — max_rel 0.0 против эталона на усечённых операндах, 4.5e-3 против fp32 на 128³;
+    это снимает исходную причину `Triton Error [CUDA]: error` при загрузке FLA-ядер
+    (IEEE-путь `fla_compat` остаётся дефолтом).
+  - VMM: `cuMemCreate/AddressReserve/Map/SetAccess/Retain/Release/...` через HIP VMM;
+    `bench/vmm_test.py` — granularity 64K/256K, reserve 2 MiB, map+set_access,
+    запись/чтение 0x2A (2 MiB), retain/release. torch 2.7.1+cu118 всё равно не
+    использует `expandable_segments` (нет `PYTORCH_C10_DRIVER_API_SUPPORTED` в колесе).
+  - A1/A2 из ветки `RDNA1_Doman`: `compiler_inputs` (blake3 от baked-биткодов) и
+    `wave64` в `ExtraCacheAttributes` (старые кэш-записи инвалидируются), `ZLUDA_DUMP_DIR`,
+    `ZLUDA_ERRLOG` для `cuGetProcAddress`. A3 (wave64) не переносим — закрыт как
+    «не чинится на уровне шима».
+  - cuBLAS GEMV M=1: перехват в `gemm_ex`/`gemm_batched_ex`/`gemm_strided_batched_ex`,
+    HSACO-ядра gfx1010. Замеры addmm M=1: fp16 2048² **2.0x**, 8192×2048 **15.4x**,
+    1024×16384 **7.4x**; bf16 **17.5x / 20.2x / 42x**; fp32 без изменений.
+    Управление: `ZLUDA_GEMV_M1=0`, `ZLUDA_GEMV_TRACE=1`, `ZLUDA_GEMV_HSACO=<path>`.
+  - Деплой: `tools/deploy_shims.ps1` обновляет versioned-копии (`cublas64_11.dll` и др.),
+    которые реально грузит `zluda_redirect`; `-Check` проверяет актуальность.
+  - Не перенесено: bf16 lazy-map BB_HPA (сгенерированные Tensile-артефакты в ветке
+    отсутствуют, у нас только `_fallback`), q4kt/MMQ для llama.cpp (Vulkan-путь).
