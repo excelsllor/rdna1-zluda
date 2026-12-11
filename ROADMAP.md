@@ -794,4 +794,10 @@ guarantee selection; transforms add memory traffic and may lose accuracy.
   ����������� GEMV-���� M=1. �� ����� �� 10 293 ����� ���� ������ ��
   ����������� (`capture_matches_graph`), vendor fallback ~100 ���/���� ������ ��
   ����������. `bench/graph_lib_entries.py`: 8/8 ���� matmul, `maxdiff 0.0`; GDN-2 wall
-  1.29x/1.40x.
+  1.29x/1.40x.- 2026-12-11 (3): CUDA graphs — `capture_matches_graph` принимает графы, где
+  библиотечный вызов запустил больше одного ядра (`vendor_kernels >=
+  recorded_kernels`, строгий режим `ZLUDA_GRAPH_STRICT=1`); replay-точка шима
+  кэшируется (`GetProcAddress` один раз на DLL) — 400 GEMM 96³ fp16: replay
+  10.7 → 1.9 мс (eager 3.7 мс); добавлена проба `ZLUDA_GRAPH_SYNC=1`, печатающая
+  GPU-время плана. Реальная модель (10 293 узла, 5566 библиотечных вызовов)
+  теперь остаётся на своём плане вместо vendor fallback.
