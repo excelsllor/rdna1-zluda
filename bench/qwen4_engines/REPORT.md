@@ -1,6 +1,9 @@
 # Qwen4-35B-A3B on four engines — RX 5700 XT 8 GB (gfx1010), ctx 4096 and 32768
 
 Owner of this report: `qwen4-engines`. Session 2026-12-10 21:50 → 22:55 (Europe/Moscow).
+Second session **2026-12-11 18:28 → 19:24**, owner `qwen4-32k`: the llama.cpp 32k half (§2.1, §4.5),
+closed early on the machine owner's instruction. Sections 10–11 are the 2026-12-11 session of the
+other agent (`engines-external`).
 Model (identical for every engine, read from `F:` only):
 
 ```
@@ -64,8 +67,8 @@ being high enough to pay for the verify pass but not high enough to pay for itse
 
 ### 2.1 The 32k half (2026-12-11, session `qwen4-32k`) — measurement closed early
 
-**The 2× long-context gap does not exist.** In four interleaved pairs in two windows, and again in
-two more windows, the two builds are within 3 % of each other at 32k:
+**The 2× long-context gap does not exist.** Four interleaved pairs in two windows, plus repeats in
+three more windows (§4.5), put the two builds within 3 % of each other at 32k:
 
 | engine | ctx | tg tok/s | n | what it means |
 |---|---:|---:|---:|---|
@@ -398,6 +401,11 @@ config, and MTP still forks at token 1 — same conclusion as at 4k, now also a 
 the same block gives 20.11. **Flat from 4k to 32k** — the point of §2.1. pp for the same sweep:
 253/250/253 (*not* degrading with `-c`), which is why the *filled*-context test below was needed.
 
+> The lead quotes a separate Vulkan prefill-depth curve (172 → 128 tok/s by 8k). That curve is **not
+> in this session's logs** — a 517-token prefill is flat across `-c` (216–257) — so it is left as an
+> external figure from another window and is *not* entered as a row here. The prefill degradation
+> measured in this session appears only when the window is filled, and it is much larger: 253 → 70.8.
+
 **Filled context, block `long32`**, lock `qwen4-32k 19:08:21 12`, prompt = `prompt.txt` × 54 =
 **27,972 tokens** (86 % of the window), one request, no warm-up (page cache warm from the session):
 
@@ -424,7 +432,7 @@ mean 20.0 %) and their first runs read 16.50 and 15.04 tok/s, recovering to 19.2
 same block — window noise of ±20 % is possible on this shared box, and those first runs are not in
 the n=7.
 
-
+## 5. Where each number comes from, in one place
 
 | cell | source |
 |---|---|
@@ -485,13 +493,12 @@ the n=7.
 > from a clean box with ≥ 16 GiB free; see §10.1.
 
 **Not measured (time ran out at 22:55):**
-* **llama.cpp HIP at 32k** — neither `-ctk q4_0 -ctv q4_0 -ncmoe 28` nor `-ncmoe 30`. This is the
-  single most important missing row: the external numbers below say HIP wins 32k by 2×, and that is
-  the claim this session was supposed to confirm.
-* **MTP-3 at 32k** on either llama.cpp build.
-* **PolyStrata, entirely.** Container and command are ready (§3.4); not a single run was started.
-  Nothing is known about its load time, pp, tg or whether `--mtp-window 3` drafts at all.
-* **colibri with the corrected endpoint** — see below.
+* **llama.cpp HIP at 32k** — ✗ **closed 2026-12-11**: measured at `-ncmoe 30` and `-ncmoe 28` with
+  q4_0 KV, 20.5 / 21.5 tok/s, four interleaved pairs against Vulkan. See §2.1 and §4.5.
+* **MTP-3 at 32k** on either llama.cpp build — ✗ **closed 2026-12-11**: Vulkan 17.1, HIP 16.1,
+  acceptance 37.8 / 37.4 %. See §4.5.
+* **PolyStrata, entirely.** ✗ **closed 2026-12-11** by the other agent, §10.2.
+* **colibri with the corrected endpoint** — ✗ **closed 2026-12-11**, §10.1.
 
 **colibri: no GPU number obtained.** What was established:
 * `coli import --mode link` works and is fast; container at
@@ -532,6 +539,16 @@ wrong backend on this card, and the `tg(4k)/tg(32k)` degradation column (Vulkan 
 HIP ~1.0 externally) is the result that matters. My own data supports the Vulkan half of that
 (20.1 → 14.5, and the 14.5 itself is from a contaminated window) and says nothing about HIP at 32k.
 
+### 8.1 Tested on 2026-12-11: the 2× claim does not hold
+
+* The HIP external number **reproduces**: 19.79 / 20.15 → 20.27–20.63 in four paired runs (§2.1).
+* The Vulkan half **does not**: with the same q4_0 KV verified applied, 32k decode is 19.9 tok/s,
+  and 18.1 even with a 27,972-token prompt filling the window. The 14.5 in the table above was
+  shared-GPU contamination, not a context effect.
+* Consequence: at 32k the two builds are still tied (within 3 %), so the long-context case does
+  **not** reverse the 4k tie. The owner's 9 tok/s was not reproduced by any of the seven
+  configurations tried; §2.1 lists what each variable is worth and what was left unmeasured.
+
 ---
 
 ## 9. Files
@@ -540,14 +557,22 @@ HIP ~1.0 externally) is the result that matters. My own data supports the Vulkan
   3 s VRAM/CPU sampler, SSE/token-timestamp HTTP client (Windows PowerShell 5.1: `HttpWebRequest`,
   not `System.Net.Http`).
 * `run-llamasrv.ps1` — one lock block of llama.cpp runs; run keys `v4 v4m v32 v32q v32qfa0 v32qm
-  h4 h4m h32qf16 h32q h32q30 h32q30m h32qfa0`; unique verified-free port per run; readiness from the
+  h4 h4m h32qf16 h32q h32q30 h32q30m h32qfa0`, plus the 2026-12-11 keys `v4q v8q v16q v32i v32fa0
+  v32q34 v32q40 h4q h8q h16q h32qm`; unique verified-free port per run; readiness from the
   `listening on :port` log line; refuses to measure if the lock was overwritten or a foreign GPU
-  process appears.
+  process appears. `-Owner` sets the lock line (see `lib.ps1`).
 * `run-poly.ps1` — PolyStrata block (one-shot `--tokens`), parses its own `loaded in` /
   `prompt … tok/s, generated … tok/s` report lines. Not executed.
 * `run-colibri.ps1` — colibri block: `coli serve` + `POST /v1/completions`, model id read from
   `/v1/models`, no warm-up request (prefix cache), `COLI_PREFIX_STORE=0`.
 * `probe-colibri.ps1` — route/shape probe used to find the 404 cause.
+* `probe-kv.ps1` — load-only KV verification (2026-12-11): starts each server, waits for
+  `listening on`, reads the `llama_kv_cache` lines at `-lv 4`, records VRAM, kills it. No request,
+  so a KV point costs a load instead of a measurement run. Logs `logs\kvprobe1.*`.
+* `run-longctx.ps1` — filled-context test (2026-12-11): one request with `prompt.txt` × N
+  (27,972 tokens at N=54), no warm-up, reads the engine's own pp/tg. Logs `logs\long32.*`.
+* 2026-12-11 blocks: `logs\p32k-1`, `p32k-2`, `mtp32`, `mech32`, `slopevk`, `fa0f16`, `long32`,
+  `depth32` — same layout as above, lock lines in each `.log`.
 * `prompt.txt`, `prompt_ids.txt`, `logs\tokenize.txt` — the 517-token prompt and its token ids.
 * `logs\<tag>.log` — per-block log (lock line, CPU gate history, every command line, every engine
   report line, per-run VRAM window, background CPU).
