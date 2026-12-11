@@ -384,27 +384,27 @@ Triton-ядра), причём даже модели без редукций —
 (`sum -76.63` против эталона `-66.41`): гость (Triton/ATen) компилируется под `warp_size=32`, WGP даёт
 2×64 волны, редукции по LDS расходятся. Волна остаётся экспериментальной и непригодной для работы.
 После апгрейда первый запуск перекомпилирует Triton-ядра: arch-строка в его кэше меняется с `sm_85` на `sm_86`, поэтому кэш промахивается один раз (дальше — как обычно).
-## 2026-12-11 (2): ������ ����� rocBLAS GEMM � CUDA-������
+## 2026-12-11 (2): полный охват rocBLAS GEMM в CUDA-графах
 
-�� �������� ������� GEMM-���� ��������� rocBLAS, � �� CUDA-�������, �������
-�������� ZLUDA ����� ������ `rocblas_gemm_ex`: ���� �� 10 293 ����� ����� ����
-�� 10 173, `capture_matches_graph` ��� �������� � ������ ������ � vendor
-`hipGraphLaunch` (~100 ���/���� �� RDNA1 Windows, ����� 1 �).
+На реальных моделях GEMM-ядра запускает rocBLAS, а не CUDA-драйвер, поэтому
+рекордер ZLUDA видел только `rocblas_gemm_ex`: граф из 10 293 узлов давал план
+из 10 173, `capture_matches_graph` его отвергал и запуск уходил в vendor
+`hipGraphLaunch` (~100 мкс/узел на RDNA1 Windows, около 1 с).
 
-������ `zluda_blas/src/graph_hook.rs` ����� � ���� ��� ����� �����, ���������
-��������� ���� rocBLAS: `rocblas_gemm_ex`, `rocblas_hgemm`, `rocblas_sgemm`,
+Теперь `zluda_blas/src/graph_hook.rs` пишет в план все точки входа, способные
+запустить ядро rocBLAS: `rocblas_gemm_ex`, `rocblas_hgemm`, `rocblas_sgemm`,
 `rocblas_sgemm_strided_batched`, `rocblas_gemm_batched_ex`,
-`rocblas_gemm_strided_batched_ex` � ����������� GEMV-���� M=1 ��
-`try_gemv_m1`. ������� (alpha/beta) ���������� �� �������� �� ����� capture,
-��������� � ��� `usize`, replay ��������� ��� �� ����� rocBLAS �� stream �����.
+`rocblas_gemm_strided_batched_ex` и собственный GEMV-ядро M=1 из
+`try_gemv_m1`. Скаляры (alpha/beta) копируются по значению на этапе capture,
+указатели — как `usize`, replay повторяет тот же вызов rocBLAS на stream графа.
 
-�������� `bench/graph_lib_entries.py` (�� ������ ����� �� �����): mm fp16/fp32/bf16,
-addmm, bmm fp16/fp32, baddbmm, mv � 8/8, `maxdiff 0.0`, ����� ������������,
-��������� �recorded commands do not match� ���; �� �� �
+Проверка `bench/graph_lib_entries.py` (по одному графу на форму): mm fp16/fp32/bf16,
+addmm, bmm fp16/fp32, baddbmm, mv — 8/8, `maxdiff 0.0`, планы используются,
+сообщений «recorded commands do not match» нет; то же с
 `ROCBLAS_USE_HIPBLASLT=0`. GDN-2: wall 1.29x / 1.40x, diff 0.0.
 
-��������� ������ �� �������� ������: ~1.3 ���/���� CPU (~13�15 ��) ����
-GPU-����� ������ ~1 � � vendor-����.
+Ожидаемый эффект на реальной модели: ~1.3 мкс/узел CPU (~13–15 мс) плюс
+GPU-время вместо ~1 с у vendor-пути.
 ## 2026-12-11 (3): графы — slack по ядрам библиотек, кэш replay-точек, GPU/CPU проба
 
 На реальной модели (10 293 узла-ядра) вскрылись две вещи. Во-первых, вызов
@@ -423,3 +423,39 @@ rocBLAS/hipBLASLt может запускать больше одного HIP-я
 (`[graph] replay gpu (synced) … ms`), чтобы отделять время плана от времени
 Python/autograd. GDN-2: mode 0 — 1.15x, mode 1 — 1.41x end-to-end, численно
 точно.
+
+## 2026-12-12: параллельная компиляция Inductor на Windows
+
+Inductor компилирует Triton-ядра в пуле процессов: `SubprocPool` держит один
+постоянный рабочий процесс на поток, связанный с родителем парой `os.pipe()`
+через `subprocess.Popen(pass_fds=...)`. Windows `Popen` не поддерживает
+`pass_fds`, поэтому `TORCHINDUCTOR_COMPILE_THREADS=8` падает с
+`AssertionError: pass_fds not supported on Windows.` (torch 2.7.1,
+`torch/_inductor/async_compile.py:219`), и компиляция остаётся последовательной.
+Обход через `TORCHINDUCTOR_WORKER_START=spawn` работает, но каждый воркер
+заново импортирует torch, из-за чего в среднем выходит медленнее
+последовательной компиляции (замер на 12-слойной модели: 8.38 → 9.17 с).
+
+`tools/patch_torch_inductor_win.py` патчит активный PyTorch так, что на Windows
+«процессный» пул заменяется на `ThreadPoolExecutor` (`AsyncCompile.pool()`);
+POSIX-путь не меняется. Triton и его LLVM-бэкенд отпускают GIL, поэтому ядра
+компилируются параллельно — без импорта torch в воркерах и без требования
+`if __name__ == "__main__"`.
+
+Замер (12-слойная MLP: gelu/silu/tanh/relu + layer_norm + softmax, 128×512 fp16,
+свежие кэши, по 3 прогона): 8.30 с в среднем на 1 потоке против 7.12 с на 8
+(1.16x, −14 %); выигрыш тем больше, чем большую долю времени занимает
+кодогенерация Triton. Патч идемпотентен, `--revert` возвращает оригинал из
+`async_compile.py.bak_winpar`. После патча рядом с репозиторием пишется маркер
+`.inductor_parallel` с числом потоков; `run-zluda.cmd` читает его и выставляет
+`TORCHINDUCTOR_COMPILE_THREADS`, если переменная не задана. Без маркера
+поведение лаунчера не меняется.
+
+Использование:
+
+```bat
+venv\Scripts\python.exe tools\patch_torch_inductor_win.py          :: применить
+venv\Scripts\python.exe tools\patch_torch_inductor_win.py --check  :: статус
+venv\Scripts\python.exe tools\patch_torch_inductor_win.py --revert :: вернуть как было
+```
+

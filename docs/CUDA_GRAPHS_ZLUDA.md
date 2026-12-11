@@ -3,9 +3,9 @@
 Status 2026-11-25: **working for PyTorch torch.cuda.CUDAGraph** after adding
 three missing driver-API entry points to this fork.
 
-Status 2026-12-11: **capture crash fixed and replay reimplemented in ZLUDA** �
+Status 2026-12-11: **capture crash fixed and replay reimplemented in ZLUDA** —
 see the last section for the implicit-capture fix, the driver-level recording
-architecture, cross-DLL library capture and the end-to-end numbers (1.4�1.8x
+architecture, cross-DLL library capture and the end-to-end numbers (1.4–1.8x
 faster than eager on the gdn2 training step).
 
 ## Why it matters for decode
@@ -243,7 +243,7 @@ end-to-end, 2.1-2.6x в режиме replay-замера), токены иден
 
 ### Architecture
 
-- `zluda/src/impl/graph.rs` � `Command::{Kernel, Memcpy, Memset, Library}`,
+- `zluda/src/impl/graph.rs` — `Command::{Kernel, Memcpy, Memset, Library}`,
   `KernelArgs::{Array, Packed}` (arguments copied at launch time, pointers
   precomputed once), a `Recorder` filled during capture, `graph_plans()` on
   `hipGraph_t` and `exec_plans()` on `hipGraphExec_t`. `capture_begin` /
@@ -254,7 +254,7 @@ end-to-end, 2.1-2.6x в режиме replay-замера), токены иден
   `ZLUDA_GRAPH_HIP_REPLAY=1` forces the vendor path (A/B), `ZLUDA_GRAPH_DEBUG=1`
   and `ZLUDA_GRAPH_STATS=1|2` are diagnostics, and outside a capture the whole
   recording path costs one atomic load.
-- `zluda/src/impl/function.rs` / `memory.rs` � every launch/memcpy/memset made
+- `zluda/src/impl/function.rs` / `memory.rs` — every launch/memcpy/memset made
   while a capture is active is recorded with a copy of its arguments
   (`Function::explicit_args_size_align`, extended with per-kernel argument
   sizes derived from the PTX AST in `zluda/src/impl/module.rs`).

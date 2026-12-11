@@ -22,6 +22,11 @@ if not defined ZLUDA_CC set "ZLUDA_CC=8.6"
 if not defined TRITON_PTXAS_PATH set "TRITON_PTXAS_PATH=%ROOT%\target\release\ptxas.exe"
 if not defined TRITON_CACHE_DIR set "TRITON_CACHE_DIR=%ROOT%\.triton_cache"
 if not defined TORCHINDUCTOR_CACHE_DIR set "TORCHINDUCTOR_CACHE_DIR=%ROOT%\.inductor_cache"
+rem Inductor compiles Triton kernels sequentially on Windows unless its worker
+rem pool is made usable. tools\patch_torch_inductor_win.py patches the active
+rem PyTorch to compile in threads and drops this marker with the worker count;
+rem without the marker nothing changes.
+if not defined TORCHINDUCTOR_COMPILE_THREADS if exist "%ROOT%\.inductor_parallel" for /f "usebackq delims=" %%i in ("%ROOT%\.inductor_parallel") do set "TORCHINDUCTOR_COMPILE_THREADS=%%i"
 rem RDNA1 has no tensor cores and ZLUDA cannot load tf32 mma kernels, so Triton
 rem fp32 dots must use IEEE precision (otherwise kernels fail with "Triton Error [CUDA]: error").
 if not defined TRITON_F32_DEFAULT set "TRITON_F32_DEFAULT=ieee"

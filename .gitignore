@@ -38,4 +38,5 @@ tools/llamacpp-cuda-old/
 .toolchains/
 app_torch*/
 engine_*.json
+.inductor_parallel
 
