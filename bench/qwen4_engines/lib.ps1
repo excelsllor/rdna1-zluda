@@ -59,17 +59,34 @@ function Wait-CpuGate([int]$MaxPct = 20, [int]$MinConsecutive = 4, [int]$WaitMin
     return [pscustomobject]@{ ok = $false; pct = $null; hist = $hist }
 }
 
-function Acquire-Lock([int]$LeaseMinutes = 12, [int]$WaitMinutes = 40, [int]$PollSeconds = 20, [switch]$SkipRecheck) {
+function Acquire-Lock([int]$LeaseMinutes = 12, [int]$WaitMinutes = 40, [int]$PollSeconds = 20, [string]$Owner = '', [switch]$SkipRecheck) {
+    # owner name defaults to the shared one so existing callers keep their behaviour; callers
+    # that want attribution pass -Owner. Creation is atomic (CreateNew), so a lock that appears
+    # between the check and the write is never clobbered -- LOCK-RULES.md rule 2.
+    if ($Owner -eq '') { $Owner = $script:OWNER }
     $mine = ''; $note = ''
     $deadline = (Get-Date).AddMinutes($WaitMinutes)
     while ((Get-Date) -lt $deadline) {
-        $mine = "$script:OWNER $((Get-Date).ToString('HH:mm:ss')) $LeaseMinutes"
-        $try = $false
-        if (-not (Test-Path $script:LOCK)) { $try = $true }
-        else { $line = Lock-State; if (Lock-IsStale $line) { $note = "STALE-CLAIMED (was: $line)"; $try = $true } }
-        if ($try) {
-            [System.IO.File]::WriteAllText($script:LOCK, $mine)
-            Start-Sleep -Milliseconds 400
+        $mine = "$Owner $((Get-Date).ToString('HH:mm:ss')) $LeaseMinutes"
+        $created = $false
+        try {
+            $fs = [System.IO.File]::Open($script:LOCK, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+            $b = [System.Text.Encoding]::ASCII.GetBytes($mine)
+            $fs.Write($b, 0, $b.Length); $fs.Close()
+            $created = $true
+        } catch {
+            # file exists -- only a stale lock may be taken, and never one that is live
+            $line = Lock-State
+            if (Lock-IsStale $line) {
+                $note = "STALE-CLAIMED (was: $line)"
+                try {
+                    [System.IO.File]::WriteAllText($script:LOCK, $mine)
+                    $created = $true
+                } catch { $created = $false }
+            }
+        }
+        if ($created) {
+            Start-Sleep -Milliseconds 300
             if ((Lock-State) -eq $mine) { return [pscustomobject]@{ ok = $true; line = $mine; note = $note } }
             Write-Host (Ts ("lost lock race to {0}" -f (Lock-State)))
         }
@@ -266,4 +283,11 @@ function Invoke-CompletionStream([string]$Base, [string]$Prompt, [int]$NPredict,
         ttft_ms = $ttft
         total_ms = $total
     }
+}
+
+function Get-TextHash([string]$s) {
+    if ([string]::IsNullOrEmpty($s)) { return '' }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $h = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($s))
+    return ([System.BitConverter]::ToString($h) -replace '-', '').Substring(0, 16)
 }

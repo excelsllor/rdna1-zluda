@@ -1,4 +1,4 @@
-# run-llamasrv.ps1 -- one GPU lock block of llama-server measurements.
+﻿# run-llamasrv.ps1 -- one GPU lock block of llama-server measurements.
 # A block is a comma-separated list of RUN KEYS; each key = one fresh server process = one
 # measurement point. The key table below is the whole protocol surface:
 #
@@ -18,7 +18,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Runs,
     [int]$LeaseMinutes = 12,
     [int]$WaitMinutes = 30,
-    [int]$NPredict = 128
+    [int]$NPredict = 128,
+    [Alias('Owner')][string]$LockOwner = 'qwen4-32k'
 )
 $ErrorActionPreference = 'Continue'
 . 'D:\Ai_Progs\Zluda\bench\qwen4_engines\lib.ps1'
@@ -29,6 +30,12 @@ $odir = Join-Path $root ("logs\{0}" -f $Tag)
 New-Item -ItemType Directory -Force -Path (Join-Path $root 'logs'), $odir | Out-Null
 $script:lines = New-Object System.Collections.ArrayList
 function Say($m) { $l = Ts $m; Write-Host $l; [void]$script:lines.Add($l); return $l }
+function Get-TextHash([string]$s) {
+    if ([string]::IsNullOrEmpty($s)) { return '' }
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    $h = $sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($s))
+    return ([System.BitConverter]::ToString($h) -replace '-', '').Substring(0, 16)
+}
 
 $MODEL  = 'F:\models_llm\qwen4\Qwen4-35B-A3B\Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf'
 $PROMPT = Get-Content (Join-Path $root 'prompt.txt') -Raw
@@ -43,7 +50,11 @@ $TABLE = @{
     'v4'      = @{ be = 'vulkan'; ctx = 4096;  kv = @();                            spec = @();                                                   fa = '1'; ncmoe = 28; note = 'ctx 4096 f16 KV' }
     'v4m'     = @{ be = 'vulkan'; ctx = 4096;  kv = @();                            spec = @('--spec-type','draft-mtp','--spec-draft-n-max','3'); fa = '1'; ncmoe = 28; note = 'ctx 4096 f16 KV MTP-3' }
     'v32'     = @{ be = 'vulkan'; ctx = 32768; kv = @();                            spec = @();                                                   fa = '1'; ncmoe = 28; note = 'ctx 32768 f16 KV' }
+    'v32i'    = @{ be = 'vulkan'; ctx = 32768; kv = @();                            spec = @();                                                   fa = '1'; ncmoe = 28; note = 'ctx 32768 f16 KV (repeat)' }
+    'v32fa0'  = @{ be = 'vulkan'; ctx = 32768; kv = @();                            spec = @();                                                   fa = '0'; ncmoe = 28; note = 'ctx 32768 f16 KV -fa 0' }
     'v32q'    = @{ be = 'vulkan'; ctx = 32768; kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @();                                                   fa = '1'; ncmoe = 28; note = 'ctx 32768 q4_0 KV' }
+    'v32q34'  = @{ be = 'vulkan'; ctx = 32768; kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @();                                                   fa = '1'; ncmoe = 34; note = 'ctx 32768 q4_0 KV -ncmoe 34' }
+    'v32q40'  = @{ be = 'vulkan'; ctx = 32768; kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @();                                                   fa = '1'; ncmoe = 40; note = 'ctx 32768 q4_0 KV -ncmoe 40' }
     'v32qfa0' = @{ be = 'vulkan'; ctx = 32768; kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @();                                                   fa = '0'; ncmoe = 28; note = 'ctx 32768 q4_0 KV -fa 0' }
     'v32qm'   = @{ be = 'vulkan'; ctx = 32768; kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @('--spec-type','draft-mtp','--spec-draft-n-max','3'); fa = '1'; ncmoe = 28; note = 'ctx 32768 q4_0 KV MTP-3' }
     'h4'      = @{ be = 'hip';    ctx = 4096;  kv = @();                            spec = @();                                                   fa = '1'; ncmoe = 28; note = 'ctx 4096 f16 KV' }
@@ -53,6 +64,15 @@ $TABLE = @{
     'h32q30'  = @{ be = 'hip';    ctx = 32768; kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @();                                                   fa = '1'; ncmoe = 30; note = 'ctx 32768 q4_0 KV -ncmoe 30' }
     'h32q30m' = @{ be = 'hip';    ctx = 32768; kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @('--spec-type','draft-mtp','--spec-draft-n-max','3'); fa = '1'; ncmoe = 30; note = 'ctx 32768 q4_0 KV -ncmoe 30 MTP-3' }
     'h32qfa0' = @{ be = 'hip';    ctx = 32768; kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @();                                                   fa = '0'; ncmoe = 30; note = 'ctx 32768 q4_0 KV -fa 0' }
+    # --- 2026-12-11, qwen4-32k: context sweep with the SAME KV type at both ends, so the
+    # tg(4k)/tg(32k) column is not polluted by a KV-type change (old v4/h4 are f16 KV).
+    'v4q'     = @{ be = 'vulkan'; ctx = 4096;  kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @();                                                   fa = '1'; ncmoe = 28; note = 'ctx 4096 q4_0 KV' }
+    'v8q'     = @{ be = 'vulkan'; ctx = 8192;  kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @();                                                   fa = '1'; ncmoe = 28; note = 'ctx 8192 q4_0 KV' }
+    'v16q'    = @{ be = 'vulkan'; ctx = 16384; kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @();                                                   fa = '1'; ncmoe = 28; note = 'ctx 16384 q4_0 KV' }
+    'h4q'     = @{ be = 'hip';    ctx = 4096;  kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @();                                                   fa = '1'; ncmoe = 28; note = 'ctx 4096 q4_0 KV' }
+    'h8q'     = @{ be = 'hip';    ctx = 8192;  kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @();                                                   fa = '1'; ncmoe = 28; note = 'ctx 8192 q4_0 KV' }
+    'h16q'    = @{ be = 'hip';    ctx = 16384; kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @();                                                   fa = '1'; ncmoe = 28; note = 'ctx 16384 q4_0 KV' }
+    'h32qm'   = @{ be = 'hip';    ctx = 32768; kv = @('-ctk','q4_0','-ctv','q4_0'); spec = @('--spec-type','draft-mtp','--spec-draft-n-max','3'); fa = '1'; ncmoe = 28; note = 'ctx 32768 q4_0 KV MTP-3' }
 }
 
 function Test-PortOpen([int]$Port) {
@@ -76,7 +96,7 @@ function Stop-Engines([string[]]$Names) {
 $gate = Wait-CpuGate -MaxPct 20 -MinConsecutive 4 -WaitMinutes $WaitMinutes
 if (-not $gate.ok) { Write-Host 'CPU GATE TIMEOUT -- NOT MEASURED'; exit 7 }
 [void](Say ("CPU GATE: 4 consecutive probes under 20% (history: {0})" -f ($gate.hist -join ',')))
-$lk = Acquire-Lock -LeaseMinutes $LeaseMinutes
+$lk = Acquire-Lock -LeaseMinutes $LeaseMinutes -Owner $LockOwner
 if (-not $lk.ok) { Write-Host 'ABORT: no lock'; exit 9 }
 $mine = $lk.line
 [void](Say ("LOCK ACQUIRED: '{0}' {1}" -f $mine, $lk.note))
@@ -87,6 +107,7 @@ $os0 = Get-CimInstance Win32_OperatingSystem
 [void](Say ("before: freeRAM {0:N1} GiB / {1:N1} GiB" -f ($os0.FreePhysicalMemory / 1MB), ($os0.TotalVisibleMemorySize / 1MB)))
 
 $job = Start-Sampler -Csv $csv -SampleSeconds 3 -ProcNamePattern 'llama-server'
+$path0 = $env:PATH
 $blockStart = Get-Date
 $results = @()
 $portBase = 8200 + (Get-Random -Minimum 0 -Maximum 300)
@@ -103,7 +124,7 @@ try {
         if ($V.be -eq 'vulkan') { $exe = $VK; $exeDir = Split-Path $VK; $envNote = 'vulkan: LM Studio stock llama.cpp vulkan-avx2 2.86.0 (commit 59b7165)' }
         else {
             $exe = $HIP; $exeDir = 'D:\Ai_Progs\llama.cpp\build-scratch\srv-msvc'
-            $env:PATH = 'D:\Ai_Progs\rocm-sdk\bin\rocblas.stock;D:\Ai_Progs\rocm-sdk\bin;D:\Ai_Progs\llama.cpp\build-scratch\bin;' + $env:PATH
+            $env:PATH = 'D:\Ai_Progs\rocm-sdk\bin\rocblas.stock;D:\Ai_Progs\rocm-sdk\bin;D:\Ai_Progs\llama.cpp\build-scratch\bin;' + $path0
             $env:ROCBLAS_TENSILE_LIBPATH = 'F:\rocm\tensile-tuned'
             $envNote = 'hip: rocblas.stock first in PATH, ROCBLAS_TENSILE_LIBPATH=F:\rocm\tensile-tuned'
         }
@@ -116,6 +137,7 @@ try {
         $argv = @('-m', $MODEL, '-ngl', '99', '-ncmoe', "$($V.ncmoe)", '-fa', $V.fa, '-c', "$($V.ctx)", '-np', '1', '-n', "$NPredict", '--temp', '0', '--host', '127.0.0.1', '--no-webui', '--port', "$port")
         if ($V.be -eq 'hip') { $argv += @('-lm', 'mmap') }
         $argv += $V.kv + $V.spec
+        if ($V.ContainsKey('extra')) { $argv += $V.extra }
         [void](Say ("RUN {0} [{1}] (port {2})" -f $key, $V.note, $port))
         [void](Say ("  ENGINE: {0}" -f $envNote))
         [void](Say ("  CMD: `"{0}`" {1}" -f $exe, ($argv -join ' ')))
@@ -148,23 +170,26 @@ try {
         $wall = ((Get-Date) - $t0).TotalSeconds
         $txt = @(Get-Content $errf -ErrorAction SilentlyContinue)
         $pp = $null; $tg = $null; $tg3 = $null; $pn = $null; $gn = $null; $draft = $null; $ncmoeLine = $null; $kvLine = $null
+        $kvs = New-Object System.Collections.ArrayList
         foreach ($l in $txt) {
             if ($l -match 'prompt eval time =\s*([\d\.]+) ms /\s*(\d+) tokens \(.*?([\d\.]+) tokens per second\)') { $pn = [int]$Matches[2]; $pp = [double]$Matches[3] }
             if ($l -match 'eval time =\s*([\d\.]+) ms /\s*(\d+) tokens \(.*?([\d\.]+) tokens per second\)') { $gn = [int]$Matches[2]; $tg = [double]$Matches[3] }
             if ($l -match 'tg =\s*([\d\.]+) t/s, tg_3s =\s*([\d\.]+) t/s') { $tg = [double]$Matches[1]; $tg3 = [double]$Matches[2] }
             if ($l -match 'draft acceptance') { $draft = $l.Trim() }
             if ($l -match 'n_cpu_moe|offloaded.*to GPU') { if (-not $ncmoeLine) { $ncmoeLine = $l.Trim() } }
-            if ($l -match 'KV self size|kv cache') { if (-not $kvLine) { $kvLine = $l.Trim() } }
+            if ($l -match 'KV buffer size|KV self size|K \((q4_0|q5_0|q8_0|f16|bf16|f32|q4_1|iq4_nl)\)|kv cache') { [void]$kvs.Add($l.Trim()); if (-not $kvLine) { $kvLine = $l.Trim() } }
         }
         [void](Say ("  ENGINE REPORT: prompt {0} tok = {1} tok/s ; decode {2} tok/s ; tg_3s {3} tok/s" -f $pn, $pp, $tg, $tg3))
         if ($draft) { [void](Say ("  DRAFT: {0}" -f $draft)) }
         if ($ncmoeLine) { [void]$script:lines.Add((Ts ("  LOG| " + $ncmoeLine))) }
-        foreach ($l in @($txt | Select-String -Pattern 'KV self|kv cache|MoE|n_cpu_moe' | Select-Object -First 4)) { [void]$script:lines.Add((Ts ("  LOG| " + $l.Line.Trim()))) }
+        foreach ($k in @($kvs | Select-Object -First 6)) { [void]$script:lines.Add((Ts ("  KV| " + $k))) }
         $arr = @($m.arrivals); $ss = $null
         if ($arr.Count -gt 40) { $a = 32; $b = $arr.Count - 1; $ss = ($b - $a) / (($arr[$b] - $arr[$a]) / 1000.0) }
         [void](Say ("  ARRIVALS: {0} chunks, steady after 32 = {1} tok/s ; wall {2:N1} s" -f $m.n_chunks, $ss, $wall))
         $results += [pscustomobject]@{ key = $key; note = $V.note; be = $V.be; ctx = $V.ctx; ok = $true; port = $port
+            ncmoe = $V.ncmoe; fa = $V.fa; kv = ($V.kv -join ' '); spec = ($V.spec -join ' ')
             load = $load; wall = $wall; prompt_n = $pn; pp = $pp; tg = $tg; tg_3s = $tg3; tg_arr = $ss; gen_n = $gn; chunks = $m.n_chunks
+            draft = $draft; kvlog = @($kvs); text = $m.text; text_hash = (Get-TextHash $m.text)
             t_start = $t0; t_end = $t2 }
         Stop-Engines @('llama-server'); $gone = Wait-EnginesGone @('llama-server') 90
         Start-Sleep -Milliseconds 500
@@ -176,6 +201,7 @@ try {
 } finally {
     Stop-Engines @('llama-server'); [void](Wait-EnginesGone @('llama-server') 60)
     Start-Sleep -Seconds 4
+    $env:PATH = $path0
     Stop-Job $job -ErrorAction SilentlyContinue; Remove-Job $job -Force -ErrorAction SilentlyContinue
     $sum = Sampler-Summary -Csv $csv -t0 '00:00:00' -t1 '23:59:59'
     if ($sum) { [void](Say ("OBSERVED (block): VRAM dedicated peak {0} MiB, WDDM shared peak {1} MiB, background CPU max {2:N1}% mean {3:N1}% ({4} samples)" -f $sum.ded_peak, $sum.shr_peak, $sum.bg_max, $sum.bg_mean, $sum.n)) }
@@ -189,3 +215,6 @@ try {
     $script:lines | Set-Content -Path $log -Encoding utf8
 }
 foreach ($r in $results) { Write-Host ("{0} {1}: load={2} pp={3} tg={4} tg3={5} wall={6}" -f $Tag, $r.key, $r.load, $r.pp, $r.tg, $r.tg_3s, $r.wall) }
+
+
+

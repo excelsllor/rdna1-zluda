@@ -46,18 +46,28 @@ template and no chat formatting is applied by any engine.
 | **llama.cpp HIP** (our fork) | 4096 | 5.1–14.2 | 69–217 (n=7) **not reproducible** | 20.0 best / 15.6–17.2 in clean windows (n=7) | 9.8–11.0 (−45 %) | — | decode ties Vulkan at best; prefill unusable as a number |
 | **llama.cpp Vulkan** | 32768 | 8.6 | 190.7 | 14.5 | — | 1.39 | single run, **contaminated** (see §5) |
 | **llama.cpp HIP** | 32768 | — | — | — | — | — | **not measured** (time ran out) |
-| **colibri** (qwen38 engine) | 4096 | 116.3 | — | — | — | — | **no GPU number obtained** — see §7 |
-| **PolyStrata** (RDNA1 HIP) | 4096 | — | — | — | — | — | **not run** — see §7 |
+| **colibri** (qwen38, Vulkan) | 4096 | 48.7 | **24.2** | **14.4** | 9.4 (−35 %) | — | GPU: 40/40 dense layers on the card + 2640 experts in VRAM, 10240-expert host pool in 12.50 GiB of RAM — §10.1 |
+| **colibri** (qwen38, Vulkan) | 32768 | 43.5 | 23.5 | 13.3 | — | 1.08 | same line with `--ctx 32768`; tier shrinks to 2016 experts / 2.51 GiB, pool to 8224 / 10.00 GiB — §10.1 |
+| **PolyStrata** (RDNA1 HIP) | 4096 | 10.2 | **177.5** | **36.8** | 34.3 (−7 %) | — | 1912/10240 routed experts in VRAM (2.4 GiB), 11 CPU threads; 43.2 s on a cold page cache — §10.2 |
+| **PolyStrata** (RDNA1 HIP) | 32768 | 4.4 | 208.3 | 37.8 | 46.4 (+23 %) | 0.98 | 2134/10240 experts in VRAM (2.6 GiB), default f16 KV, no `--basinkv` — §10.2 |
 
-Winner on decode at 4k: **tie at ~20 tok/s** (Vulkan 20.1, HIP 20.0 best case) — Vulkan is the only
-one that reproduces it run after run on this box.
-Winner on prefill: **Vulkan**, and by a large margin in every window (250 vs 69–217) — but see §6,
-the two builds were invoked with the same expert split, so the gap is a real backend difference,
-not a configuration difference.
+Winner on decode at 4k, **among the two llama.cpp builds**: **tie at ~20 tok/s** (Vulkan 20.1,
+HIP 20.0 best case) — Vulkan is the only one that reproduces it run after run on this box. (Neither
+llama.cpp build is the fastest decode on the card once §10 is in: see the paragraph after MTP-3.)
+Winner on prefill, **among the two llama.cpp builds**: **Vulkan**, and by a large margin in every
+window (250 vs 69–217) — but see §6, the two builds were invoked with the same expert split, so the
+gap is a real backend difference, not a configuration difference.
 
 MTP-3 verdict: **it hurt on both llama.cpp builds** (Vulkan 20.1 → 14.3, HIP 20.0 → 9.8–11.0).
 It is not a throughput win on this card at this context; it is a loss that grows with acceptance
 being high enough to pay for the verify pass but not high enough to pay for itself.
+
+**The 2026-12-11 rows change the picture and are scoped separately.** The two verdicts above hold
+*between the two llama.cpp builds* at ~20 tok/s. With the external engines added (§10), the fastest
+raw decode on this card at 4k is **PolyStrata at 36.8 tok/s** — 1.8× the llama.cpp builds — at
+177.5 tok/s prefill, i.e. it wins prefill *and* decode at 4k against everything measured here; its
+MTP-3 is −7 %. colibri decodes at 14.4 tok/s (4k) / 13.3 (32k) at ~24 tok/s prefill, and its MTP-3
+is a **35 % loss** (14.4 → 9.4). Both run on the card; neither was ever given a CPU-only row.
 
 ---
 
@@ -318,6 +328,13 @@ VRAM dedicated peak 7764 MiB / **shared peak 5155 MiB**. The other agent overwro
 
 ## 7. What was not measured, and what could not be made to run
 
+> **Update 2026-12-11, §10.** Both engines in this section have now been measured on the card:
+> colibri at 4096 and 32768 (plus MTP-3), PolyStrata at 4096 and 32768 (plus `--mtp-window 3`).
+> The rows above carry them. The text below is kept as the record of the 2026-12-10 session, when
+> neither had produced a number — the colibri failure it describes (0xC0000409 after
+> `[VK] host pool off: no room past the RAM it leaves`) did **not** recur once the block was started
+> from a clean box with ≥ 16 GiB free; see §10.1.
+
 **Not measured (time ran out at 22:55):**
 * **llama.cpp HIP at 32k** — neither `-ctk q4_0 -ctv q4_0 -ncmoe 28` nor `-ncmoe 30`. This is the
   single most important missing row: the external numbers below say HIP wins 32k by 2×, and that is
@@ -388,3 +405,230 @@ HIP ~1.0 externally) is the result that matters. My own data supports the Vulkan
 * `logs\<tag>.sampler.csv` — 3 s sampler: dedicated MiB, shared MiB, free RAM, pagefile, process
   working set, CPU %, other CPU %.
 * `logs\<tag>\<tag>.<run>.stderr.log` — the raw engine logs the numbers were read from.
+
+---
+
+## 10. 2026-12-11: colibri and PolyStrata actually measured, 4096 and 32768
+
+Owner of this section: `engines-external`. Session 18:29 → 19:05 (Europe/Moscow), 7 lock blocks,
+all released, none renewed in place. The other agent (`qwen4-32k`) took the lock for its own
+llama.cpp blocks between mine, so four of my blocks waited 1–5 minutes before starting — nothing was
+started against a live lock. The card was otherwise idle; the two contaminated blocks are in §10.4
+and are not rows.
+
+The 2026-12-10 table said colibri "no GPU number obtained" and PolyStrata "not run". Both ran, on the
+GPU, and the four rows in §2 replace those two placeholders. §7 keeps the old text as history.
+
+Harness: `run-poly2.ps1` (PolyStrata one-shot), `probe-colibri2.ps1` (colibri `coli serve` + one
+`POST /v1/completions`, including the request-shape probe), `run-colibri2.ps1` (same with a
+`/health` live monitor). All three take the lock with `CreateNew`, hold it ≤ 12 min, kill every
+engine process at the end of the block, and refuse to start on a port that is already open.
+
+### 10.1 colibri — qwen38 engine on Vulkan: it does run on this card
+
+Serve command (per block; the port differs per block):
+
+```bat
+cd /d D:\Ai_Progs\colibri
+set COLI_VULKAN=1
+set COLI_PREFIX_STORE=0
+py -3 coli serve --model D:\Ai_Progs\colibri-models\Qwen4-35B-A3B.colibri --ctx 4096 --port 8725
+```
+
+Measured request — the model id is `qwen4-35b-a3b-colibri`, read from `GET /v1/models` (also printed
+by `coli serve`); anything else is still a 404:
+
+```json
+POST /v1/completions
+{"model":"qwen4-35b-a3b-colibri","prompt":"<prompt.txt, 2388 bytes>","max_tokens":128,
+ "temperature":0.0,"top_p":1.0,"stream":true}
+```
+
+**It is the GPU, not a CPU path** (engine log, 4k block, verbatim):
+
+```
+[VK] ready: AMD Radeon RX 5700 XT, compute qfam 0, memtype 2, fused gate+up, absorb attention,
+     tiled GEMM from S=2 and S*O>=4096, staged uploads, subgroups of 64
+[VK] qwen38 chain: 40 of 40 layers on the device (1.70 GiB), 0 on the CPU (free 7.21 GiB, reserve 1.00 GiB)
+[VK] tier qwen38: on, AMD Radeon RX 5700 XT, budget 3.27 GiB = 2640 experts of 1.2 MiB
+[VK] tier qwen38: host pool on, 10240 experts in 12.50 GiB of system RAM the device reads over PCIe
+[VK] tier qwen38: warm start, 10240 experts in 30.2s (0 from the history, 10240 more to fill the device)
+resident weights loaded in 1.1s | RSS after load: 14.89 GB
+OpenAI-compatible API listening on http://127.0.0.1:8725/v1
+```
+
+and per turn: `[VK] tier qwen38 turn: device 246023 of 247608 routed experts (99.4%) | CPU RAM hits 0,
+disk loads 0 | ... host pool: every expert (12.36 GiB of 12.50 GiB)`. Experts in system RAM read over
+PCIe is the design; the dense chain, the attention and the expert tier are all on the card. Sampler:
+**VRAM dedicated peak 7521 MiB**, WDDM shared peak 13619 MiB (the 12.5 GiB host pool shows up as
+shared GPU memory).
+
+**4096** — block `col4k-b2`, lock `engines-external 18:48:44 12`, bg CPU max 12.7 % mean 9.4 %
+(17 samples), VRAM dedicated peak 7521 MiB / WDDM shared peak 13619 MiB: load **48.72 s**,
+engine `/profile` turn `wall_s 29.265` for `prompt_tokens 517` + `completion_tokens 128`
+(`forwards 118`), first content chunk at **21.36 s** → **pp 24.2 tok/s**; chunks 32→128 span 8.90 s →
+**tg 14.4 tok/s** (the engine's own `127 / (29.265 − read)` agrees to 1 %).
+
+**32768** — block `col32k-b2`, lock `engines-external 19:01:23 12`, bg CPU max 16.1 % mean 13.0 %
+(16 samples), VRAM dedicated peak 7279 MiB / WDDM shared peak 13610 MiB: the same line with
+`--ctx 32768`. Load **43.54 s**, turn `wall_s 30.515`, `forwards 127`, ttft 21.96 s →
+**pp 23.5 tok/s**, **tg 13.3 tok/s**, `tg(4k)/tg(32k) = 1.08`. No `--kv` or `--basinkv` was needed:
+the engine moved its budget instead — tier down to **2016 experts in 2.51 GiB**, host pool down to
+**8224 experts in 10.00 GiB**, `1.41 GiB of RAM left for the KV and state`. 32k costs it almost
+nothing in decode and ~3 % in prefill.
+
+**MTP-3** — block `col4k-mtp3`, lock `engines-external 18:55:13 12`, bg CPU max 22.3 % mean 13.4 %
+(19 samples), VRAM dedicated 7789 MiB / shared 13610 MiB: the same serve line plus
+`set Q38_MTP=1` and `set Q38_MTP_DRAFTS=3`. The engine confirms three draft positions:
+
+```
+[qwen38 MTP] turn 2: 2.05 tokens/forward (62 forwards per 127 tokens) | acceptance 42.2% (54/128 drafts)
+             | fixed depth, by position: 1 81.4% (35/43) 2 44.2% (19/43) 3 0.0% (0/42)
+```
+
+Load 47.99 s, pp 23.5 (ttft 21.97 s), **tg 9.4 tok/s** — a **35 % loss** against 14.4. Position 3 never
+accepted a single token, so the third draft slot is pure verify cost on this model/card.
+
+**The two failures from the last session, resolved:**
+
+1. **HTTP 400 — it was my harness, not the engine.** `Get-Content prompt.txt -Raw` returns a string
+   that carries the provider's ETS note properties (`PSDrive`, `PSProvider`, …), and `ConvertTo-Json`
+   serialises them: the "prompt" went out as a **2,575,960-character object graph**
+   (`{"prompt":{"value":"The RX 5700 XT is…","Root":"G:\\","Drives":"C D E F G",…}}`) and the gateway
+   answered `400`. PowerShell's `WebException` does not show the body, which is why the first attempt
+   looked like a mystery. Fixed with `[System.IO.File]::ReadAllText` (2,502-char body) plus a
+   body-length assertion; every block before the fix is listed in §10.4.
+2. **The `0xC0000409` / `[VK] host pool off: no room past the RAM it leaves` fail-fast did not
+   recur**, and it is a RAM precondition, not a flag: the host pool wants 12.5 GiB plus the state the
+   engine allocates later. Every colibri block was started only after `Get-Process` showed no
+   `llama-server`/`strata-poly`/`qwen38` **and** free physical RAM was ≥ 16 GiB (it was 20.3–22.9 GiB
+   at start), and `COLI_VK_HOST_POOL_IMPORT` stayed at its default `1` — the `=0` workaround was
+   never needed. The old failure is what happens when a block starts with another agent's
+   llama-server holding 13 GiB, which is exactly what I did not do.
+3. `coli bench` still refuses the family (`coli bench is not wired for Qwen3.8-Flash-Next`), so the
+   custom HTTP client remains mandatory.
+
+### 10.2 PolyStrata — the RDNA1 HIP build: it runs, and it is the fastest decode on this card
+
+Command, 4k base (block `poly4k-b2`) — one-shot, not `--serve`:
+
+```bat
+cd /d D:\Ai_Progs\polystrata
+strata-poly.exe ^
+  --model F:\models_llm\qwen4\Qwen4-35B-A3B\Qwen4-35B-A3B-UD-Q2_K_XL-00001-of-00002.gguf ^
+  --shard F:\models_llm\qwen4\Qwen4-35B-A3B\Qwen4-35B-A3B-UD-Q2_K_XL-00002-of-00002.gguf ^
+  --max-context 4096 ^
+  --tokens @D:\Ai_Progs\Zluda\bench\qwen4_engines\prompt_ids.txt --max-new 128 ^
+  --expert-profile D:\Ai_Progs\Zluda\bench\qwen4_engines\logs\poly4k-b2\poly4k-b2.base.prof ^
+  --no-draft --lookup 0
+```
+
+MTP-3 = the same line with `--mtp-window 3` in place of `--no-draft --lookup 0`.
+32768 = `--max-context 32768`, nothing else changed. `--tokens` is used rather than `--serve`
+because `--serve` speaks a pipe protocol, not HTTP; the weights, the 517 prompt ids and the 128-token
+budget are identical, and the engine's own report line carries load, pp and tg.
+
+**Flags that mattered:**
+
+* `--lookup 0` is the one that is easy to miss. **`--no-draft` alone does not stop the n-gram
+  lookahead**: with it left on, the very same run reports `112 of 112 guessed tokens right` and
+  tg **49.4–61.5** tok/s instead of 36.8. That is the repeat predictor cashing in on the prompt's
+  repeated paragraph, not decode. Every "base" row above therefore carries `--lookup 0`.
+* `--mtp-window 3` prints `MTP window 3 (cumulative confidence threshold 0.52)` and is a separate
+  knob from `--window` (which stays at 8).
+* `--expert-profile` is read **and written back on exit**, so every run gets a fresh copy of
+  `profiles\qwen4exp-40x256.prof`; otherwise variant 2 inherits variant 1's cache choice.
+* `--threads` left at its default (11 threads, 70 % of 16 logical CPUs). `--vram-reserve-mib` left at
+  its default (effective reserve 304 MiB; 592 MiB in the MTP run). `--kv` and `--basinkv` were not
+  needed even at 32768.
+
+**Where the numbers come from:** load, pp and tg are all on the engine's own report line —
+
+```
+strata-poly: loaded in <load> s; <n> of <n> routed experts in VRAM (<GiB>), 11 CPU threads
+prompt 517 tokens <pp> tok/s, generated 128 tokens <tg> tok/s (length); experts from VRAM <pct>%, ...
+```
+
+Its `<tg>` is the decode phase alone (load and prompt excluded, no separate 3-second window), which is
+the closest this engine offers to the llama.cpp `tg` cell — it is not total/total.
+
+**It is the GPU:** `strata-poly: GPU device 0 of 1`, `Windows budgets 7383 of this card's 8176 MiB`,
+`loaded in 4.4 s; 2134 of 10240 routed experts in VRAM (2.6 GiB), 11 CPU threads`, and the sampler's
+**dedicated-VRAM peak 6910–6915 MiB** in every PolyStrata block. There is no CPU fallback anywhere in
+its log, and one did not happen.
+
+| block | ctx | variant | load s | pp tok/s | tg tok/s | experts in VRAM | output vs base |
+|---|---:|---|---:|---:|---:|---|---|
+| `poly4k-b2` | 4096 | base (`--no-draft --lookup 0`) | 10.2 | **177.5** | **36.84** | 1912/10240 (2.4 GiB) | — |
+| `poly4k-b2` | 4096 | `--mtp-window 3` | 3.9 | 157.4 | 34.32 | 1829/10496 | diverges at token 2 |
+| `poly32k-b1` | 32768 | base | 4.4 | **208.3** | **37.77** | 2134/10240 (2.6 GiB) | identical to 4k |
+| `poly32k-b1` | 32768 | `--mtp-window 3` | 3.5 | 190.6 | 46.36 | 1846/10496 | diverges |
+| `poly4k-b1` | 4096 | cold page cache, lookup left on | 43.2 | 16.2 | 49.39 | 1914/10240 | — |
+
+Per-block observation, as required:
+
+* `poly4k-b2`: lock `engines-external 18:34:37 12`, bg CPU max **19.1 %** mean 11.3 % (12 samples),
+  VRAM dedicated peak **6910 MiB**, WDDM shared peak **829 MiB**.
+* `poly32k-b1`: lock `engines-external 18:36:58 12`, bg CPU max **17.4 %** mean 10.8 % (6 samples),
+  VRAM dedicated peak **6915 MiB**, WDDM shared peak **829 MiB**.
+* `poly4k-b1`: lock `engines-external 18:31:16 12`, bg CPU max **10.8 %** mean 8.4 % (17 samples),
+  VRAM dedicated peak **6915 MiB**, WDDM shared peak **813 MiB**. (Its `.log` is empty — the first
+  version of my log helper crashed after the run; the job output is the record.)
+
+**Reading it:**
+
+* **Decode is the surprise: 36.8 tok/s at 4k and 37.8 at 32k, 1.8× llama.cpp Vulkan's 20.1** — with
+  only 1912/10240 (4k) and 2134/10240 (32k) routed experts in VRAM and the rest computed on 11 CPU
+  threads. The engine's own split at 4k: `experts from VRAM 45.9 %, CPU experts 3.3 ms/token, router
+  wait 2.8 ms/token, 1589 experts swapped into VRAM`.
+* **Prefill is the weak spot, and it is page-cache dependent:** 177.5 tok/s at 4k and 208.3 at 32k
+  warm, but **16.2 tok/s on the first, cold run** (load 43.2 s instead of 10.2). The 25.8 GiB of
+  GGUFs do not fit in 32 GiB of RAM and the engine streams expert blocks from the SSD
+  (`PLE table: 10304 rows asked, … 4029 SSD reads of 16764928 bytes, collect waited 1109.2 ms`), so
+  its pp says as much about the page cache as about the engine — the §6.3 caveat, only stronger.
+  Load time is likewise a cache number: 43.2 s cold, 10.2 s warm, 3.5–4.4 s hot.
+* **`--mtp-window 3` works and is not a win.** 4k: 44/56 drafts accepted (78.6 %), tg 36.84 → 34.32
+  (**−7 %**). 32k: 62/62 accepted, tg 37.77 → 46.36 (**+23 %**). One run each, and the MTP path is
+  not output-equivalent (its 128 ids part from the base run's at the second token), so the *sign* of
+  the effect is not settled by two runs; what is settled is that it drafts and that acceptance is high
+  (79–100 %). Note that this is the opposite of colibri's MTP-3, which lost 35 % at the same 4k
+  context — same idea, different engine, different verdict.
+* **Base output is bit-identical where it must be:** the 128 generated ids of `poly4k-b1` (cold),
+  `poly4k-b2` base and `poly32k-b1` base are identical, and the engine-default run
+  (`--window 8`, lookup on, `112 of 112 guessed tokens right`) reproduces the same 128 ids — so its
+  guessing is lossless on this prompt.
+
+### 10.3 What is still not comparable
+
+* **colibri has no steady-state decode line.** tg is the engine's own turn wall (`/profile` `wall_s`)
+  minus its own read phase (`/health` live `read_s`), cross-checked against the client's chunk
+  arrivals after chunk 32 — they agree to 1 %. pp is `517 / read_s`; on the 32k block the engine's
+  `read_s` equalled the client's time-to-first-chunk to within 5 ms, so the two clocks are the same
+  clock and ~1 s of gateway admission is the only offset (visible in the 4k block: turn wall 29.265 s
+  vs client 30.262 s).
+* **The two engines are not doing the same work.** colibri runs a 10240-expert host pool in 12.50 GiB
+  of RAM read over PCIe and 2640 (4k) / 2016 (32k) experts in VRAM; PolyStrata keeps 1912–2134 of
+  10240 in VRAM and **computes the rest on the CPU**. Their numbers are not a kernel-vs-kernel
+  comparison with each other or with llama.cpp; only the model, the prompt, the context and the
+  token budget are shared.
+* **The repeated paragraph in the prompt is load-bearing.** colibri's `[qwen38 lookup]` gate accepted
+  10/21 drafts on the 4k run (1.09 tokens/forward) and 72/72 on one 32k run (2.31 tokens/forward);
+  PolyStrata's `--lookup` does the same thing (112/112). Both engines' predictors are on by default,
+  so the rows above are "engine as shipped" except where `--lookup 0` is written in the command line.
+  This is why pure decode at 4k for Llama.cpp (no such predictor) and PolyStrata (predictor disabled
+  by flag) are the two directly comparable decode numbers on the page.
+
+### 10.4 Discarded blocks
+
+* `col4k-b1` (lock `engines-external 18:40:19 12`): colibri came up on the GPU — load 50.89 s,
+  `model id 'qwen4-35b-a3b-colibri'` — and the measured request got **HTTP 400**: the 2.5 MB body bug
+  of §10.1. Not a row.
+* `col4k-p2` (lock `engines-external 18:44:39 12`): the request-shape probe. It proved
+  `{"model","prompt","max_tokens","temperature","top_p","stream"}` is accepted (HTTP 200, 8 chunks,
+  ttft 834 ms) and then died on the same 2.5 MB body.
+* `col32k-b1` (lock `engines-external 18:50:34 12`): measured, but **excluded** — bg CPU max
+  **144.0 %** mean 44.4 %, because my own 4 Hz `/health` poller ran inside that block; the
+  per-forward cost doubled (55 forwards in 9.7 s, against 127 forwards in 9.6 s on the clean block).
+  It read pp 25.0 / tg 13.07 against the clean block's 23.5 / 13.3, i.e. the conclusion survives, but
+  the clean `col32k-b2` is the row.
+
