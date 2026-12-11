@@ -2268,10 +2268,10 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..1f808460755fbb0b639076cd19c37082a70de658
+index 0000000000000000000000000000000000000000..e8cfbeaeda7c5e2f0efe17566a68d87d80924d6f
 --- /dev/null
 +++ b/ROADMAP.md
-@@ -0,0 +1,784 @@
+@@ -0,0 +1,790 @@
 +# Roadmap — ZLUDA on gfx1010 (Radeon RX 5700 XT)
 +
 +Status: ZLUDA v7-preview.21 builds and runs on gfx1010 with a unified ROCm 10.1
@@ -3056,6 +3056,13 @@ index 0000000000000000000000000000000000000000..1f808460755fbb0b639076cd19c37082
 +  **1.72–1.76 (1.72–1.78x)**, loss/grad diff 0.0; вендорный replay 1.99 мс. Packed `setp` (`f16x2`/`bf16x2`)
 +  в `emit_setp` чинит torch.compile/Triton (13/13 блокеров). Детали — `docs/CUDA_GRAPHS_ZLUDA.md`.
 +  Учесть: event-таймеры видят только GPU, eager CPU-очередь (~2.5 мс/шаг) в них не входит — сравнивать по wall.
++
++- **2026-12-11 (2): compute capability 8.5 → 8.6.** Дефолт ZLUDA рапортовал 8.5, Triton строил
++  NVPTX-таргет `sm_85`, которого нет в LLVM, и любой `shfl.sync` падал с
++  `LLVM ERROR: Cannot select: intrinsic %llvm.nvvm.shfl.sync.bfly.i32` (exit 0x80000003). Теперь дефолт
++  8.6, явная 8.5 нормализуется в 8.6. Проверено без `ZLUDA_CC`: sum/cumsum/softmax, Inductor-compile и
++  graph-тест проходят. `ZLUDA_WAVE64=1` компилируется, но даёт неверные результаты — волна непригодна.
+\ No newline at end of file
 diff --git a/bench/apply_rematrix_to_engine_comparison.py b/bench/apply_rematrix_to_engine_comparison.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..5e8c9d980cb0d6e7ddc8661f456ea6a32f839712
@@ -34727,10 +34734,10 @@ index 0000000000000000000000000000000000000000..82c3b4d2e1117e04f122c378af7c46ff
 +   артефактах 29.11 + двух лёгких проверках (torch-import/is_pinned, CPU pre-commit).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..aaf99f704f7db400a6b4aa9d3e8983b91053114d
+index 0000000000000000000000000000000000000000..466e515505f5a809a78942bf4ccfd911ceef9a96
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,360 @@
+@@ -0,0 +1,386 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -35091,6 +35098,33 @@ index 0000000000000000000000000000000000000000..aaf99f704f7db400a6b4aa9d3e8983b9
 +  (relu/clamp/where fp16). Батарея блокеров 13/13, включая torch.compile mm+relu.
 +- **Диагностика.** `ZLUDA_GRAPH_DEBUG=1` (типы узлов/план), `ZLUDA_GRAPH_STATS=1|2` (план и CPU-времена),
 +  `ZLUDA_DUMP_DIR` (IR/asm модулей).
++
++## 2026-12-11 (2): compute capability 8.5 → 8.6, Triton `sm_85` / `llvm.nvvm.shfl.sync` abort
++
++**Симптом.** Любое Triton-ядро с warp-редукцией (`tl.sum`, `tl.max`, softmax, `tl.cumsum`) роняло процесс:
++`LLVM ERROR: Cannot select: intrinsic %llvm.nvvm.shfl.sync.bfly.i32` (или `...up.i32`), exit code
++`-2147483645 (0x80000003)`. Затрагивало fla GDN-2, fused-LN/softmax и torch.compile (Inductor генерирует
++Triton-ядра), причём даже модели без редукций — падал первый же Triton-компил.
++
++**Причина.** ZLUDA по умолчанию рапортовала compute capability **8.5**. Triton берёт её из драйвера и
++строит NVPTX-таргет `sm_85`, которого в LLVM нет:
++`'sm_85' is not a recognized processor for this target (ignoring processor)`. LLVM откатывается на
++сабтаргет без поддержки `shfl.sync`, и SelectionDAG не может выбрать интринзик. Воспроизводилось только
++без переменной `ZLUDA_CC`: `z_direct.ps1` выставляет `ZLUDA_CC=8.6`, а ручные inline-окружения — нет.
++
++**Исправление.** `zluda_common/src/constants.rs`: дефолт 8.6 и `normalize_compute_capability()`,
++мапящая явную 8.5 → 8.6 (настоящей NVIDIA-части 8.5 не существует; ближайшая Ampere-совместимая — 8.6).
++
++**Проверка (без `ZLUDA_CC`).** `z_red_test.py sum` — 18.62016 против эталона (было падение),
++`cumsum err 4.8e-06`, `softmax err 1.9e-09`; `z_compile_nored.py` — `COMPILE OK`, 0.80 ms/step;
++`z_compile_test.py` — `DONE`; `z_graph_test.py` — `DONE` (единственный FAIL — сам тест-скрипт: AdamW без
++`capturable=True`); `z_setp_test.py` — `clamp f32 err 0`, `dot_fp16 err 1.5e-05`.
++
++**Wave64.** `ZLUDA_WAVE64=1` теперь компилируется без LLVM-ошибки, но результаты неверны
++(`sum -76.63` против эталона `-66.41`): гость (Triton/ATen) компилируется под `warp_size=32`, WGP даёт
++2×64 волны, редукции по LDS расходятся. Волна остаётся экспериментальной и непригодной для работы.
++После апгрейда первый запуск перекомпилирует Triton-ядра: arch-строка в его кэше меняется с `sm_85` на `sm_86`, поэтому кэш промахивается один раз (дальше — как обычно).
+\ No newline at end of file
 diff --git a/docs/CROSS_BACKEND_COMPARISON.md b/docs/CROSS_BACKEND_COMPARISON.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a7530564f
@@ -63871,6 +63905,51 @@ index 0000000000000000000000000000000000000000..3518cb2ad838ace933573b9be0addf13
 +
 +#[unsafe(no_mangle)]
 +pub unsafe extern "C" fn cublasLtZZZMatmulAlgoInit() -> i32 { 15 }
+diff --git a/zluda_common/src/constants.rs b/zluda_common/src/constants.rs
+index eddedd31e11dc1d8f4196d914cfb3de27d412d6b..d5b992bc4f76626ac52c6619bfd0a85e46ca520e 100644
+--- a/zluda_common/src/constants.rs
++++ b/zluda_common/src/constants.rs
+@@ -1,12 +1,30 @@
+ pub const PROJECT_SUFFIX: &[u8] = b" [ZLUDA]\0";
+ const COMPUTE_CAPABILITY_MAJOR: i32 = 8;
+-const COMPUTE_CAPABILITY_MINOR: i32 = 5;
++const COMPUTE_CAPABILITY_MINOR: i32 = 6;
++
++/// Compute capability values that no real NVIDIA part uses but that ZLUDA used
++/// to report (8.5) must be mapped onto the closest supported one.
++///
++/// Triton asks the driver for the device capability and builds an NVPTX target
++/// machine from it. LLVM's NVPTX backend has no `sm_85` processor: it prints
++/// `'sm_85' is not a recognized processor for this target (ignoring processor)`
++/// and falls back to a subtarget without `shfl.sync` support, so every Triton
++/// kernel that contains a warp reduction aborts with
++/// `LLVM ERROR: Cannot select: intrinsic %llvm.nvvm.shfl.sync.bfly.i32`
++/// (exit 0x80000003). 8.5 → 8.6 (Ampere consumer) keeps the "Ampere-class"
++/// feature set while giving Triton a processor LLVM actually knows.
++fn normalize_compute_capability(major: i32, minor: i32) -> (i32, i32) {
++    match (major, minor) {
++        (8, 5) => (8, 6),
++        other => other,
++    }
++}
+ 
+ #[cfg(target_pointer_width = "64")]
+ pub const BLAS_HANDLE_COOKIE: usize = 0x57c3fdb0fd72b08e;
+ 
+ pub fn compute_capability() -> (i32, i32) {
+-    std::env::var("ZLUDA_CC")
++    let (major, minor) = std::env::var("ZLUDA_CC")
+         .or_else(|_| std::env::var("ZLUDA_SM"))
+         .ok()
+         .and_then(|s| {
+@@ -15,5 +33,6 @@ pub fn compute_capability() -> (i32, i32) {
+             let minor = parts.next().unwrap_or("0").parse::<i32>().ok()?;
+             Some((major, minor))
+         })
+-        .unwrap_or((COMPUTE_CAPABILITY_MAJOR, COMPUTE_CAPABILITY_MINOR))
++        .unwrap_or((COMPUTE_CAPABILITY_MAJOR, COMPUTE_CAPABILITY_MINOR));
++    normalize_compute_capability(major, minor)
+ }
 diff --git a/zluda_common/src/lib.rs b/zluda_common/src/lib.rs
 index 43327573560208435f18ac6c10673fbf9895aa18..689b0a51b7affff911a47c0a9574e790451ac245 100644
 --- a/zluda_common/src/lib.rs
