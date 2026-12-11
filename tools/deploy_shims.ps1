@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
 Refresh the versioned ZLUDA shim copies that zluda_redirect.dll resolves at
 runtime (cublas64_11.dll, cublasLt64_11.dll, ...) from freshly built artifacts.
@@ -102,5 +102,5 @@ if ($failed.Count -gt 0) {
     Write-Host "Close the processes that load those DLLs (e.g. python.exe, ComfyUI, llama.cpp) and rerun this script." -ForegroundColor Yellow
     exit 1
 }
-Write-Host ("DEPLOY OK: {0} file(s) refreshed, {1} already current" -f $copied.Count, ($map.Values | Measure-Object -Sum | Select-Object -ExpandProperty Sum) - $copied.Count) -ForegroundColor Green
+Write-Host ("DEPLOY OK: {0} file(s) refreshed, {1} already current" -f $copied.Count, ((($map.Values | ForEach-Object { @($_).Count }) | Measure-Object -Sum).Sum - $copied.Count)) -ForegroundColor Green
 exit 0

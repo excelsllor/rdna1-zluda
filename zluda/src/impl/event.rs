@@ -1,3 +1,4 @@
+use crate::r#impl::stream as stream_impl;
 use hip_runtime_sys::*;
 
 pub(crate) unsafe fn create(event: *mut hipEvent_t, flags: ::core::ffi::c_uint) -> hipError_t {
@@ -27,11 +28,16 @@ pub(crate) unsafe fn query(event: hipEvent_t) -> hipError_t {
 }
 
 pub(crate) unsafe fn destroy_v2(event: hipEvent_t) -> hipError_t {
+    stream_impl::forget_event(event);
     hipEventDestroy(event)
 }
 
 pub(crate) unsafe fn record(event: hipEvent_t, stream: hipStream_t) -> hipError_t {
-    hipEventRecord(event, stream)
+    let result = hipEventRecord(event, stream);
+    if result.is_ok() {
+        stream_impl::note_event_recorded(event);
+    }
+    result
 }
 
 pub(crate) unsafe fn record_with_flags(
@@ -47,7 +53,7 @@ pub(crate) unsafe fn record_with_flags(
         return hipError_t::ErrorInvalidValue;
     }
 
-    hipEventRecord(event, stream)
+    record(event, stream)
 }
 
 pub(crate) unsafe fn synchronize(event: hipEvent_t) -> hipError_t {

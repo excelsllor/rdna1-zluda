@@ -1,10 +1,11 @@
-use crate::r#impl::driver;
+﻿use crate::r#impl::driver;
 use cuda_types::cuda::{CUerror, CUfunction, CUfunction_attribute, CUkernel};
 use dark_api::FunctionArgInfo;
 use hip_runtime_sys::*;
 use std::mem;
 
 pub(crate) struct Function {
+    pub(crate) name: String,
     pub(crate) base: hipFunction_t,
     pub(crate) sm_version: u32,
     pub(crate) explicit_args_size_align: Option<Vec<FunctionArgInfo>>,
@@ -93,7 +94,19 @@ pub(crate) unsafe fn launch_kernel(
     kernel_params: *mut *mut ::core::ffi::c_void,
     extra: *mut *mut ::core::ffi::c_void,
 ) -> hipError_t {
-    if let Some(extra) = extra.cast::<[usize; 5]>().as_ref() {
+    // While a stream capture is active, record the launch so the executable
+    // graph can be replayed with ordinary HIP launches (see impl::graph).
+    crate::r#impl::graph::record_launch(
+        f.name.as_str(),
+        f.base,
+        [grid_dim_x, grid_dim_y, grid_dim_z],
+        [block_dim_x, block_dim_y, block_dim_z],
+        shared_mem_bytes,
+        stream,
+        kernel_params,
+        extra,
+        f.explicit_args_size_align.as_deref(),
+    );    if let Some(extra) = extra.cast::<[usize; 5]>().as_ref() {
         match extra {
             [CU_LAUNCH_PARAM_BUFFER_POINTER, pointer, CU_LAUNCH_PARAM_BUFFER_SIZE, size, CU_LAUNCH_PARAM_END] =>
             {
@@ -210,3 +223,7 @@ mod tests {
         assert_eq!(ptx_version, 60);
     }
 }
+
+
+
+

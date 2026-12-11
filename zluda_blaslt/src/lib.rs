@@ -1,6 +1,8 @@
 mod r#impl;
 
 #[cfg(windows)]
+mod graph_hook;
+#[cfg(windows)]
 mod rocblas;
 
 macro_rules! unimplemented {

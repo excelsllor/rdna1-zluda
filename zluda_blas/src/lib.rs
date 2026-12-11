@@ -3,6 +3,8 @@ mod stubs;
 use cuda_types::cublas::cublasError_t;
 
 mod gemv;
+#[cfg(windows)]
+mod graph_hook;
 mod r#impl;
 
 macro_rules! unimplemented {

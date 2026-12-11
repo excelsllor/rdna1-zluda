@@ -1,4 +1,4 @@
-fn blas_debug(msg: &str) {
+﻿fn blas_debug(msg: &str) {
     if std::env::var_os("ZLUDA_CUBLAS_DEBUG").is_some() {
         eprintln!("zluda_blas: {}", msg);
     }
@@ -14,7 +14,7 @@ use zluda_common::{constants, from_cuda_object, ZludaObject};
 
 use crate::gemv;
 
-fn rocblas() -> Result<&'static super::RocblasVtable, rocblas_error> {
+pub(crate) fn rocblas() -> Result<&'static super::RocblasVtable, rocblas_error> {
     static LOCK: OnceLock<Result<super::RocblasVtable, rocblas_error>> = OnceLock::new();
     let unwrapped: &Result<super::RocblasVtable, rocblas_error> =
         LOCK.get_or_init(|| unsafe { super::RocblasVtable::new() });
@@ -247,14 +247,14 @@ pub(crate) unsafe fn get_math_mode(handle: &Handle, mode: &mut cublasMath_t) -> 
     Ok(())
 }
 
-/// Пробует увести matvec (M == 1) в собственное ядро.
+/// Р СџРЎР‚Р С•Р В±РЎС“Р ВµРЎвЂљ РЎС“Р Р†Р ВµРЎРѓРЎвЂљР С‘ matvec (M == 1) Р Р† РЎРѓР С•Р В±РЎРѓРЎвЂљР Р†Р ВµР Р…Р Р…Р С•Р Вµ РЎРЏР Т‘РЎР‚Р С•.
 ///
-/// Поддерживаются оба расклада, в которых PyTorch присылает matvec:
-/// `C(1 x n) = x(1 x k) * w(k x n)` (`torch.mv`) и `C(m x 1) = w(m x k) * x(k x 1)`
-/// (`F.linear`/`addmm` при M == 1).
+/// Р СџР С•Р Т‘Р Т‘Р ВµРЎР‚Р В¶Р С‘Р Р†Р В°РЎР‹РЎвЂљРЎРѓРЎРЏ Р С•Р В±Р В° РЎР‚Р В°РЎРѓР С”Р В»Р В°Р Т‘Р В°, Р Р† Р С”Р С•РЎвЂљР С•РЎР‚РЎвЂ№РЎвЂ¦ PyTorch Р С—РЎР‚Р С‘РЎРѓРЎвЂ№Р В»Р В°Р ВµРЎвЂљ matvec:
+/// `C(1 x n) = x(1 x k) * w(k x n)` (`torch.mv`) Р С‘ `C(m x 1) = w(m x k) * x(k x 1)`
+/// (`F.linear`/`addmm` Р С—РЎР‚Р С‘ M == 1).
 ///
-/// `None` — случай не наш (или ядро не запустилось), вызывающая сторона обязана
-/// пойти в rocBLAS. `Some(status)` — результат уже получен (сейчас всегда `Ok(())`).
+/// `None` РІР‚вЂќ РЎРѓР В»РЎС“РЎвЂЎР В°Р в„– Р Р…Р Вµ Р Р…Р В°РЎв‚¬ (Р С‘Р В»Р С‘ РЎРЏР Т‘РЎР‚Р С• Р Р…Р Вµ Р В·Р В°Р С—РЎС“РЎРѓРЎвЂљР С‘Р В»Р С•РЎРѓРЎРЉ), Р Р†РЎвЂ№Р В·РЎвЂ№Р Р†Р В°РЎР‹РЎвЂ°Р В°РЎРЏ РЎРѓРЎвЂљР С•РЎР‚Р С•Р Р…Р В° Р С•Р В±РЎРЏР В·Р В°Р Р…Р В°
+/// Р С—Р С•Р в„–РЎвЂљР С‘ Р Р† rocBLAS. `Some(status)` РІР‚вЂќ РЎР‚Р ВµР В·РЎС“Р В»РЎРЉРЎвЂљР В°РЎвЂљ РЎС“Р В¶Р Вµ Р С—Р С•Р В»РЎС“РЎвЂЎР ВµР Р… (РЎРѓР ВµР в„–РЎвЂЎР В°РЎРѓ Р Р†РЎРѓР ВµР С–Р Т‘Р В° `Ok(())`).
 #[allow(clippy::too_many_arguments)]
 unsafe fn try_gemv_m1(
     handle: &Handle,
@@ -295,7 +295,7 @@ unsafe fn try_gemv_m1(
     if b_type != a_type || c_type != a_type {
         return None;
     }
-    // COMPUTE_16F/64F отсекаем: у них другой тип alpha/beta.
+    // COMPUTE_16F/64F Р С•РЎвЂљРЎРѓР ВµР С”Р В°Р ВµР С: РЎС“ Р Р…Р С‘РЎвЂ¦ Р Т‘РЎР‚РЎС“Р С–Р С•Р в„– РЎвЂљР С‘Р С— alpha/beta.
     if compute_type != rocblas_datatype::rocblas_datatype_f32_r || k <= 0 {
         return None;
     }
@@ -304,18 +304,18 @@ unsafe fn try_gemv_m1(
         return None;
     }
 
-    // Два фактических расклада, которые PyTorch присылает в cublasGemmEx; оба
-    // сводятся к одному ядру y[j] = alpha * dot(w[j, 0..k], x) + beta * y[j]:
+    // Р вЂќР Р†Р В° РЎвЂћР В°Р С”РЎвЂљР С‘РЎвЂЎР ВµРЎРѓР С”Р С‘РЎвЂ¦ РЎР‚Р В°РЎРѓР С”Р В»Р В°Р Т‘Р В°, Р С”Р С•РЎвЂљР С•РЎР‚РЎвЂ№Р Вµ PyTorch Р С—РЎР‚Р С‘РЎРѓРЎвЂ№Р В»Р В°Р ВµРЎвЂљ Р Р† cublasGemmEx; Р С•Р В±Р В°
+    // РЎРѓР Р†Р С•Р Т‘РЎРЏРЎвЂљРЎРѓРЎРЏ Р С” Р С•Р Т‘Р Р…Р С•Р СРЎС“ РЎРЏР Т‘РЎР‚РЎС“ y[j] = alpha * dot(w[j, 0..k], x) + beta * y[j]:
     //
     //   mv (torch.mv): C(1 x n) = A(1 x k) * B(k x n), transa = transb = N,
-    //      A = x (lda == 1, непрерывный вектор), B = w (строка j = b[j*ldb..]),
+    //      A = x (lda == 1, Р Р…Р ВµР С—РЎР‚Р ВµРЎР‚РЎвЂ№Р Р†Р Р…РЎвЂ№Р в„– Р Р†Р ВµР С”РЎвЂљР С•РЎР‚), B = w (РЎРѓРЎвЂљРЎР‚Р С•Р С”Р В° j = b[j*ldb..]),
     //      y[j] = c[j*ldc]           -> w = b, x = a, ldw = ldb, inc_y = ldc
-    //   addmm (F.linear при M == 1): C(m x 1) = A(m x k) * B(k x 1),
-    //      transa = T (A = w, строка j = a[j*lda..]), transb = N (B = x),
-    //      C — один столбец, элементы c[j] -> w = a, x = b, ldw = lda, inc_y = 1
+    //   addmm (F.linear Р С—РЎР‚Р С‘ M == 1): C(m x 1) = A(m x k) * B(k x 1),
+    //      transa = T (A = w, РЎРѓРЎвЂљРЎР‚Р С•Р С”Р В° j = a[j*lda..]), transb = N (B = x),
+    //      C РІР‚вЂќ Р С•Р Т‘Р С‘Р Р… РЎРѓРЎвЂљР С•Р В»Р В±Р ВµРЎвЂ , РЎРЊР В»Р ВµР СР ВµР Р…РЎвЂљРЎвЂ№ c[j] -> w = a, x = b, ldw = lda, inc_y = 1
     //
-    // Проверка lda == 1 (а не lda == k): при m == 1 и transa == N элемент
-    // A(0, j) лежит по адресу j * lda, т.е. непрерывный x требует ровно lda == 1.
+    // Р СџРЎР‚Р С•Р Р†Р ВµРЎР‚Р С”Р В° lda == 1 (Р В° Р Р…Р Вµ lda == k): Р С—РЎР‚Р С‘ m == 1 Р С‘ transa == N РЎРЊР В»Р ВµР СР ВµР Р…РЎвЂљ
+    // A(0, j) Р В»Р ВµР В¶Р С‘РЎвЂљ Р С—Р С• Р В°Р Т‘РЎР‚Р ВµРЎРѓРЎС“ j * lda, РЎвЂљ.Р Вµ. Р Р…Р ВµР С—РЎР‚Р ВµРЎР‚РЎвЂ№Р Р†Р Р…РЎвЂ№Р в„– x РЎвЂљРЎР‚Р ВµР В±РЎС“Р ВµРЎвЂљ РЎР‚Р С•Р Р†Р Р…Р С• lda == 1.
     let (layout, w, x, y, n_out, ldw, inc_y) = if m == 1
         && transa == rocblas_operation::rocblas_operation_none
         && transb == rocblas_operation::rocblas_operation_none
@@ -337,7 +337,7 @@ unsafe fn try_gemv_m1(
     } else {
         return None;
     };
-    // Строки w непрерывны и начинаются с 16-байтовой границы.
+    // Р РЋРЎвЂљРЎР‚Р С•Р С”Р С‘ w Р Р…Р ВµР С—РЎР‚Р ВµРЎР‚РЎвЂ№Р Р†Р Р…РЎвЂ№ Р С‘ Р Р…Р В°РЎвЂЎР С‘Р Р…Р В°РЎР‹РЎвЂљРЎРѓРЎРЏ РЎРѓ 16-Р В±Р В°Р в„–РЎвЂљР С•Р Р†Р С•Р в„– Р С–РЎР‚Р В°Р Р…Р С‘РЎвЂ РЎвЂ№.
     if ldw % vector_width != 0 {
         return None;
     }
@@ -347,7 +347,7 @@ unsafe fn try_gemv_m1(
 
     let rocblas = rocblas().ok()?;
 
-    // pointer mode живёт в rocBLAS-хэндле (его выставляет cublasSetPointerMode_v2).
+    // pointer mode Р В¶Р С‘Р Р†РЎвЂРЎвЂљ Р Р† rocBLAS-РЎвЂ¦РЎРЊР Р…Р Т‘Р В»Р Вµ (Р ВµР С–Р С• Р Р†РЎвЂ№РЎРѓРЎвЂљР В°Р Р†Р В»РЎРЏР ВµРЎвЂљ cublasSetPointerMode_v2).
     let mut pointer_mode = rocblas_pointer_mode::rocblas_pointer_mode_host;
     if rocblas
         .rocblas_get_pointer_mode(handle.rocm_handle, &mut pointer_mode)
@@ -357,7 +357,7 @@ unsafe fn try_gemv_m1(
         return None;
     }
 
-    // Тот же stream, что использовал бы rocBLAS.
+    // Р СћР С•РЎвЂљ Р В¶Р Вµ stream, РЎвЂЎРЎвЂљР С• Р С‘РЎРѓР С—Р С•Р В»РЎРЉР В·Р С•Р Р†Р В°Р В» Р В±РЎвЂ№ rocBLAS.
     let mut stream = hipStream_t(ptr::null_mut());
     if rocblas
         .rocblas_get_stream(handle.rocm_handle, &mut stream)
@@ -366,7 +366,7 @@ unsafe fn try_gemv_m1(
         return None;
     }
 
-    // Для COMPUTE_32F alpha/beta — это float (не зависит от типа A/B).
+    // Р вЂќР В»РЎРЏ COMPUTE_32F alpha/beta РІР‚вЂќ РЎРЊРЎвЂљР С• float (Р Р…Р Вµ Р В·Р В°Р Р†Р С‘РЎРѓР С‘РЎвЂљ Р С•РЎвЂљ РЎвЂљР С‘Р С—Р В° A/B).
     let alpha = *(alpha as *const f32);
     let beta = if beta.is_null() {
         0.0
@@ -414,6 +414,34 @@ pub(crate) unsafe fn gemm_ex(
         ldc, compute_type,
     ) {
         return status;
+    }
+    // The rocBLAS kernels launched below are invisible to ZLUDA's capture
+    // recorder, which only sees launches made through the CUDA driver API.
+    // While a graph capture is active, record this GEMM so the graph replay can
+    // re-issue it. See zluda/src/impl/graph.rs.
+    #[cfg(windows)]
+    if crate::graph_hook::capture_active() {
+        crate::graph_hook::record_gemm_ex(
+            handle.rocm_handle.0 as usize,
+            transa.0 as i32,
+            transb.0 as i32,
+            m,
+            n,
+            k,
+            alpha,
+            a,
+            a_type.0 as i32,
+            lda,
+            b,
+            b_type.0 as i32,
+            ldb,
+            beta,
+            c,
+            c_type.0 as i32,
+            ldc,
+            compute_type.0 as i32,
+            algo.0 as i32,
+        );
     }
     rocblas()?.rocblas_gemm_ex(
         handle.rocm_handle,
@@ -1285,4 +1313,5 @@ unsafe fn getrf_batched_impl_f64(
     cusolver64_11::cusolverDnDestroy(sh);
     status
 }
+
 

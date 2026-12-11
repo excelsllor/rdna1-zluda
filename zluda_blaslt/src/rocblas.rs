@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+﻿use std::collections::HashMap;
 use std::ffi::c_void;
 use std::sync::{Mutex, OnceLock};
 
@@ -217,6 +217,15 @@ pub(crate) unsafe fn gemm(
     if (rocm.set_stream)(handle, stream) != 0 {
         return Err(());
     }
+    // cuBLASLt GEMMs land here and launch rocBLAS kernels straight through
+    // HIP, which ZLUDA's capture recorder cannot see. Record the call while a
+    // capture is active so the graph replay can re-issue it.
+    if crate::graph_hook::capture_active() {
+        crate::graph_hook::record_gemm(
+            trans_a, trans_b, m, n, k, alpha, a, a_type, lda, b, b_type, ldb, beta, c, c_type, ldc,
+            d, d_type, ldd, compute_type,
+        );
+    }
     let status = (rocm.gemm_ex)(
         handle, trans_a, trans_b, m, n, k, alpha, a, a_type, lda, b, b_type, ldb, beta, c, c_type,
         ldc, d, d_type, ldd, compute_type, 0, 0, 0,
@@ -279,3 +288,4 @@ pub(crate) unsafe fn add_bias(
         stream,
     )
 }
+

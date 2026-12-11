@@ -1,6 +1,8 @@
-use crate::r#impl::{
+﻿use crate::r#impl::{
     context,
     driver::{self},
+    graph,
+    stream,
 };
 use cuda_types::cuda::{CUerror, CUresult, CUresultConsts};
 use hip_runtime_sys::*;
@@ -32,6 +34,17 @@ unsafe fn fill_with_zero_and_register(
     let drop_guard = DropGuard(|| {
         unsafe { hipFree(dptr.0) }.ok();
     });
+    if stream::capture_in_progress() {
+        // CUDA allows cudaMalloc during stream capture, but the allocation
+        // content is undefined; issuing hipMemsetD8Async/hipStreamSynchronize
+        // on the allocation stream while another stream is being captured is an
+        // implicit-capture violation and the vendor runtime corrupts the capture
+        // (access violation inside hipStreamEndCapture for autograd backward
+        // captures). Skip the zero-fill for the duration of the capture.
+        add_allocation(dptr.0, bytesize, cu_context)?;
+        mem::forget(drop_guard);
+        return Ok(());
+    }
     let mut capturing_status = mem::zeroed();
     hipStreamIsCapturing(hipStream_t(ptr::null_mut()), &mut capturing_status)?;
     if capturing_status == hipStreamCaptureStatus::hipStreamCaptureStatusNone {
@@ -113,6 +126,7 @@ pub(crate) fn set_d8_async(
     n: usize,
     stream: hipStream_t,
 ) -> hipError_t {
+    graph::record_memset(dst, 1, value as u32, n, stream);
     unsafe { hipMemsetD8Async(dst, value, n, stream) }
 }
 
@@ -130,6 +144,7 @@ pub(crate) fn set_d16_async(
     n: usize,
     stream: hipStream_t,
 ) -> hipError_t {
+    graph::record_memset(dst, 2, value as u32, n, stream);
     unsafe { hipMemsetD16Async(dst, value, n, stream) }
 }
 
@@ -143,6 +158,7 @@ pub(crate) fn set_d32_async(
     n: usize,
     stream: hipStream_t,
 ) -> hipError_t {
+    graph::record_memset(dst, 4, value, n, stream);
     unsafe { hipMemsetD32Async(dst, value as _, n, stream) }
 }
 
@@ -387,6 +403,13 @@ pub(crate) unsafe fn copy_hto_d_async_v2(
     byte_count: usize,
     stream: hipStream_t,
 ) -> hipError_t {
+    graph::record_memcpy(
+        dst_device.0,
+        src_host,
+        byte_count,
+        hipMemcpyKind::hipMemcpyHostToDevice,
+        stream,
+    );
     hipMemcpyHtoDAsync(dst_device, src_host.cast_mut(), byte_count, stream)
 }
 
@@ -396,6 +419,13 @@ pub(crate) unsafe fn copy_dto_h_async_v2(
     byte_count: usize,
     stream: hipStream_t,
 ) -> hipError_t {
+    graph::record_memcpy(
+        dst_host,
+        src_device.0,
+        byte_count,
+        hipMemcpyKind::hipMemcpyDeviceToHost,
+        stream,
+    );
     hipMemcpyDtoHAsync(dst_host, src_device, byte_count, stream)
 }
 
@@ -405,6 +435,13 @@ pub(crate) unsafe fn copy_dto_d_async_v2(
     byte_count: usize,
     stream: hipStream_t,
 ) -> hipError_t {
+    graph::record_memcpy(
+        dst_device.0,
+        src_device.0,
+        byte_count,
+        hipMemcpyKind::hipMemcpyDeviceToDevice,
+        stream,
+    );
     hipMemcpyDtoDAsync(dst_device, src_device, byte_count, stream)
 }
 
@@ -414,6 +451,13 @@ pub(crate) unsafe fn copy_async(
     byte_count: usize,
     stream: hipStream_t,
 ) -> hipError_t {
+    graph::record_memcpy(
+        dst.0,
+        src.0,
+        byte_count,
+        hipMemcpyKind::hipMemcpyDefault,
+        stream,
+    );
     hipMemcpyAsync(
         dst.0,
         src.0,
@@ -594,3 +638,4 @@ pub(crate) unsafe fn alloc_host_v2(
 ) -> hipError_t {
     hipHostMalloc(pp, bytesize, 0)
 }
+
