@@ -44,8 +44,8 @@ template and no chat formatting is applied by any engine.
 |---|---:|---:|---:|---:|---:|---:|---|
 | **llama.cpp Vulkan** (LM Studio 2.86.0) | 4096 | 4.3–6.6 | **250.5** (n=4) | **20.1** (n=4) | **14.3** (−29 %) | — | reproducible to ±1 % in two clean windows |
 | **llama.cpp HIP** (our fork) | 4096 | 5.1–14.2 | 69–217 (n=7) **not reproducible** | 20.0 best / 15.6–17.2 in clean windows (n=7) | 9.8–11.0 (−45 %) | — | decode ties Vulkan at best; prefill unusable as a number |
-| **llama.cpp Vulkan** | 32768 | 8.6 | 190.7 | 14.5 | — | 1.39 | single run, **contaminated** (see §5) |
-| **llama.cpp HIP** | 32768 | — | — | — | — | — | **not measured** (time ran out) |
+| **llama.cpp Vulkan** | 32768 | 4.5–6.2 | 253 (517 tok) | **19.9** (n=7) | **17.1** (n=1) | **1.01** | q4_0 KV **verified applied** (§4.5); supersedes the contaminated 14.5 of 2026-12-10 (§4.3) |
+| **llama.cpp HIP** | 32768 | 5.2–6.2 | 197 (517 tok) | **20.5** (n=5, ncmoe 30) | **16.1** (n=1) | **1.05** | q4_0 KV verified applied; ncmoe 28 gives 21.5 (n=1); like-for-like 4k is 21.4 |
 | **colibri** (qwen38, Vulkan) | 4096 | 48.7 | **24.2** | **14.4** | 9.4 (−35 %) | — | GPU: 40/40 dense layers on the card + 2640 experts in VRAM, 10240-expert host pool in 12.50 GiB of RAM — §10.1 |
 | **colibri** (qwen38, Vulkan) | 32768 | 43.5 | 23.5 | 13.3 | — | 1.08 | same line with `--ctx 32768`; tier shrinks to 2016 experts / 2.51 GiB, pool to 8224 / 10.00 GiB — §10.1 |
 | **PolyStrata** (RDNA1 HIP) | 4096 | 10.2 | **177.5** | **36.8** | 34.3 (−7 %) | — | 1912/10240 routed experts in VRAM (2.4 GiB), 11 CPU threads; 43.2 s on a cold page cache — §10.2 |
@@ -61,6 +61,53 @@ gap is a real backend difference, not a configuration difference.
 MTP-3 verdict: **it hurt on both llama.cpp builds** (Vulkan 20.1 → 14.3, HIP 20.0 → 9.8–11.0).
 It is not a throughput win on this card at this context; it is a loss that grows with acceptance
 being high enough to pay for the verify pass but not high enough to pay for itself.
+
+### 2.1 The 32k half (2026-12-11, session `qwen4-32k`) — measurement closed early
+
+**The 2× long-context gap does not exist.** In four interleaved pairs in two windows, and again in
+two more windows, the two builds are within 3 % of each other at 32k:
+
+| engine | ctx | tg tok/s | n | what it means |
+|---|---:|---:|---:|---|
+| llama.cpp Vulkan | 32768 | **19.9 ± 0.2** | 7 clean | 20.1 at 4k → 19.9 at 32k |
+| llama.cpp HIP (ncmoe 30) | 32768 | **20.5 ± 0.2** | 5 | 20.0–21.4 at 4k |
+| llama.cpp HIP (ncmoe 28) | 32768 | 21.5 | 1 | the deeper split is *not* slower here |
+
+Degradation `tg(4k)/tg(32k)`, like-for-like (q4_0 KV at both ends, same window):
+
+| engine | 4k | 32k, 517-token prompt | ratio | 32k, 28k-token prompt (filled) | ratio |
+|---|---:|---:|---:|---:|---:|
+| Vulkan, q4_0, fa1 | 20.11 | 19.98 | **1.01** | 18.07 | 1.11 |
+| HIP, q4_0, ncmoe 30 | 21.40 | 20.45 | **1.05** | 18.31 | 1.17 |
+
+The mechanism is in the loader: of 41 blocks only **10 own a KV cache** (32768 cells, 10 layers —
+`K (q4_0) 90 MiB + V (q4_0) 90 MiB`; the other 30 carry a fixed 63 MiB recurrent state at *any*
+context). So going 4k → 32k adds 203 MiB of cache and **no decode work at all**: decode is bound by
+the expert matvecs, not by context. Filling the window with a real 27,972-token prompt costs 10 %
+of decode, not 55 %.
+
+**Owner's 9 tok/s: not reproduced — refuted as a decode property of Vulkan at 32k.** With his stated
+configuration (`-c 32768 -ctk q4_0 -ctv q4_0`, KV type verified applied at 180+45 MiB) we measure
+19.9 tok/s, and 18.1 tok/s with the window actually filled. The variants we could vary move decode
+by 10–25 %, never 55 %: f16 KV 17.4, f16 KV + `-fa 0` 17.7, `-ncmoe 34` 17.9, `-ncmoe 40` 15.3.
+(The requested q4_0 + `-fa 0` combination is *refused* by this build: `quantized V cache requires
+flash_attn` — so an LM Studio user with FA off cannot have q4_0 KV at all, and gets f16 KV, i.e.
+17.4 here.) Neither the backend, nor the context size, nor the KV type, nor expert depth reaches 9
+tok/s on this box with a warm page cache. What remains, and was not measured: the owner's exact
+LM Studio build/offload settings and the RAM/page-cache state of his machine — our own HIP windows
+at 4k ranged 9.75–20.0 tok/s purely with page-cache state (§4.2), which is the one lever large
+enough to produce 9.
+
+What *does* degrade sharply with context is **prefill**, and only when the window is filled:
+253 tok/s for a 517-token prompt (flat from 4k to 32k) versus **70.8 tok/s for a 27,972-token
+prompt** — 3.6× — while HIP degrades 197 → 109 (1.8×), i.e. Vulkan's prefill advantage *inverts*
+on a long prompt. This is the only Vulkan quantity that heads toward single digits, and it is
+consistent with an owner experience dominated by a long-prompt wait, not by decode. It does not by
+itself reproduce 9 tok/s decode.
+
+*Measurements were closed on the machine owner's instruction at 19:24; the 32k rows are 5–7 samples
+for the two headline cells and single runs for every variant in §4.5. Treat the headline as solid
+(±1 %) and the variants as one-point indications.*
 
 **The 2026-12-11 rows change the picture and are scoped separately.** The two verdicts above hold
 *between the two llama.cpp builds* at ~20 tok/s. With the external engines added (§10), the fastest
@@ -275,7 +322,109 @@ VRAM dedicated peak 7764 MiB / **shared peak 5155 MiB**. The other agent overwro
 
 ---
 
-## 5. Where each number comes from, in one place
+### 4.5 llama.cpp at 32768, 2026-12-11 — every 32k run behind §2.1
+
+All runs: `prompt_n = 517`, `predicted_n = 128`, greedy, `-ngl 99 -fa 1`, q4_0 KV unless stated.
+`tg_3s` is the engine's steady-state line; "arr" is the SSE arrival slope after token 32. VRAM is
+the peak over that run. Background CPU is the 3 s sampler's `other_cpu_pct` maximum over the block.
+
+**KV type verification (load-only probe, no request), lock `qwen4-32k 18:35:53 12`.** With default
+verbosity this build does **not** print the KV lines; with `-lv 4` it does, and they are decisive:
+
+| run | flags | KV buffer printed | total |
+|---|---|---|---:|
+| Vulkan 4k | `-ctk q4_0 -ctv q4_0` | `Vulkan0 KV buffer size = 22.50 MiB (4096 cells, 10 layers), K (q4_0) 11.25 / V (q4_0) 11.25` + indexer `5.62 MiB K (q4_0)` | 28 MiB |
+| Vulkan 32k | `-ctk q4_0 -ctv q4_0` | `Vulkan0 KV buffer size = 180.00 MiB (32768 cells, 10 layers), K (q4_0): 90.00, V (q4_0): 90.00` + indexer `45.00 MiB K (q4_0)` | **225 MiB** |
+| Vulkan 32k | *(f16, no flags)* | `640.00 MiB … K (f16): 320.00, V (f16): 320.00` + indexer `160.00 MiB K (f16)` | **800 MiB** |
+| HIP 32k | `-ncmoe 30 -ctk q4_0 -ctv q4_0` | `ROCm0 KV buffer size = 180.00 MiB … K (q4_0): 90.00, V (q4_0): 90.00` + indexer `45.00 MiB` | **225 MiB** |
+
+So the requested KV type is applied exactly, on both backends, and the 225/800 MiB figures in the
+brief are the 180+45 and 640+160 sums. There is **no silent f16 fallback** to report. VRAM at load:
+7369 MiB (4k q4_0), 7653 (32k q4_0), 7700 (32k f16), 7121 (HIP 32k q4_0).
+Command for the probe: `llama-server … -c <ctx> -np 1 -n 8 … -lv 4 -ctk q4_0 -ctv q4_0`, killed
+after `listening on`.
+
+**Paired block `p32k-1`**, lock `qwen4-engines 18:37:51 12` (owner field is the shared constant;
+acquired atomically, held 2 min, released), bg CPU max 16.1 % mean 9.5 % (20 samples), VRAM
+dedicated peak 7573 MiB / shared 2131 MiB:
+
+| run | load s | pp tok/s | tg | tg_3s | arr | wall s | VRAM ded/shr |
+|---|---:|---:|---:|---:|---:|---:|---|
+| v32q | 6.15 | 252.24 | 20.26 | 20.40 | 20.27 | 25.6 | 7382 / 892 |
+| h32q30 | 6.19 | 187.54 | 20.27 | 20.41 | 20.32 | 27.8 | 7573 / 2131 |
+| v32q | 5.93 | 254.71 | 19.76 | 19.89 | 19.84 | 25.0 | 7402 / 892 |
+| h32q30 | 5.90 | 186.19 | 20.45 | 20.65 | 20.45 | 26.7 | 7572 / 2131 |
+
+**Paired block `p32k-2`** (reversed order), lock `qwen4-32k 18:41:34 12`, bg CPU max 11.4 % mean
+8.0 % (29 samples), VRAM 7969 / 2166 MiB:
+
+| run | load s | pp tok/s | tg | tg_3s | arr | wall s | note |
+|---|---:|---:|---:|---:|---:|---:|---|
+| h32q30 | 27.10 | 212.41 | 20.44 | 20.61 | 20.58 | 56.0 | cold page cache (27 s load) |
+| v32q | 6.01 | 254.45 | 20.27 | 20.45 | 20.30 | 25.4 | |
+| h32q30 | 5.18 | 192.44 | 20.63 | 20.84 | 20.67 | 25.8 | |
+| v32q | 5.11 | 257.50 | 19.94 | 20.22 | 19.94 | 24.0 | |
+| h32q | 5.41 | 205.08 | 21.47 | 21.60 | 21.60 | 25.2 | ncmoe 28 |
+
+**MTP-3 at 32k, block `mtp32`**, lock `qwen4-32k 18:45:59 12`, bg CPU max 29.2 % mean 10.9 %,
+VRAM 8078 / 2147 MiB:
+
+| run | load s | pp | tg | tg_3s | acceptance | wall s |
+|---|---:|---:|---:|---:|---|---:|
+| v32qm (Vulkan) | 23.68 | 238.08 | 17.11 | 18.00 | **0.37853 (67/177), mean len 2.12** | 53.4 |
+| h32q30m (HIP) | 7.94 | 202.25 | 16.05 | 16.47 | **0.37430 (67/179), mean len 2.12** | 34.0 |
+| v32q base | 5.11 | 249.28 | 19.79 | 20.04 | — | 24.5 |
+| h32q30 base | 5.17 | 197.47 | 20.58 | 20.79 | — | 26.2 |
+
+MTP-3 at 32k: Vulkan −13.5 %, HIP −22.0 % against their own base in the same window. The 4k MTP
+penalty (−29 % / −45 %) does **not** grow with context — it shrinks. Acceptance at 32k is 37.8/37.4 %
+on *both* builds, i.e. the Vulkan build's 4k advantage (63.8 %) disappears at long context.
+
+**Token identity.** Greedy output is bit-stable within one backend+KV configuration
+(Vulkan q4_0 hash `509D0840699BD773` in all 6 runs, HIP q4_0 `5D67893FDF352DF0` in all 4), but it is
+**not** the same sequence across configurations: Vulkan f16 KV starts `The RX 5700 XT is a graphics
+card built on the Navi 10 die` (`0CC0E40B8EF527D6`) where Vulkan q4_0 starts `## The hardware and the
+software stack`; HIP q4_0 starts `## The card and the lock`. MTP-3 changes it again at both 32k
+points (Vulkan `EACEFF50BE10430B`, HIP `4B04D1006EE8D848`). So "same tokens" holds only inside one
+config, and MTP still forks at token 1 — same conclusion as at 4k, now also a KV-type effect.
+
+**Context sweep, Vulkan q4_0, block `slopevk`**, lock `qwen4-32k 18:57:14 12`:
+
+| ctx | 4096 | 8192 | 16384 | 32768 | 16384 | 8192 | 4096 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| tg tok/s | 12.52* | 19.89 | 20.15 | 19.98 | 19.94 | 20.10 | 20.11 |
+
+\* first run of the block, cold page cache (19.1 s load, 19 s warm-up TTFT); the repeat at the end of
+the same block gives 20.11. **Flat from 4k to 32k** — the point of §2.1. pp for the same sweep:
+253/250/253 (*not* degrading with `-c`), which is why the *filled*-context test below was needed.
+
+**Filled context, block `long32`**, lock `qwen4-32k 19:08:21 12`, prompt = `prompt.txt` × 54 =
+**27,972 tokens** (86 % of the window), one request, no warm-up (page cache warm from the session):
+
+| engine | pp tok/s | tg | tg_3s | request s | VRAM after request |
+|---|---:|---:|---:|---:|---|
+| Vulkan v32q | **70.8** | 18.07 | 18.16 | 403.5 | 7557 / 906 |
+| HIP h32q30 | **109.03** | 18.31 | 18.38 | 264.7 | 7450 / 907 |
+
+Prefill falls 3.6× on Vulkan and 1.8× on HIP when the window is filled; decode falls ~10 %.
+
+**One-variable variants at 32k** (Vulkan unless stated, single runs):
+
+| variant | tg | VRAM ded/shr | reading |
+|---|---:|---|---|
+| q4_0 KV, fa1 (baseline) | 19.8–20.1 | 7400–7520 / ~900 | |
+| f16 KV, fa1 (`v32i`) | 17.38 / 17.42 | 7564–7620 / 1304 | KV type costs 12 % |
+| f16 KV, `-fa 0` (`v32fa0`) | 17.69 | 7526 / 2243 | no FA costs ~0 at decode |
+| q4_0 KV, `-fa 0` | **refused** | — | `quantized V cache requires flash_attn` |
+| q4_0, `-ncmoe 34` | 17.94 | 5557 / 888 | 6 more expert layers on CPU: −10 % |
+| q4_0, `-ncmoe 40` (all experts CPU) | 15.30 | 3566 / 888 | −23 %, still not 9 |
+
+Two blocks ran with a foreign CPU load (`mech32` bg max 151.6 % mean 61.7 %; `depth32` max 123.9 %
+mean 20.0 %) and their first runs read 16.50 and 15.04 tok/s, recovering to 19.20/20.12 later in the
+same block — window noise of ±20 % is possible on this shared box, and those first runs are not in
+the n=7.
+
+
 
 | cell | source |
 |---|---|
@@ -631,4 +780,103 @@ Per-block observation, as required:
   per-forward cost doubled (55 forwards in 9.7 s, against 127 forwards in 9.6 s on the clean block).
   It read pp 25.0 / tg 13.07 against the clean block's 23.5 / 13.3, i.e. the conclusion survives, but
   the clean `col32k-b2` is the row.
+
+---
+
+## 11. 2026-12-11 19:2x: the PolyStrata draft-depth sweep — **aborted before the first run, no rows**
+
+Owner of this section: `mtp-sweep`. **This section contains no measurement of mine.** The owner
+restarted DSH and ordered every block stopped; at that moment I had taken **no lock** (the file was
+absent) and launched **no engine process**, so there was nothing to kill and nothing to release —
+verified: `Get-Process strata-poly,qwen38,colibri,coli,llama-server` → 0, lock absent. I did not
+touch `EXPERIMENTS_RDNA1.md`, `vault\*`, or git.
+
+What *is* finished is the part that needs no GPU: the `--help` inventory (§11.1) and the file
+availability check (§11.2). The sweep itself (§11.3) has **zero of the ~32 planned runs**, so the
+owner's question — *does any draft depth beat plain decoding at 4k, and does a longer generation
+change it* — is **still open**. The numbers reprinted in §11.4 are inherited from §10, not
+re-measured.
+
+### 11.1 Every drafting-related flag, per `strata-poly --help`
+
+Read from the engine's own help (235 lines; the saved copy the task points at,
+`bench\qwen4_engines\poly-help.txt`, does **not** exist — the copy that does is
+`bench\qwen4_engines\logs\poly-help.txt`, and I re-ran `--help` to be current). Wording below is the
+help's, trimmed.
+
+| flag | what the help says it does | usable now? |
+|---|---|---|
+| `--mtp-window N` | "MTP draft block window size (1..`--window`; default: 8 on Qwen4 when `--window>=8`, else 4; also `STRATA_POLY_MTP_WINDOW`; 4 = legacy rollback)" | **yes** — native MTP head is in our GGUFs (the `--mtp-window 3` rows of §10 drafted, so the head loads) |
+| `--window N` | "the most tokens that go through the model at once while an answer is written: the one that is known and guesses at the ones after it … (1 = no guesses; default 8, of which the block guesses 3, and 4 for GLM 5.3 Flash)". This is the **verify block width / outer ceiling** on `--mtp-window`, not the draft depth itself | yes |
+| `--no-draft` | "do not run the block that guesses ahead" — the only way to switch drafting off entirely (see the trap below) | yes |
+| `--lookup N` | "guess what followed an earlier repeat of the last N or more tokens (default 3, 0 = never)" — the **n-gram** predictor, independent of MTP | yes |
+| `--draft-model PATH` | "external draft block (.gguf), Gemma 4 assistant (.gguf), or Qwen4 DFlash2 drafter (directory with config.json + model.safetensors, or .safetensors)" | partly — see §11.2 |
+| `--dflash2 PATH` | "alias for `--draft-model PATH` (Qwen4 DFlash2 speculative drafter)" | same |
+| `--dmtp DIR` | "opt-in Qwen4 DMTP cascade drafter directory (config.json + model.safetensors; co-loads with native MTP; also `STRATA_POLY_DMTP_DIR`; strictly opt-in)" | **no** — no such directory on this machine |
+| `--dmtp-weights FMT` | DMTP projection weight format: auto/nvfp4/q8/bf16 | only with `--dmtp` |
+| `--dmtp-full-window N` | DMTP layer-4 full-attention window cap | only with `--dmtp` |
+| `--dmtp-conf-cut F` | DMTP cumulative confidence cutoff base (default auto = 0.35, 0.65x adaptive scale) | only with `--dmtp` |
+| `--draft-head-q4` | "opt-in 4-bit (Q4_0) draft LM head copy for qwen4exp DFlash2/MTP (CUDA/HIP …; target head untouched)" | **yes** — no extra file, builds at load; untested here |
+| `--draft-screen` | "opt-in universal 2-bit shortlist + exact rescoring draft head (CUDA/HIP; DFlash2, DMTP & MTP …; full 248K vocab, target head untouched)" | **yes** — no extra file; untested here |
+| `--draft-vocab N` | the block guesses among the vocabulary's first N tokens (0 = all) | yes |
+| `--draft-vocab-file PATH` | curated draft-vocabulary ids from a file | **no** — file not present |
+| `--leviathan`, `--stochastic-mtp`, `--draw-temp F` | exact/Leviathan rejection sampling **for temperature > 0**; one-hot MTP rollback | yes, but irrelevant to a temperature-0 sweep |
+| `--batch-mtp`, `--batch-mtp-cap N` | per-answer drafting under `--batch`, and a cap on drafted slots per step | only with `--batch`; not this experiment |
+| `--tail-skip`, `--skip-weight`, `--route-top`, `--defer-rank`, `--cache-bias` | approximate-decode knobs (drop/overlap experts); not drafting, but they move answers | out of scope |
+
+**Two things the help settles that §10 left implicit**
+
+1. **The command-line trap is worse than §10 says.** On Qwen4 with the default `--window 8`,
+   `--mtp-window` defaults to **8**, so **`--lookup 0` alone is not "no draft" — it is MTP-8.**
+   The only true plain-greedy control is `--no-draft --lookup 0`. Any sweep that labels
+   "`--lookup 0` baseline" without `--no-draft` is measuring MTP-8 and calling it a baseline.
+2. **`--window` and `--mtp-window` are not the same knob**, and the help is self-contradictory about
+   it: `--window 8` is documented as "of which the block guesses 3", yet `--mtp-window` defaults to
+   8 under the same `--window 8`. Which one actually caps draft depth has to be read off the run's
+   own draft statistics, not assumed.
+
+### 11.2 What the model files allow
+
+`F:\models_llm\qwen4\Qwen4-35B-A3B\` holds three files: the two Q2_K_XL shards we already benchmark,
+and — **not previously noted in §10** — `mtp-Qwen4-35B-A3B-Q8_0.gguf` (2.01 GB), i.e. a **standalone
+Q8_0 copy of the MTP block**. So `--draft-model` has a real `.gguf` target on this machine, in
+addition to the native head in the shards: a Q8 drafter head (higher-precision drafts, separate load)
+is testable without downloading anything. There are **no** `.safetensors`/`config.json` drafter
+directories anywhere under `D:\Ai_Progs\polystrata`, so `--dflash2` and `--dmtp` are both out.
+
+### 11.3 The sweep that was prepared, and did not run
+
+Planned, all with `--lookup 0` except where stated; each configuration twice, fresh profile copy per
+run, one-shot `--tokens @prompt_ids.txt --max-new N`:
+
+```bat
+:: control — the only true plain decode
+--no-draft --lookup 0
+:: the "lookup 0 baseline" as the task words it (this is MTP default 8, per §11.1)
+--lookup 0
+:: the sweep
+--mtp-window 1 --lookup 0     --mtp-window 2 --lookup 0     --mtp-window 3 --lookup 0
+--mtp-window 4 --lookup 0     --mtp-window 6 --lookup 0     --mtp-window 8 --lookup 0
+```
+
+at 4096 (8 configs × 2), then the best 2–3 depths plus `--no-draft` at 32768 (2 each), then the best
+config at `--max-new 256` at both contexts against its `--no-draft` control. Harness: `run-poly2.ps1`
+already has `base`, `mtp3`, `mtpdefault` (window 8) and passes unknown variants through as raw args;
+depths 1/2/4/6 need a one-line addition to its `switch` (or a variant name carrying the flag pair).
+Acceptance was to be read from the run's own draft line — §10's `44/56` and `62/62` prove the engine
+prints accepted/attempted, and that number is the one a speedup has to be explained with.
+
+### 11.4 Inherited context (from §10 — **not** re-measured here)
+
+| ctx | variant | pp tok/s | tg tok/s | accepted/attempted |
+|---:|---|---:|---:|---|
+| 4096 | `--no-draft --lookup 0` | 177.5 | **36.84** | — |
+| 4096 | `--mtp-window 3 --lookup 0` | 157.4 | 34.32 (−7 %) | 44/56 (78.6 %) |
+| 32768 | `--no-draft --lookup 0` | 208.3 | **37.77** | — |
+| 32768 | `--mtp-window 3 --lookup 0` | 190.6 | **46.36 (+23 %)** | 62/62 (100 %) |
+
+**Status: no conclusion is drawn from this section.** The sign of the MTP effect at 4k, whether some
+depth beats no-draft there, the 256-token behaviour, and the drafted-vs-plain token identity check
+(§10 says the ids part at token 2, but that is a single pair of runs) all remain open. Rerun §11.3
+when the card is free; the flag inventory above is what the rerun should be built on.
 
