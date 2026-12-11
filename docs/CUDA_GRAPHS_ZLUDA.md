@@ -336,3 +336,45 @@ eager): `mm` fp16/fp32/bf16, `addmm`, `bmm` fp16/fp32, `baddbmm`, `mv` - all
 Expected effect on the real model: with all 10,293 nodes in the plan the CPU
 side of a replay is ~1.3 us/node (~13-15 ms) plus GPU time, instead of the
 vendor's ~1 s.
+## 2026-12-11 (3): library-kernel slack, cached replay entry points, GPU/CPU probe
+
+A real training model with 10 293 kernel nodes exposed two problems that the
+synthetic benchmarks did not show.
+
+**1. Vendor graphs legitimately contain kernels that the plan does not have.**
+The plan records every launch that goes through the CUDA driver API and every
+rocBLAS/hipBLASLt call as one `Library` command. A library call can launch more
+than one HIP kernel (split-K GEMMs, epilogue kernels), so the vendor graph then
+has *more* kernel nodes than the plan has `Kernel` + `Library` commands. The old
+check required exact equality and therefore rejected the whole graph (10 293
+vendor kernels vs 10 281 recorded commands), falling back to the vendor
+`hipGraphLaunch` path. `capture_matches_graph` now requires
+`vendor_kernels >= recorded_kernels` (plus exact memcpy/memset counts) and prints
+how many extra kernel nodes belong to library calls; those kernels are replayed
+by re-issuing the library call itself. Everything that goes through the CUDA API
+is still recorded, so the vendor graph can never contain *fewer* kernel nodes
+than the plan. `ZLUDA_GRAPH_STRICT=1` restores the exact equality check for
+diagnostics.
+
+**2. The replay entry point of the shims was resolved per command.** A
+`GetModuleHandleA`/`GetProcAddress` pair costs several microseconds under the
+loader lock and dominated plans with thousands of library calls. Both shim entry
+points are now resolved once per DLL and cached in a `OnceLock`
+(`cached_library_replay`). Measured on `gemm400` (400 × 96³ fp16 `torch.mm`):
+
+| case | eager wall | replay wall (before) | replay wall (after) |
+|---|---|---|---|
+| 400 GEMMs | 3.7 ms | 10.7 ms (2.6x slower) | **1.9 ms (2.0x faster)** |
+| 800 elementwise kernels | 2.3 ms | 0.5 ms | **0.7 ms** |
+
+`bench/graph_lib_entries.py` still reports 8/8 `maxdiff 0.0`; GDN-2: mode 0
+`wall eager 2.312 ms -> replay 2.010 ms (1.15x)`, mode 1
+`2.410 -> 1.714 ms (1.41x)`.
+
+**3. `ZLUDA_GRAPH_SYNC=1` probe.** For diagnosing "the graph is slower than
+eager" reports it now waits for the replay stream inside `cuGraphLaunch` and
+prints `[graph] replay gpu (synced) … ms, total … ms` next to the existing CPU
+total. GDN-2 numbers with the probe: CPU 0.06 ms, GPU 1.9 ms per replay — i.e.
+the plan itself is not the bottleneck; the remaining step time is outside the
+replay (Python/autograd/framework overhead). Do not leave the probe enabled: it
+serializes host and device.

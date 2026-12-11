@@ -216,6 +216,17 @@ unsafe fn resolve_library_replay(target: LibraryTarget) -> Option<LibraryReplayF
     None
 }
 
+/// Resolve the replay entry point once per shim: a `GetProcAddress` per command
+/// costs several microseconds and would dominate large plans (thousands of
+/// library calls).
+fn cached_library_replay(target: LibraryTarget) -> Option<LibraryReplayFn> {
+    static BLAS: OnceLock<Option<LibraryReplayFn>> = OnceLock::new();
+    static BLASLT: OnceLock<Option<LibraryReplayFn>> = OnceLock::new();
+    match target {
+        LibraryTarget::Blas => *BLAS.get_or_init(|| unsafe { resolve_library_replay(target) }),
+        LibraryTarget::BlasLt => *BLASLT.get_or_init(|| unsafe { resolve_library_replay(target) }),
+    }
+}
 /// Plans captured on a `hipGraph_t`, keyed by the graph handle.
 fn graph_plans() -> &'static Mutex<HashMap<usize, Arc<Plan>>> {
     static GRAPH_PLANS: OnceLock<Mutex<HashMap<usize, Arc<Plan>>>> = OnceLock::new();
@@ -395,7 +406,36 @@ unsafe fn capture_matches_graph(graph: hipGraph_t, commands: &[Command]) -> bool
             "[graph] vendor nodes: kernel {kernels}, memcpy {copies}, memset {sets}; recorded: kernel {recorded_kernels}, memcpy {recorded_copies}, memset {recorded_sets}"
         );
     }
-    kernels == recorded_kernels && copies == recorded_copies && sets == recorded_sets
+    // Kernels launched inside a library call are replayed by that call, so the
+    // vendor graph may legitimately contain more kernel nodes than our plan
+    // (split-K GEMMs, epilogue kernels, ...). Everything that goes through the
+    // CUDA API is recorded, so the vendor graph can never have fewer kernel
+    // nodes than we recorded.
+    let extra_kernels = kernels.saturating_sub(recorded_kernels);
+    if extra_kernels != 0 && debug_enabled() {
+        eprintln!(
+            "[graph] {extra_kernels} vendor kernel node(s) belong to library calls and are replayed by them"
+        );
+    }
+    let kernels_ok = if strict_graph_counts() {
+        kernels == recorded_kernels
+    } else {
+        kernels >= recorded_kernels
+    };
+    kernels_ok && copies == recorded_copies && sets == recorded_sets
+}
+
+/// `ZLUDA_GRAPH_STRICT=1` restores the exact node-count check (diagnostics).
+fn strict_graph_counts() -> bool {
+    static STRICT: OnceLock<bool> = OnceLock::new();
+    *STRICT.get_or_init(|| std::env::var_os("ZLUDA_GRAPH_STRICT").is_some())
+}
+/// `ZLUDA_GRAPH_SYNC=1` waits for the replay stream inside `cuGraphLaunch`
+/// and prints the GPU time of the plan. Diagnostics only: it serializes the
+/// host with the device, so it must not be used for measurements of real work.
+fn sync_enabled() -> bool {
+    static SYNC: OnceLock<bool> = OnceLock::new();
+    *SYNC.get_or_init(|| std::env::var_os("ZLUDA_GRAPH_SYNC").is_some())
 }
 
 /// Mark the capture on `stream` as not replayable; the graph then goes through
@@ -691,7 +731,7 @@ unsafe fn replay(plan: &Plan, stream: hipStream_t) -> hipError_t {
                         payload.len()
                     );
                 }
-                match resolve_library_replay(*target) {
+                match cached_library_replay(*target) {
                     Some(callback) => {
                         // The payload layout is private to the shim that
                         // recorded it; it re-issues the same rocBLAS call on
@@ -749,9 +789,15 @@ unsafe fn replay(plan: &Plan, stream: hipStream_t) -> hipError_t {
             hipEventDestroy(end);
         }
     }
-    if slow_trace {
-        let total = replay_start.elapsed().as_secs_f64() * 1e3;
-        eprintln!("[graph] replay cpu total {total:.3} ms");
+    if slow_trace || sync_enabled() {
+        let cpu_ms = replay_start.elapsed().as_secs_f64() * 1e3;
+        eprintln!("[graph] replay cpu total {cpu_ms:.3} ms");
+        if sync_enabled() {
+            let sync_start = std::time::Instant::now();
+            let _ = hipStreamSynchronize(stream);
+            let gpu_ms = sync_start.elapsed().as_secs_f64() * 1e3;
+            eprintln!("[graph] replay gpu (synced) {gpu_ms:.3} ms, total {:.3} ms", cpu_ms + gpu_ms);
+        }
     }
     Ok(())
 }
@@ -887,18 +933,3 @@ pub(crate) unsafe fn instantiate(
     }
     result
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
