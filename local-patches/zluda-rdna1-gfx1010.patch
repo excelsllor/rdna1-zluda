@@ -2268,10 +2268,10 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..3231997a0977f57255ea363cea4ec98b34b00801
+index 0000000000000000000000000000000000000000..6bc7214a1e2002f265ad8ac00ddecfb6502af1ee
 --- /dev/null
 +++ b/ROADMAP.md
-@@ -0,0 +1,797 @@
+@@ -0,0 +1,803 @@
 +# Roadmap — ZLUDA on gfx1010 (Radeon RX 5700 XT)
 +
 +Status: ZLUDA v7-preview.21 builds and runs on gfx1010 with a unified ROCm 10.1
@@ -3068,8 +3068,13 @@ index 0000000000000000000000000000000000000000..3231997a0977f57255ea363cea4ec98b
 +  ����������� GEMV-���� M=1. �� ����� �� 10 293 ����� ���� ������ ��
 +  ����������� (`capture_matches_graph`), vendor fallback ~100 ���/���� ������ ��
 +  ����������. `bench/graph_lib_entries.py`: 8/8 ���� matmul, `maxdiff 0.0`; GDN-2 wall
-+  1.29x/1.40x.
-\ No newline at end of file
++  1.29x/1.40x.- 2026-12-11 (3): CUDA graphs — `capture_matches_graph` принимает графы, где
++  библиотечный вызов запустил больше одного ядра (`vendor_kernels >=
++  recorded_kernels`, строгий режим `ZLUDA_GRAPH_STRICT=1`); replay-точка шима
++  кэшируется (`GetProcAddress` один раз на DLL) — 400 GEMM 96³ fp16: replay
++  10.7 → 1.9 мс (eager 3.7 мс); добавлена проба `ZLUDA_GRAPH_SYNC=1`, печатающая
++  GPU-время плана. Реальная модель (10 293 узла, 5566 библиотечных вызовов)
++  теперь остаётся на своём плане вместо vendor fallback.
 diff --git a/bench/apply_rematrix_to_engine_comparison.py b/bench/apply_rematrix_to_engine_comparison.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..5e8c9d980cb0d6e7ddc8661f456ea6a32f839712
@@ -34824,10 +34829,10 @@ index 0000000000000000000000000000000000000000..82c3b4d2e1117e04f122c378af7c46ff
 +   артефактах 29.11 + двух лёгких проверках (torch-import/is_pinned, CPU pre-commit).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..d1af11af129ef1e2ecd4e58aa3d5bb1fe94bbf8d
+index 0000000000000000000000000000000000000000..291c0b37d2723e989c7a25338692e3ded8de5c92
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,407 @@
+@@ -0,0 +1,425 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -35235,7 +35240,24 @@ index 0000000000000000000000000000000000000000..d1af11af129ef1e2ecd4e58aa3d5bb1f
 +
 +��������� ������ �� �������� ������: ~1.3 ���/���� CPU (~13�15 ��) ����
 +GPU-����� ������ ~1 � � vendor-����.
-\ No newline at end of file
++## 2026-12-11 (3): графы — slack по ядрам библиотек, кэш replay-точек, GPU/CPU проба
++
++На реальной модели (10 293 узла-ядра) вскрылись две вещи. Во-первых, вызов
++rocBLAS/hipBLASLt может запускать больше одного HIP-ядра (split-K, epilogue),
++поэтому в vendor-графе ядер бывает больше, чем команд в плане (10 293 против
++10 281), и старый строгий тест на равенство сбрасывал такой граф на vendor
++`hipGraphLaunch`. Теперь `capture_matches_graph` требует
++`vendor_kernels >= recorded_kernels` при точном совпадении memcpy/memset:
++лишние ядра принадлежат библиотечным вызовам и воспроизводятся самим вызовом;
++`ZLUDA_GRAPH_STRICT=1` возвращает строгую проверку для диагностики.
++Во-вторых, replay-точка шима резолвилась на каждую команду
++(`GetProcAddress` под loader lock), что на планах с тысячами библиотечных
++вызовов съедало время; теперь она кэшируется в `OnceLock`. Замер на 400 GEMM
++96³ fp16: replay 10.7 → **1.9 мс** (eager 3.7 мс, т.е. 2x быстрее eager).
++Добавлена диагностика `ZLUDA_GRAPH_SYNC=1` — печатает GPU-время replay
++(`[graph] replay gpu (synced) … ms`), чтобы отделять время плана от времени
++Python/autograd. GDN-2: mode 0 — 1.15x, mode 1 — 1.41x end-to-end, численно
++точно.
 diff --git a/docs/CROSS_BACKEND_COMPARISON.md b/docs/CROSS_BACKEND_COMPARISON.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a7530564f
@@ -35372,10 +35394,10 @@ index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a
 \ No newline at end of file
 diff --git a/docs/CUDA_GRAPHS_ZLUDA.md b/docs/CUDA_GRAPHS_ZLUDA.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..acbde9f201e09e5f4ac309263f397681726b423b
+index 0000000000000000000000000000000000000000..e22b17cc7242ac9b636698da40575fc937772a09
 --- /dev/null
 +++ b/docs/CUDA_GRAPHS_ZLUDA.md
-@@ -0,0 +1,338 @@
+@@ -0,0 +1,380 @@
 +# CUDA graphs under ZLUDA on gfx1010
 +
 +Status 2026-11-25: **working for PyTorch torch.cuda.CUDAGraph** after adding
@@ -35714,7 +35736,48 @@ index 0000000000000000000000000000000000000000..acbde9f201e09e5f4ac309263f397681
 +Expected effect on the real model: with all 10,293 nodes in the plan the CPU
 +side of a replay is ~1.3 us/node (~13-15 ms) plus GPU time, instead of the
 +vendor's ~1 s.
-\ No newline at end of file
++## 2026-12-11 (3): library-kernel slack, cached replay entry points, GPU/CPU probe
++
++A real training model with 10 293 kernel nodes exposed two problems that the
++synthetic benchmarks did not show.
++
++**1. Vendor graphs legitimately contain kernels that the plan does not have.**
++The plan records every launch that goes through the CUDA driver API and every
++rocBLAS/hipBLASLt call as one `Library` command. A library call can launch more
++than one HIP kernel (split-K GEMMs, epilogue kernels), so the vendor graph then
++has *more* kernel nodes than the plan has `Kernel` + `Library` commands. The old
++check required exact equality and therefore rejected the whole graph (10 293
++vendor kernels vs 10 281 recorded commands), falling back to the vendor
++`hipGraphLaunch` path. `capture_matches_graph` now requires
++`vendor_kernels >= recorded_kernels` (plus exact memcpy/memset counts) and prints
++how many extra kernel nodes belong to library calls; those kernels are replayed
++by re-issuing the library call itself. Everything that goes through the CUDA API
++is still recorded, so the vendor graph can never contain *fewer* kernel nodes
++than the plan. `ZLUDA_GRAPH_STRICT=1` restores the exact equality check for
++diagnostics.
++
++**2. The replay entry point of the shims was resolved per command.** A
++`GetModuleHandleA`/`GetProcAddress` pair costs several microseconds under the
++loader lock and dominated plans with thousands of library calls. Both shim entry
++points are now resolved once per DLL and cached in a `OnceLock`
++(`cached_library_replay`). Measured on `gemm400` (400 × 96³ fp16 `torch.mm`):
++
++| case | eager wall | replay wall (before) | replay wall (after) |
++|---|---|---|---|
++| 400 GEMMs | 3.7 ms | 10.7 ms (2.6x slower) | **1.9 ms (2.0x faster)** |
++| 800 elementwise kernels | 2.3 ms | 0.5 ms | **0.7 ms** |
++
++`bench/graph_lib_entries.py` still reports 8/8 `maxdiff 0.0`; GDN-2: mode 0
++`wall eager 2.312 ms -> replay 2.010 ms (1.15x)`, mode 1
++`2.410 -> 1.714 ms (1.41x)`.
++
++**3. `ZLUDA_GRAPH_SYNC=1` probe.** For diagnosing "the graph is slower than
++eager" reports it now waits for the replay stream inside `cuGraphLaunch` and
++prints `[graph] replay gpu (synced) … ms, total … ms` next to the existing CPU
++total. GDN-2 numbers with the probe: CPU 0.06 ms, GPU 1.9 ms per replay — i.e.
++the plan itself is not the bottleneck; the remaining step time is outside the
++replay (Python/autograd/framework overhead). Do not leave the probe enabled: it
++serializes host and device.
 diff --git a/docs/ENGINE_COMPARISON_REMATRIX.md b/docs/ENGINE_COMPARISON_REMATRIX.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..aa6786a7e4c5d83d96eae7036b392920e4ad7204
@@ -59022,10 +59085,10 @@ index b4761e12a5f2ee1da5e74c5606287345cad77277..0ce4bf9181b8d9649e230ed822866c1b
 +
 +
 diff --git a/zluda/src/impl/graph.rs b/zluda/src/impl/graph.rs
-index 9776c16a5a7f4d36f3253f0bc512f00dd927117c..f7b7581d1c0c6f1f395860183829bd96a0a65018 100644
+index 9776c16a5a7f4d36f3253f0bc512f00dd927117c..31a14183be899b1aafaaaced7552566c024dcfb9 100644
 --- a/zluda/src/impl/graph.rs
 +++ b/zluda/src/impl/graph.rs
-@@ -1,20 +1,777 @@
+@@ -1,20 +1,823 @@
 -use cuda_types::cuda::{CUerror, CUgraphExecUpdateResult, CUresult, CUresultConsts};
 +﻿use cuda_types::cuda::{CUerror, CUgraphExecUpdateResult, CUresult, CUresultConsts};
 +use dark_api::FunctionArgInfo;
@@ -59245,6 +59308,17 @@ index 9776c16a5a7f4d36f3253f0bc512f00dd927117c..f7b7581d1c0c6f1f395860183829bd96
 +    None
 +}
 +
++/// Resolve the replay entry point once per shim: a `GetProcAddress` per command
++/// costs several microseconds and would dominate large plans (thousands of
++/// library calls).
++fn cached_library_replay(target: LibraryTarget) -> Option<LibraryReplayFn> {
++    static BLAS: OnceLock<Option<LibraryReplayFn>> = OnceLock::new();
++    static BLASLT: OnceLock<Option<LibraryReplayFn>> = OnceLock::new();
++    match target {
++        LibraryTarget::Blas => *BLAS.get_or_init(|| unsafe { resolve_library_replay(target) }),
++        LibraryTarget::BlasLt => *BLASLT.get_or_init(|| unsafe { resolve_library_replay(target) }),
++    }
++}
 +/// Plans captured on a `hipGraph_t`, keyed by the graph handle.
 +fn graph_plans() -> &'static Mutex<HashMap<usize, Arc<Plan>>> {
 +    static GRAPH_PLANS: OnceLock<Mutex<HashMap<usize, Arc<Plan>>>> = OnceLock::new();
@@ -59424,7 +59498,36 @@ index 9776c16a5a7f4d36f3253f0bc512f00dd927117c..f7b7581d1c0c6f1f395860183829bd96
 +            "[graph] vendor nodes: kernel {kernels}, memcpy {copies}, memset {sets}; recorded: kernel {recorded_kernels}, memcpy {recorded_copies}, memset {recorded_sets}"
 +        );
 +    }
-+    kernels == recorded_kernels && copies == recorded_copies && sets == recorded_sets
++    // Kernels launched inside a library call are replayed by that call, so the
++    // vendor graph may legitimately contain more kernel nodes than our plan
++    // (split-K GEMMs, epilogue kernels, ...). Everything that goes through the
++    // CUDA API is recorded, so the vendor graph can never have fewer kernel
++    // nodes than we recorded.
++    let extra_kernels = kernels.saturating_sub(recorded_kernels);
++    if extra_kernels != 0 && debug_enabled() {
++        eprintln!(
++            "[graph] {extra_kernels} vendor kernel node(s) belong to library calls and are replayed by them"
++        );
++    }
++    let kernels_ok = if strict_graph_counts() {
++        kernels == recorded_kernels
++    } else {
++        kernels >= recorded_kernels
++    };
++    kernels_ok && copies == recorded_copies && sets == recorded_sets
++}
++
++/// `ZLUDA_GRAPH_STRICT=1` restores the exact node-count check (diagnostics).
++fn strict_graph_counts() -> bool {
++    static STRICT: OnceLock<bool> = OnceLock::new();
++    *STRICT.get_or_init(|| std::env::var_os("ZLUDA_GRAPH_STRICT").is_some())
++}
++/// `ZLUDA_GRAPH_SYNC=1` waits for the replay stream inside `cuGraphLaunch`
++/// and prints the GPU time of the plan. Diagnostics only: it serializes the
++/// host with the device, so it must not be used for measurements of real work.
++fn sync_enabled() -> bool {
++    static SYNC: OnceLock<bool> = OnceLock::new();
++    *SYNC.get_or_init(|| std::env::var_os("ZLUDA_GRAPH_SYNC").is_some())
 +}
 +
 +/// Mark the capture on `stream` as not replayable; the graph then goes through
@@ -59720,7 +59823,7 @@ index 9776c16a5a7f4d36f3253f0bc512f00dd927117c..f7b7581d1c0c6f1f395860183829bd96
 +                        payload.len()
 +                    );
 +                }
-+                match resolve_library_replay(*target) {
++                match cached_library_replay(*target) {
 +                    Some(callback) => {
 +                        // The payload layout is private to the shim that
 +                        // recorded it; it re-issues the same rocBLAS call on
@@ -59778,9 +59881,15 @@ index 9776c16a5a7f4d36f3253f0bc512f00dd927117c..f7b7581d1c0c6f1f395860183829bd96
 +            hipEventDestroy(end);
 +        }
 +    }
-+    if slow_trace {
-+        let total = replay_start.elapsed().as_secs_f64() * 1e3;
-+        eprintln!("[graph] replay cpu total {total:.3} ms");
++    if slow_trace || sync_enabled() {
++        let cpu_ms = replay_start.elapsed().as_secs_f64() * 1e3;
++        eprintln!("[graph] replay cpu total {cpu_ms:.3} ms");
++        if sync_enabled() {
++            let sync_start = std::time::Instant::now();
++            let _ = hipStreamSynchronize(stream);
++            let gpu_ms = sync_start.elapsed().as_secs_f64() * 1e3;
++            eprintln!("[graph] replay gpu (synced) {gpu_ms:.3} ms, total {:.3} ms", cpu_ms + gpu_ms);
++        }
 +    }
 +    Ok(())
 +}
@@ -59805,7 +59914,7 @@ index 9776c16a5a7f4d36f3253f0bc512f00dd927117c..f7b7581d1c0c6f1f395860183829bd96
      let mut h_error_node: hipGraphNode_t = unsafe { std::mem::zeroed() };
      let mut update_result: hipGraphExecUpdateResult = hipGraphExecUpdateResult(0);
      unsafe { hipGraphExecUpdate(h_graph_exec, h_graph, &mut h_error_node, &mut update_result) }?;
-@@ -68,14 +825,80 @@ pub(crate) unsafe fn get_nodes(
+@@ -68,14 +871,65 @@ pub(crate) unsafe fn get_nodes(
      hipGraphGetNodes(graph, nodes, num_nodes)
  }
  
@@ -59872,21 +59981,6 @@ index 9776c16a5a7f4d36f3253f0bc512f00dd927117c..f7b7581d1c0c6f1f395860183829bd96
 +    }
 +    result
 +}
-+
-+
-+
-+
-+
-+
-+
-+
-+
-+
-+
-+
-+
-+
-+
 diff --git a/zluda/src/impl/library.rs b/zluda/src/impl/library.rs
 index 98be33e67d006e7b248e7dd3c03c7428feba1c29..607e5047aa49f780eb43a44ed27ab7eab96a42f6 100644
 --- a/zluda/src/impl/library.rs
