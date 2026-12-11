@@ -358,3 +358,29 @@ fwd+bwd OK (расхождение с эталоном 1.2e-04 / 5.0e-03 / 9.8e-
   (relu/clamp/where fp16). Батарея блокеров 13/13, включая torch.compile mm+relu.
 - **Диагностика.** `ZLUDA_GRAPH_DEBUG=1` (типы узлов/план), `ZLUDA_GRAPH_STATS=1|2` (план и CPU-времена),
   `ZLUDA_DUMP_DIR` (IR/asm модулей).
+
+## 2026-12-11 (2): compute capability 8.5 → 8.6, Triton `sm_85` / `llvm.nvvm.shfl.sync` abort
+
+**Симптом.** Любое Triton-ядро с warp-редукцией (`tl.sum`, `tl.max`, softmax, `tl.cumsum`) роняло процесс:
+`LLVM ERROR: Cannot select: intrinsic %llvm.nvvm.shfl.sync.bfly.i32` (или `...up.i32`), exit code
+`-2147483645 (0x80000003)`. Затрагивало fla GDN-2, fused-LN/softmax и torch.compile (Inductor генерирует
+Triton-ядра), причём даже модели без редукций — падал первый же Triton-компил.
+
+**Причина.** ZLUDA по умолчанию рапортовала compute capability **8.5**. Triton берёт её из драйвера и
+строит NVPTX-таргет `sm_85`, которого в LLVM нет:
+`'sm_85' is not a recognized processor for this target (ignoring processor)`. LLVM откатывается на
+сабтаргет без поддержки `shfl.sync`, и SelectionDAG не может выбрать интринзик. Воспроизводилось только
+без переменной `ZLUDA_CC`: `z_direct.ps1` выставляет `ZLUDA_CC=8.6`, а ручные inline-окружения — нет.
+
+**Исправление.** `zluda_common/src/constants.rs`: дефолт 8.6 и `normalize_compute_capability()`,
+мапящая явную 8.5 → 8.6 (настоящей NVIDIA-части 8.5 не существует; ближайшая Ampere-совместимая — 8.6).
+
+**Проверка (без `ZLUDA_CC`).** `z_red_test.py sum` — 18.62016 против эталона (было падение),
+`cumsum err 4.8e-06`, `softmax err 1.9e-09`; `z_compile_nored.py` — `COMPILE OK`, 0.80 ms/step;
+`z_compile_test.py` — `DONE`; `z_graph_test.py` — `DONE` (единственный FAIL — сам тест-скрипт: AdamW без
+`capturable=True`); `z_setp_test.py` — `clamp f32 err 0`, `dot_fp16 err 1.5e-05`.
+
+**Wave64.** `ZLUDA_WAVE64=1` теперь компилируется без LLVM-ошибки, но результаты неверны
+(`sum -76.63` против эталона `-66.41`): гость (Triton/ATen) компилируется под `warp_size=32`, WGP даёт
+2×64 волны, редукции по LDS расходятся. Волна остаётся экспериментальной и непригодной для работы.
+После апгрейда первый запуск перекомпилирует Triton-ядра: arch-строка в его кэше меняется с `sm_85` на `sm_86`, поэтому кэш промахивается один раз (дальше — как обычно).
