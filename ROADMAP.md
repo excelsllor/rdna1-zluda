@@ -788,3 +788,10 @@ guarantee selection; transforms add memory traffic and may lose accuracy.
   `LLVM ERROR: Cannot select: intrinsic %llvm.nvvm.shfl.sync.bfly.i32` (exit 0x80000003). РўРµРїРµСЂСЊ РґРµС„РѕР»С‚
   8.6, СЏРІРЅР°СЏ 8.5 РЅРѕСЂРјР°Р»РёР·СѓРµС‚СЃСЏ РІ 8.6. РџСЂРѕРІРµСЂРµРЅРѕ Р±РµР· `ZLUDA_CC`: sum/cumsum/softmax, Inductor-compile Рё
   graph-С‚РµСЃС‚ РїСЂРѕС…РѕРґСЏС‚. `ZLUDA_WAVE64=1` РєРѕРјРїРёР»РёСЂСѓРµС‚СЃСЏ, РЅРѕ РґР°С‘С‚ РЅРµРІРµСЂРЅС‹Рµ СЂРµР·СѓР»СЊС‚Р°С‚С‹ вЂ” РІРѕР»РЅР° РЅРµРїСЂРёРіРѕРґРЅР°.
+- 2026-12-11: CUDA-графы, полный охват library GEMM. `zluda_blas/src/graph_hook.rs`
+  теперь записывает в план все rocBLAS-точки входа (`gemm_ex`, `hgemm`, `sgemm`,
+  `sgemm_strided_batched`, `gemm_batched_ex`, `gemm_strided_batched_ex`) и
+  собственное GEMV-ядро M=1. На графе из 10 293 узлов план больше не
+  отвергается (`capture_matches_graph`), vendor fallback ~100 мкс/узел больше не
+  включается. `bench/graph_lib_entries.py`: 8/8 форм matmul, `maxdiff 0.0`; GDN-2 wall
+  1.29x/1.40x.

@@ -1,11 +1,11 @@
-﻿# CUDA graphs under ZLUDA on gfx1010
+# CUDA graphs under ZLUDA on gfx1010
 
 Status 2026-11-25: **working for PyTorch torch.cuda.CUDAGraph** after adding
 three missing driver-API entry points to this fork.
 
-Status 2026-12-11: **capture crash fixed and replay reimplemented in ZLUDA** —
+Status 2026-12-11: **capture crash fixed and replay reimplemented in ZLUDA** �
 see the last section for the implicit-capture fix, the driver-level recording
-architecture, cross-DLL library capture and the end-to-end numbers (1.4–1.8x
+architecture, cross-DLL library capture and the end-to-end numbers (1.4�1.8x
 faster than eager on the gdn2 training step).
 
 ## Why it matters for decode
@@ -183,35 +183,35 @@ vs Triton GEMV 0.86 ms (11x), which is why the GEMV path is essential for
 decode on this card.
 
 
-## РџСЂРѕРІРµСЂРєР° Рё Р·Р°РјРµСЂС‹ CUDA graphs (2026-11-29, clean run)
+## Проверка и замеры CUDA graphs (2026-11-29, clean run)
 
-**Р’РµСЂРґРёРєС‚: CUDA graphs СЂР°Р±РѕС‚Р°СЋС‚ РїРѕР»РЅРѕС†РµРЅРЅРѕ РґР»СЏ capture/replay РЅР° ZLUDA/RDNA1.**
-РџСЂРѕРІРµСЂРµРЅРѕ (`bench/cudagraph_quick.py`, `bench/cudagraph_verify.py`,
-Р°СЂС‚РµС„Р°РєС‚С‹ `bench/results/cudagraph_quick.json`, `cudagraph_verify.json`):
+**Вердикт: CUDA graphs работают полноценно для capture/replay на ZLUDA/RDNA1.**
+Проверено (`bench/cudagraph_quick.py`, `bench/cudagraph_verify.py`,
+артефакты `bench/results/cudagraph_quick.json`, `cudagraph_verify.json`):
 
-| РїСЂРѕРІРµСЂРєР° | СЂРµР·СѓР»СЊС‚Р°С‚ |
+| проверка | результат |
 |---|---|
-| capture С†РµРїРѕС‡РєРё РёР· 12 СЏРґРµСЂ (GEMM rocBLAS + relu/add/mul) | OK |
-| replay РїРѕСЃР»Рµ СЃРјРµРЅС‹ РІС…РѕРґРЅС‹С… РґР°РЅРЅС‹С… | OK, СЃРѕРІРїР°РґР°РµС‚ СЃ eager (err 0.0) |
-| capture РїРѕР»РЅРѕРіРѕ decode-С€Р°РіР° Qwen2.5-0.5B (РІРєР»СЋС‡Р°СЏ Triton GEMV/attention) | OK |
-| РґРµС‚РµСЂРјРёРЅРёР·Рј: greedy-С‚РѕРєРµРЅС‹ graph vs eager | **8/8 СЃРѕРІРїР°Р»Рё** (fused Рё plain) |
-| РґРІРѕР№РЅРѕР№ replay / РїРѕРІС‚РѕСЂРЅС‹Р№ Р·Р°РїСѓСЃРє | OK |
-| РјРёРєСЂРѕ-Р±РµРЅС‡ 12 СЏРґРµСЂ: eager 107.7 РјРєСЃ в†’ graph 94.4 РјРєСЃ | **1.14x** (СЃРЅСЏС‚РёРµ launch overhead) |
+| capture цепочки из 12 ядер (GEMM rocBLAS + relu/add/mul) | OK |
+| replay после смены входных данных | OK, совпадает с eager (err 0.0) |
+| capture полного decode-шага Qwen2.5-0.5B (включая Triton GEMV/attention) | OK |
+| детерминизм: greedy-токены graph vs eager | **8/8 совпали** (fused и plain) |
+| двойной replay / повторный запуск | OK |
+| микро-бенч 12 ядер: eager 107.7 мкс → graph 94.4 мкс | **1.14x** (снятие launch overhead) |
 
-Р—Р°РјРµСЂС‹ СЃРєРѕСЂРѕСЃС‚Рё РґРµРєРѕРґР° (Qwen2.5-0.5B fp16, РєРѕРЅС‚РµРєСЃС‚ 1024, greedy):
-| СЂРµР¶РёРј | ms/С‚РѕРєРµРЅ | С‚РѕРєРµРЅРѕРІ/СЃ |
+Замеры скорости декода (Qwen2.5-0.5B fp16, контекст 1024, greedy):
+| режим | ms/токен | токенов/с |
 |---|---|---|
-| eager (РѕР±С‹С‡РЅС‹Р№ С†РёРєР», СЃ РІС‹Р±РѕСЂРѕРј С‚РѕРєРµРЅР°) | 22.63 | 44.2 |
-| CUDA-graph replay (Р±РµР· РѕР±СЂР°С‚РЅРѕР№ СЃРІСЏР·Рё) | 10.88 | 91.9 |
+| eager (обычный цикл, с выбором токена) | 22.63 | 44.2 |
+| CUDA-graph replay (без обратной связи) | 10.88 | 91.9 |
 | CUDA-graph replay + fused attention | 8.63 | **115.8** |
-| CUDA-graph generate end-to-end (СЃ argmax/item) | 13.77 | 72.6 |
+| CUDA-graph generate end-to-end (с argmax/item) | 13.77 | 72.6 |
 | CUDA-graph generate + fused attention | 11.07 | **90.4** |
 
-РС‚РѕРі: РіСЂР°С„С‹ СЂРµР°Р»СЊРЅРѕ СЃРЅРёРјР°СЋС‚ launch-РѕРІРµСЂС…РµРґ CPU (РЅР° eager-С†РёРєР»Рµ СЌРєРѕРЅРѕРјРёСЏ 1.6-2.1x
-end-to-end, 2.1-2.6x РІ СЂРµР¶РёРјРµ replay-Р·Р°РјРµСЂР°), С‚РѕРєРµРЅС‹ РёРґРµРЅС‚РёС‡РЅС‹ eager.
-РћРіСЂР°РЅРёС‡РµРЅРёСЏ: С„РёРєСЃРёСЂРѕРІР°РЅРЅС‹Рµ С„РѕСЂРјС‹/Р±СѓС„РµСЂС‹ (РІС…РѕРґ РѕР±РЅРѕРІР»СЏРµС‚СЃСЏ С‡РµСЂРµР· СЃС‚Р°С‚РёС‡РµСЃРєРёРµ
-С‚РµРЅР·РѕСЂС‹), `cuGraphExecUpdate`/memory-nodes РѕС‚РґРµР»СЊРЅРѕ РЅРµ РїСЂРѕРІРµСЂСЏР»РёСЃСЊ; capture
-С‚СЂРµР±СѓРµС‚ non-default stream (torch.cuda.graph РЅР° side-stream).
+Итог: графы реально снимают launch-оверхед CPU (на eager-цикле экономия 1.6-2.1x
+end-to-end, 2.1-2.6x в режиме replay-замера), токены идентичны eager.
+Ограничения: фиксированные формы/буферы (вход обновляется через статические
+тензоры), `cuGraphExecUpdate`/memory-nodes отдельно не проверялись; capture
+требует non-default stream (torch.cuda.graph на side-stream).
 
 
 ## 2026-12-11: capture crash fixed, replay reimplemented in ZLUDA
@@ -243,7 +243,7 @@ end-to-end, 2.1-2.6x РІ СЂРµР¶РёРјРµ replay-Р·Р°РјРµСЂР
 
 ### Architecture
 
-- `zluda/src/impl/graph.rs` — `Command::{Kernel, Memcpy, Memset, Library}`,
+- `zluda/src/impl/graph.rs` � `Command::{Kernel, Memcpy, Memset, Library}`,
   `KernelArgs::{Array, Packed}` (arguments copied at launch time, pointers
   precomputed once), a `Recorder` filled during capture, `graph_plans()` on
   `hipGraph_t` and `exec_plans()` on `hipGraphExec_t`. `capture_begin` /
@@ -254,7 +254,7 @@ end-to-end, 2.1-2.6x РІ СЂРµР¶РёРјРµ replay-Р·Р°РјРµСЂР
   `ZLUDA_GRAPH_HIP_REPLAY=1` forces the vendor path (A/B), `ZLUDA_GRAPH_DEBUG=1`
   and `ZLUDA_GRAPH_STATS=1|2` are diagnostics, and outside a capture the whole
   recording path costs one atomic load.
-- `zluda/src/impl/function.rs` / `memory.rs` — every launch/memcpy/memset made
+- `zluda/src/impl/function.rs` / `memory.rs` � every launch/memcpy/memset made
   while a capture is active is recorded with a copy of its arguments
   (`Function::explicit_args_size_align`, extended with per-kernel argument
   sizes derived from the PTX AST in `zluda/src/impl/module.rs`).
@@ -297,3 +297,42 @@ wall numbers for training-loop decisions.
   ZLUDA's recorder. Do not mix a long-lived captured graph with eager training
   in one process when measuring.
 - Graphs help launch-bound workloads; a GPU-bound step sees no win.
+
+### 2026-12-11 (2): every rocBLAS GEMM entry point records into the plan
+
+Real-model training graphs have thousands of nodes, and their GEMMs are
+launched inside rocBLAS rather than through the CUDA driver API. The recorder
+used to see only `rocblas_gemm_ex`, so a graph with 10,293 kernel nodes
+recorded 10,173, `capture_matches_graph` rejected the plan and the launch fell
+back to vendor `hipGraphLaunch` - which costs ~100 us per node on RDNA1
+Windows (~1 s for that graph, slower than eager).
+
+`zluda_blas/src/graph_hook.rs` now records every entry point that can launch a
+rocBLAS kernel. Scalar arguments are copied by value at capture time (host
+`alpha`/`beta` would otherwise dangle), device pointers are stored as `usize`,
+and replay re-issues the same rocBLAS call on the graph's stream:
+
+| kind | recorded entry point | replay |
+|------|----------------------|--------|
+| 1 | `rocblas_gemm_ex` | `rocblas_gemm_ex` |
+| 2 | `rocblas_hgemm` | `rocblas_hgemm` |
+| 3 | `rocblas_sgemm` | `rocblas_sgemm` |
+| 4 | `rocblas_sgemm_strided_batched` | `rocblas_sgemm_strided_batched` |
+| 5 | `rocblas_gemm_batched_ex` | `rocblas_gemm_batched_ex` |
+| 6 | `rocblas_gemm_strided_batched_ex` | `rocblas_gemm_strided_batched_ex` |
+| 7 | ZLUDA's M=1 GEMV kernel (`try_gemv_m1`) | `gemv::launch` |
+
+Which form maps where: 3-D matmuls (`torch.bmm`, `torch.baddbmm`, batched
+linear) land in 4/6, the legacy `cublasSgemm`/`cublasHgemm` API in 2/3, plain
+`cublasGemmEx`/hipBLASLt-routed matmuls in 1, M=1 decode matvecs in 7.
+
+Verification (`bench/graph_lib_entries.py`, one captured graph per form, replay vs
+eager): `mm` fp16/fp32/bf16, `addmm`, `bmm` fp16/fp32, `baddbmm`, `mv` - all
+`maxdiff 0.0`, 8/8 plans used (`[graph] launch replay commands=N`), zero
+"recorded commands do not match the vendor graph" lines; identical with
+`ROCBLAS_USE_HIPBLASLT=0`. GDN-2 bench still matches and stays fast: wall
+1.29x (mode 0) / 1.40x (mode 1), loss/grad diff 0.0.
+
+Expected effect on the real model: with all 10,293 nodes in the plan the CPU
+side of a replay is ~1.3 us/node (~13-15 ms) plus GPU time, instead of the
+vendor's ~1 s.
