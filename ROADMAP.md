@@ -788,16 +788,29 @@ guarantee selection; transforms add memory traffic and may lose accuracy.
   `LLVM ERROR: Cannot select: intrinsic %llvm.nvvm.shfl.sync.bfly.i32` (exit 0x80000003). Теперь дефолт
   8.6, явная 8.5 нормализуется в 8.6. Проверено без `ZLUDA_CC`: sum/cumsum/softmax, Inductor-compile и
   graph-тест проходят. `ZLUDA_WAVE64=1` компилируется, но даёт неверные результаты — волна непригодна.
-- 2026-12-11: CUDA-�����, ������ ����� library GEMM. `zluda_blas/src/graph_hook.rs`
-  ������ ���������� � ���� ��� rocBLAS-����� ����� (`gemm_ex`, `hgemm`, `sgemm`,
-  `sgemm_strided_batched`, `gemm_batched_ex`, `gemm_strided_batched_ex`) �
-  ����������� GEMV-���� M=1. �� ����� �� 10 293 ����� ���� ������ ��
-  ����������� (`capture_matches_graph`), vendor fallback ~100 ���/���� ������ ��
-  ����������. `bench/graph_lib_entries.py`: 8/8 ���� matmul, `maxdiff 0.0`; GDN-2 wall
-  1.29x/1.40x.- 2026-12-11 (3): CUDA graphs — `capture_matches_graph` принимает графы, где
+- 2026-12-11: CUDA-графы, полный охват library GEMM. `zluda_blas/src/graph_hook.rs`
+  теперь записывает в план все rocBLAS-точки входа (`gemm_ex`, `hgemm`, `sgemm`,
+  `sgemm_strided_batched`, `gemm_batched_ex`, `gemm_strided_batched_ex`) и
+  собственное GEMV-ядро M=1. На графе из 10 293 узлов план больше не
+  отвергается (`capture_matches_graph`), vendor fallback ~100 мкс/узел больше не
+  включается. `bench/graph_lib_entries.py`: 8/8 форм matmul, `maxdiff 0.0`; GDN-2 wall
+  1.29x/1.40x.
+
+- 2026-12-11 (3): CUDA graphs — `capture_matches_graph` принимает графы, где
   библиотечный вызов запустил больше одного ядра (`vendor_kernels >=
   recorded_kernels`, строгий режим `ZLUDA_GRAPH_STRICT=1`); replay-точка шима
   кэшируется (`GetProcAddress` один раз на DLL) — 400 GEMM 96³ fp16: replay
   10.7 → 1.9 мс (eager 3.7 мс); добавлена проба `ZLUDA_GRAPH_SYNC=1`, печатающая
   GPU-время плана. Реальная модель (10 293 узла, 5566 библиотечных вызовов)
   теперь остаётся на своём плане вместо vendor fallback.
+
+- **2026-12-11 (4): параллельная компиляция Inductor на Windows.** Пул компиляции
+  Inductor (`SubprocPool`) использует `subprocess.Popen(pass_fds=...)`, а на Windows
+  `pass_fds` не поддерживается — `TORCHINDUCTOR_COMPILE_THREADS=8` падал с
+  `AssertionError: pass_fds not supported on Windows`, и компиляция оставалась
+  последовательной; `TORCHINDUCTOR_WORKER_START=spawn` работал, но был медленнее из-за
+  импорта torch в каждом воркере. `tools/patch_torch_inductor_win.py` переключает пул на
+  `ThreadPoolExecutor` (Triton/LLVM отпускают GIL): 12-слойная MLP — 8.30 → 7.12 с
+  (1.16x), маркер `.inductor_parallel` включает потоки через `run-zluda.cmd`. Детали —
+  `docs/COMPAT_MATRIX.md`.
+
