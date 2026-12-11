@@ -156,6 +156,29 @@ pub(crate) fn sgemm_strided_batched(
     batch_count: ::core::ffi::c_int,
 ) -> cublasStatus_t {
     unsafe {
+    #[cfg(windows)]
+    if crate::graph_hook::capture_active() {
+        crate::graph_hook::record_sgemm_strided_batched(
+            handle.rocm_handle.0 as usize,
+            transa.0 as i32,
+            transb.0 as i32,
+            m,
+            n,
+            k,
+            alpha as *const ::core::ffi::c_void,
+            a as *const ::core::ffi::c_void,
+            lda,
+            stride_a,
+            b as *const ::core::ffi::c_void,
+            ldb,
+            stride_b,
+            beta as *const ::core::ffi::c_void,
+            c as *mut ::core::ffi::c_void,
+            ldc,
+            stride_c,
+            batch_count,
+        );
+    }
         rocblas()?.rocblas_sgemm_strided_batched(
             handle.rocm_handle,
             transa,
@@ -197,6 +220,25 @@ pub(crate) fn sgemm_v2(
     ldc: ::core::ffi::c_int,
 ) -> cublasStatus_t {
     unsafe {
+    #[cfg(windows)]
+    if crate::graph_hook::capture_active() {
+        crate::graph_hook::record_sgemm(
+            handle.rocm_handle.0 as usize,
+            transa.0 as i32,
+            transb.0 as i32,
+            m,
+            n,
+            k,
+            alpha as *const ::core::ffi::c_void,
+            a as *const ::core::ffi::c_void,
+            lda,
+            b as *const ::core::ffi::c_void,
+            ldb,
+            beta as *const ::core::ffi::c_void,
+            c as *mut ::core::ffi::c_void,
+            ldc,
+        );
+    }
         rocblas()?.rocblas_sgemm(
             handle.rocm_handle,
             transa,
@@ -385,6 +427,23 @@ unsafe fn try_gemv_m1(
     if gemv::launch(stream, dtype, w, x, y, n_out, k, ldw, inc_y, alpha, beta).is_err() {
         return None;
     }
+    // ZLUDA's graph recorder cannot see this HIP kernel either, so record the
+    // equivalent library call for the replay plan.
+    #[cfg(windows)]
+    if crate::graph_hook::capture_active() {
+        crate::graph_hook::record_gemv_m1(
+            a_type.0 as i32,
+            w,
+            x,
+            y,
+            n_out,
+            k,
+            ldw,
+            inc_y,
+            alpha,
+            beta,
+        );
+    }
     Some(Ok(()))
 }
 
@@ -487,6 +546,25 @@ pub(crate) unsafe fn hgemm(
     c: *mut cuda_types::cublas::__half,
     ldc: ::core::ffi::c_int,
 ) -> rocblas_status {
+    #[cfg(windows)]
+    if crate::graph_hook::capture_active() {
+        crate::graph_hook::record_hgemm(
+            handle.rocm_handle.0 as usize,
+            transa.0 as i32,
+            transb.0 as i32,
+            m,
+            n,
+            k,
+            alpha as *const ::core::ffi::c_void,
+            a as *const ::core::ffi::c_void,
+            lda,
+            b as *const ::core::ffi::c_void,
+            ldb,
+            beta as *const ::core::ffi::c_void,
+            c as *mut ::core::ffi::c_void,
+            ldc,
+        );
+    }
     rocblas()?.rocblas_hgemm(
         handle.rocm_handle,
         transa,
@@ -536,7 +614,31 @@ pub(crate) unsafe fn gemm_batched_ex(
             return status;
         }
     }
-    rocblas()?.rocblas_gemm_batched_ex(
+    #[cfg(windows)]
+    if crate::graph_hook::capture_active() {
+        crate::graph_hook::record_gemm_batched_ex(
+            handle.rocm_handle.0 as usize,
+            transa.0 as i32,
+            transb.0 as i32,
+            m,
+            n,
+            k,
+            alpha,
+            a_array,
+            a_type.0 as i32,
+            lda,
+            b_array,
+            b_type.0 as i32,
+            ldb,
+            beta,
+            c_array,
+            c_type.0 as i32,
+            ldc,
+            batch_count,
+            compute_type.0 as i32,
+            algo.0 as i32,
+        );
+    }    rocblas()?.rocblas_gemm_batched_ex(
         handle.rocm_handle,
         transa,
         transb,
@@ -601,7 +703,34 @@ pub(crate) unsafe fn gemm_strided_batched_ex(
             return status;
         }
     }
-    rocblas()?.rocblas_gemm_strided_batched_ex(
+    #[cfg(windows)]
+    if crate::graph_hook::capture_active() {
+        crate::graph_hook::record_gemm_strided_batched_ex(
+            handle.rocm_handle.0 as usize,
+            transa.0 as i32,
+            transb.0 as i32,
+            m,
+            n,
+            k,
+            alpha,
+            a,
+            a_type.0 as i32,
+            lda,
+            stride_a,
+            b,
+            b_type.0 as i32,
+            ldb,
+            stride_b,
+            beta,
+            c,
+            c_type.0 as i32,
+            ldc,
+            stride_c,
+            batch_count,
+            compute_type.0 as i32,
+            algo.0 as i32,
+        );
+    }    rocblas()?.rocblas_gemm_strided_batched_ex(
         handle.rocm_handle,
         transa,
         transb,
@@ -1313,5 +1442,7 @@ unsafe fn getrf_batched_impl_f64(
     cusolver64_11::cusolverDnDestroy(sh);
     status
 }
+
+
 
 
