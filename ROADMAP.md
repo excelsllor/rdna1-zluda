@@ -773,3 +773,12 @@ guarantee selection; transforms add memory traffic and may lose accuracy.
     которые реально грузит `zluda_redirect`; `-Check` проверяет актуальность.
   - Не перенесено: bf16 lazy-map BB_HPA (сгенерированные Tensile-артефакты в ветке
     отсутствуют, у нас только `_fallback`), q4kt/MMQ для llama.cpp (Vulkan-путь).
+
+- **2026-12-11 — CUDA graphs: починка capture и быстрый replay, packed `setp`.** Краш `hipStreamEndCapture`
+  при захвате backward устранён (реестр capture-событий + запрет cross-stream wait внутри capture,
+  `zluda/src/impl/stream.rs`); replay переписан на запись плана в ZLUDA и проигрывание обычными HIP-вызовами
+  (`zluda/src/impl/graph.rs`), плюс перехват библиотечных GEMM через `zluda_graph_record_library` в
+  `zluda_blas`/`zluda_blaslt`. gdn2 шаг: wall 2.61–3.31 → **1.87 мс (1.40–1.77x)**, fused 2.97–3.14 →
+  **1.72–1.76 (1.72–1.78x)**, loss/grad diff 0.0; вендорный replay 1.99 мс. Packed `setp` (`f16x2`/`bf16x2`)
+  в `emit_setp` чинит torch.compile/Triton (13/13 блокеров). Детали — `docs/CUDA_GRAPHS_ZLUDA.md`.
+  Учесть: event-таймеры видят только GPU, eager CPU-очередь (~2.5 мс/шаг) в них не входит — сравнивать по wall.

@@ -1,7 +1,12 @@
-# CUDA graphs under ZLUDA on gfx1010
+﻿# CUDA graphs under ZLUDA on gfx1010
 
-Status 2026-11-25: **working for PyTorch `torch.cuda.CUDAGraph`** after adding
+Status 2026-11-25: **working for PyTorch torch.cuda.CUDAGraph** after adding
 three missing driver-API entry points to this fork.
+
+Status 2026-12-11: **capture crash fixed and replay reimplemented in ZLUDA** —
+see the last section for the implicit-capture fix, the driver-level recording
+architecture, cross-DLL library capture and the end-to-end numbers (1.4–1.8x
+faster than eager on the gdn2 training step).
 
 ## Why it matters for decode
 
@@ -178,32 +183,117 @@ vs Triton GEMV 0.86 ms (11x), which is why the GEMV path is essential for
 decode on this card.
 
 
-## Проверка и замеры CUDA graphs (2026-11-29, clean run)
+## РџСЂРѕРІРµСЂРєР° Рё Р·Р°РјРµСЂС‹ CUDA graphs (2026-11-29, clean run)
 
-**Вердикт: CUDA graphs работают полноценно для capture/replay на ZLUDA/RDNA1.**
-Проверено (`bench/cudagraph_quick.py`, `bench/cudagraph_verify.py`,
-артефакты `bench/results/cudagraph_quick.json`, `cudagraph_verify.json`):
+**Р’РµСЂРґРёРєС‚: CUDA graphs СЂР°Р±РѕС‚Р°СЋС‚ РїРѕР»РЅРѕС†РµРЅРЅРѕ РґР»СЏ capture/replay РЅР° ZLUDA/RDNA1.**
+РџСЂРѕРІРµСЂРµРЅРѕ (`bench/cudagraph_quick.py`, `bench/cudagraph_verify.py`,
+Р°СЂС‚РµС„Р°РєС‚С‹ `bench/results/cudagraph_quick.json`, `cudagraph_verify.json`):
 
-| проверка | результат |
+| РїСЂРѕРІРµСЂРєР° | СЂРµР·СѓР»СЊС‚Р°С‚ |
 |---|---|
-| capture цепочки из 12 ядер (GEMM rocBLAS + relu/add/mul) | OK |
-| replay после смены входных данных | OK, совпадает с eager (err 0.0) |
-| capture полного decode-шага Qwen2.5-0.5B (включая Triton GEMV/attention) | OK |
-| детерминизм: greedy-токены graph vs eager | **8/8 совпали** (fused и plain) |
-| двойной replay / повторный запуск | OK |
-| микро-бенч 12 ядер: eager 107.7 мкс → graph 94.4 мкс | **1.14x** (снятие launch overhead) |
+| capture С†РµРїРѕС‡РєРё РёР· 12 СЏРґРµСЂ (GEMM rocBLAS + relu/add/mul) | OK |
+| replay РїРѕСЃР»Рµ СЃРјРµРЅС‹ РІС…РѕРґРЅС‹С… РґР°РЅРЅС‹С… | OK, СЃРѕРІРїР°РґР°РµС‚ СЃ eager (err 0.0) |
+| capture РїРѕР»РЅРѕРіРѕ decode-С€Р°РіР° Qwen2.5-0.5B (РІРєР»СЋС‡Р°СЏ Triton GEMV/attention) | OK |
+| РґРµС‚РµСЂРјРёРЅРёР·Рј: greedy-С‚РѕРєРµРЅС‹ graph vs eager | **8/8 СЃРѕРІРїР°Р»Рё** (fused Рё plain) |
+| РґРІРѕР№РЅРѕР№ replay / РїРѕРІС‚РѕСЂРЅС‹Р№ Р·Р°РїСѓСЃРє | OK |
+| РјРёРєСЂРѕ-Р±РµРЅС‡ 12 СЏРґРµСЂ: eager 107.7 РјРєСЃ в†’ graph 94.4 РјРєСЃ | **1.14x** (СЃРЅСЏС‚РёРµ launch overhead) |
 
-Замеры скорости декода (Qwen2.5-0.5B fp16, контекст 1024, greedy):
-| режим | ms/токен | токенов/с |
+Р—Р°РјРµСЂС‹ СЃРєРѕСЂРѕСЃС‚Рё РґРµРєРѕРґР° (Qwen2.5-0.5B fp16, РєРѕРЅС‚РµРєСЃС‚ 1024, greedy):
+| СЂРµР¶РёРј | ms/С‚РѕРєРµРЅ | С‚РѕРєРµРЅРѕРІ/СЃ |
 |---|---|---|
-| eager (обычный цикл, с выбором токена) | 22.63 | 44.2 |
-| CUDA-graph replay (без обратной связи) | 10.88 | 91.9 |
+| eager (РѕР±С‹С‡РЅС‹Р№ С†РёРєР», СЃ РІС‹Р±РѕСЂРѕРј С‚РѕРєРµРЅР°) | 22.63 | 44.2 |
+| CUDA-graph replay (Р±РµР· РѕР±СЂР°С‚РЅРѕР№ СЃРІСЏР·Рё) | 10.88 | 91.9 |
 | CUDA-graph replay + fused attention | 8.63 | **115.8** |
-| CUDA-graph generate end-to-end (с argmax/item) | 13.77 | 72.6 |
+| CUDA-graph generate end-to-end (СЃ argmax/item) | 13.77 | 72.6 |
 | CUDA-graph generate + fused attention | 11.07 | **90.4** |
 
-Итог: графы реально снимают launch-оверхед CPU (на eager-цикле экономия 1.6-2.1x
-end-to-end, 2.1-2.6x в режиме replay-замера), токены идентичны eager.
-Ограничения: фиксированные формы/буферы (вход обновляется через статические
-тензоры), `cuGraphExecUpdate`/memory-nodes отдельно не проверялись; capture
-требует non-default stream (torch.cuda.graph на side-stream).
+РС‚РѕРі: РіСЂР°С„С‹ СЂРµР°Р»СЊРЅРѕ СЃРЅРёРјР°СЋС‚ launch-РѕРІРµСЂС…РµРґ CPU (РЅР° eager-С†РёРєР»Рµ СЌРєРѕРЅРѕРјРёСЏ 1.6-2.1x
+end-to-end, 2.1-2.6x РІ СЂРµР¶РёРјРµ replay-Р·Р°РјРµСЂР°), С‚РѕРєРµРЅС‹ РёРґРµРЅС‚РёС‡РЅС‹ eager.
+РћРіСЂР°РЅРёС‡РµРЅРёСЏ: С„РёРєСЃРёСЂРѕРІР°РЅРЅС‹Рµ С„РѕСЂРјС‹/Р±СѓС„РµСЂС‹ (РІС…РѕРґ РѕР±РЅРѕРІР»СЏРµС‚СЃСЏ С‡РµСЂРµР· СЃС‚Р°С‚РёС‡РµСЃРєРёРµ
+С‚РµРЅР·РѕСЂС‹), `cuGraphExecUpdate`/memory-nodes РѕС‚РґРµР»СЊРЅРѕ РЅРµ РїСЂРѕРІРµСЂСЏР»РёСЃСЊ; capture
+С‚СЂРµР±СѓРµС‚ non-default stream (torch.cuda.graph РЅР° side-stream).
+
+
+## 2026-12-11: capture crash fixed, replay reimplemented in ZLUDA
+
+### What was broken
+
+1. **`hipStreamEndCapture` crash (0xC0000005) when capturing autograd backward.**
+   During a captured backward PyTorch's autograd engine does
+   `hipEventCreateWithFlags` -> `hipEventRecord` on the capture stream ->
+   `hipStreamWaitEvent` from the default stream -> `hipEventDestroy`. A wait on
+   an event that the captured graph itself produced is an implicit-capture
+   violation: `hipStreamGetCaptureInfo` starts returning
+   `hipErrorStreamCaptureImplicit`, and the vendor runtime then crashes in
+   `hipStreamEndCapture`. Capture modes (global/thread-local/relaxed) made no
+   difference; `torch.autograd.set_multithreading_enabled(False)` did not help.
+
+   Fix (`zluda/src/impl/stream.rs`): while a capture is active, remember the
+   event handles recorded on the capture stream (`ACTIVE_CAPTURES` counter +
+   `capture_events` set). `cuStreamWaitEvent` on one of those events is dropped
+   (the graph already orders that work); the event is forgotten on destroy.
+   `zluda/src/impl/memory.rs` also skips the emulated zero-fill
+   (`hipMemsetD8Async` + `hipStreamSynchronize`) while capturing, because that
+   synchronize is another implicit-capture violation.
+
+2. **Replay was slower than eager.** `hipGraphLaunch` costs ~5-6 us per node on
+   this runtime; the gdn2 training step has 86 nodes, so replay took ~1.99 ms
+   against 0.26 ms of GPU work. ZLUDA now records the capture itself and
+   re-executes it with ordinary HIP calls.
+
+### Architecture
+
+- `zluda/src/impl/graph.rs` — `Command::{Kernel, Memcpy, Memset, Library}`,
+  `KernelArgs::{Array, Packed}` (arguments copied at launch time, pointers
+  precomputed once), a `Recorder` filled during capture, `graph_plans()` on
+  `hipGraph_t` and `exec_plans()` on `hipGraphExec_t`. `capture_begin` /
+  `capture_end` / `capture_abort` are driven from `stream.rs`; `launch` replays
+  the plan (kernel = `hipModuleLaunchKernel`, memcpy = `hipMemcpyAsync`,
+  memset = `hipMemsetD8/D16/D32Async`) and falls back to `hipGraphLaunch` when
+  the capture contained anything the recorder cannot reproduce.
+  `ZLUDA_GRAPH_HIP_REPLAY=1` forces the vendor path (A/B), `ZLUDA_GRAPH_DEBUG=1`
+  and `ZLUDA_GRAPH_STATS=1|2` are diagnostics, and outside a capture the whole
+  recording path costs one atomic load.
+- `zluda/src/impl/function.rs` / `memory.rs` — every launch/memcpy/memset made
+  while a capture is active is recorded with a copy of its arguments
+  (`Function::explicit_args_size_align`, extended with per-kernel argument
+  sizes derived from the PTX AST in `zluda/src/impl/module.rs`).
+- **Cross-DLL library capture.** `cublas64_*.dll` / `cublasLt64_*.dll` call
+  rocBLAS directly, so their kernels are invisible to `function.rs`. Both shims
+  now expose `zluda_graph_is_capturing` / `zluda_graph_record_library`
+  (`zluda_blas/src/graph_hook.rs`, `zluda_blaslt/src/graph_hook.rs`), record an
+  opaque GEMM payload while capturing and replay it by calling the same
+  `rocblas_gemm_ex` / `rocblaslt` matmul on the target stream. The per-step
+  gdn2 graph contains 2 cublasLt GEMMs + 1 cuBLAS GEMM; without this the plan
+  would silently miss 3 of 83 nodes.
+
+### Numbers (gdn2 layer D=168 H=3, batch 2 seq 256, `bench/gdn2_graph_bench2.py`)
+
+| mode | eager wall | replay wall | speedup | loss/grad diff |
+|---|---|---|---|---|
+| 0 (layer only) | 2.61-3.31 ms | 1.87 ms | **1.40-1.77x** | 0.0 / 0.0 |
+| 1 (GDN2_FUSED=1) | 2.97-3.14 ms | 1.72-1.76 ms | **1.72-1.78x** | 0.0 / 0.0 |
+
+Vendor `hipGraphLaunch` on the same graph: 1.99 ms flat (no plan), i.e. the
+custom replay is 2-7x faster than the vendor replay path. `--iters 50` wall
+numbers are stable across runs; the recorded plan is 86 commands (80 kernels,
+3 library GEMMs, 3 D2D memcpys) matching the vendor graph's 86 nodes.
+
+**Measurement caveat.** `torch.cuda.Event` brackets only the GPU timeline:
+eager's CPU enqueue cost (~2.6 ms/step on this stack) is invisible there, while
+replay enqueues in ~0.1 ms and its GPU work shows up almost fully. That is why
+the event-timed `graph_ms` looks 6-10x worse than `eager_ms` while the
+end-to-end training loop is 1.4-1.8x faster with graphs. The benchmark now
+reports `eager_wall_ms` / `graph_wall_ms` next to the event numbers; use the
+wall numbers for training-loop decisions.
+
+### Known limits
+
+- Capturing the legacy default stream is still unsupported (HIP restriction);
+  capture on a `torch.cuda.Stream`.
+- After a HIP capture, ordinary eager launches stay slower in the same process
+  (~2.5 ms/step here) even after the graph is destroyed; reproduced with
+  `ZLUDA_GRAPH_HIP_REPLAY=1`, so it is a vendor HIP capture side effect, not
+  ZLUDA's recorder. Do not mix a long-lived captured graph with eager training
+  in one process when measuring.
+- Graphs help launch-bound workloads; a GPU-bound step sees no win.

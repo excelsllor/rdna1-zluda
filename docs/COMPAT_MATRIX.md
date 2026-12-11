@@ -325,3 +325,36 @@ fwd+bwd OK (расхождение с эталоном 1.2e-04 / 5.0e-03 / 9.8e-
   поэтому после `cargo build` нужно запускать `tools\deploy_shims.ps1`
   (обновляет versioned-копии; `-Check` — только проверка). Занятые чужими
   процессами файлы скрипт перечисляет и завершается с кодом 1.
+
+## 2026-12-11: CUDA graphs (починка capture и быстрый replay), packed `setp`
+
+- **Крах `hipStreamEndCapture` при захвате backward.** Причина: autograd во время capture делает
+  `hipEventRecord` на capture-стриме, затем `hipStreamWaitEvent` с другого стрима → `hipErrorStreamCaptureImplicit`,
+  после чего вендорный рантайм падает в `hipStreamEndCapture` (0xC0000005). Фикс в `zluda/src/impl/stream.rs`:
+  реестр событий, созданных внутри capture (`capture_events`), ожидание на них не передаётся в HIP; `event.rs`
+  снимает событие с учёта при destroy; `memory.rs` не делает эмулирующее зануление с `hipStreamSynchronize`
+  во время capture.
+- **Replay теперь исполняет ZLUDA, а не `hipGraphLaunch`.** Во время capture записываются launch/memcpy/memset
+  (`function.rs`, `memory.rs`), аргументы копируются, а `cuGraphLaunch` проигрывает план обычными HIP-вызовами.
+  Библиотечные GEMM (cuBLAS/cuBLASLt) записываются через экспорты `zluda_graph_is_capturing` /
+  `zluda_graph_record_library` (`zluda_blas/src/graph_hook.rs`, `zluda_blaslt/src/graph_hook.rs`) и проигрываются
+  вызовом тех же `rocblas_gemm_ex`/rocBLASLt. Неподдерживаемый узел → fallback на `hipGraphLaunch`;
+  `ZLUDA_GRAPH_HIP_REPLAY=1` — принудительно вендорный путь.
+- **Цифры (gdn2 D=168 H=3, batch 2 seq 256, `bench/gdn2_graph_bench2.py`, wall-clock, `--iters 50`)**:
+  mode 0 eager 2.61–3.31 мс → replay **1.87 мс (1.40–1.77x)**; mode 1 (GDN2_FUSED=1) 2.97–3.14 →
+  **1.72–1.76 мс (1.72–1.78x)**; loss/grad diff 0.0. Вендорный `hipGraphLaunch` на том же графе — 1.99 мс ровно
+  (наш replay в 2–7x быстрее). План: 86 команд (80 ядер, 3 библиотечных GEMM, 3 D2D memcpy) = 86 узлов
+  вендорного графа.
+- **Важно про измерения.** `torch.cuda.Event` видит только GPU-таймлайн: у eager ~2.5 мс/шаг уходит на
+  CPU-очередь и в событие не попадает, а replay ставит 86 команд за ~0.1 мс. Поэтому event-числа показывают
+  «граф в 6–10x медленнее», хотя сквозной цикл обучения с графом в 1.4–1.8x быстрее. В бенче теперь есть
+  `eager_wall_ms`/`graph_wall_ms`/`wall_speedup` — решения по обучению принимать по wall.
+- **Ограничения.** Legacy default stream захватывать по-прежнему нельзя (ограничение HIP). После HIP-capture
+  обычные eager-запуски в том же процессе остаются медленнее (~2.5 мс/шаг); воспроизводится и на чисто
+  вендорном пути — побочный эффект HIP, не нашего рекордера. Графы помогают launch-bound нагрузкам,
+  GPU-bound шагу не дают ничего.
+- **Packed `setp`.** `emit_setp` (`ptx/src/pass/llvm/emit.rs`) распаковывает `f16x2/bf16x2/u16x2/s16x2`,
+  сравнивает половины отдельно и пишет два предиката — это чинило падение torch.compile/Triton
+  (relu/clamp/where fp16). Батарея блокеров 13/13, включая torch.compile mm+relu.
+- **Диагностика.** `ZLUDA_GRAPH_DEBUG=1` (типы узлов/план), `ZLUDA_GRAPH_STATS=1|2` (план и CPU-времена),
+  `ZLUDA_DUMP_DIR` (IR/asm модулей).

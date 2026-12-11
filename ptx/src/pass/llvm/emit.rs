@@ -1966,8 +1966,40 @@ impl<'a> MethodEmitContext<'a> {
         data: ptx_parser::SetpData,
         arguments: ptx_parser::SetpArgs<SpirvWord>,
     ) -> Result<(), TranslateError> {
-        if data.type_.packed_type().is_some() {
-            return Err(error_todo_msg("setp with a packed type not yet supported"));
+        if let Some(scalar_type) = data.type_.packed_type() {
+            // PTX `setp.*.f16x2 p|q, a, b` (and the bf16x2/u16x2/s16x2 forms)
+            // compares the low and high halves independently: p receives the
+            // low-half result and q the high-half result. LLVM represents the
+            // packed operands as <2 x T> vectors, so unpack both halves,
+            // compare them with the scalar path and bind the two predicates.
+            // Triton emits this for patterns like `mask = a > b; mask |= a != a;
+            // tl.where(mask, a, b)` on fp16 (torch.compile/inductor relu/clamp).
+            let src1 = self.resolver.value(arguments.src1)?;
+            let src2 = self.resolver.value(arguments.src2)?;
+            let i32_llvm = get_scalar_type(self.context, ast::ScalarType::S32);
+            let zero = unsafe { LLVMConstInt(i32_llvm, 0, 0) };
+            let one = unsafe { LLVMConstInt(i32_llvm, 1, 0) };
+            let src1_0 = unsafe {
+                LLVMBuildExtractElement(self.builder, src1, zero, LLVM_UNNAMED.as_ptr())
+            };
+            let src1_1 =
+                unsafe { LLVMBuildExtractElement(self.builder, src1, one, LLVM_UNNAMED.as_ptr()) };
+            let src2_0 = unsafe {
+                LLVMBuildExtractElement(self.builder, src2, zero, LLVM_UNNAMED.as_ptr())
+            };
+            let src2_1 =
+                unsafe { LLVMBuildExtractElement(self.builder, src2, one, LLVM_UNNAMED.as_ptr()) };
+            let scalar_data = ptx_parser::SetpData {
+                type_: scalar_type,
+                ..data
+            };
+            let result_0 = self.emit_setp_impl(scalar_data, src1_0, src2_0)?;
+            let result_1 = self.emit_setp_impl(scalar_data, src1_1, src2_1)?;
+            self.resolver.register(arguments.dst1, result_0);
+            if let Some(dst2) = arguments.dst2 {
+                self.resolver.register(dst2, result_1);
+            }
+            return Ok(());
         }
         let src1 = self.resolver.value(arguments.src1)?;
         let src2 = self.resolver.value(arguments.src2)?;

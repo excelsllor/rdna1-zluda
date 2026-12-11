@@ -1,4 +1,4 @@
-use super::driver;
+﻿use super::driver;
 use crate::r#impl::{driver::GlobalState, function::Function};
 use crate::r#impl::{function, surf};
 use cuda_types::{cuda::*, dark_api::FatbinFileHeader};
@@ -20,6 +20,11 @@ pub(crate) struct Module {
     pub(crate) base: hipModule_t,
     pub(crate) sm_version: u32,
     pub(crate) bit32: Option<Metadata32Bit>,
+    // Per-kernel argument sizes recovered from the PTX AST. 32-bit kernels get
+    // them from `Metadata32Bit::explicit_args_size_align`; 64-bit kernels have
+    // no metadata for it, so recompute here (needed by the graph recorder to
+    // snapshot array-style launch arguments, see impl::graph::record_launch).
+    pub(crate) arg_info: FxHashMap<String, Vec<FunctionArgInfo>>,
     mutable: Mutex<ModuleMutable>,
 }
 
@@ -42,6 +47,7 @@ impl ModuleMutable {
                 let mut func_handle = unsafe { std::mem::zeroed() };
                 unsafe { hipModuleGetFunction(&mut func_handle, module, entry.key().as_ptr()) }?;
                 let func = Box::new(Function {
+                    name: entry.key().to_string_lossy().into_owned(),
                     base: func_handle,
                     sm_version,
                     explicit_args_size_align,
@@ -140,10 +146,16 @@ pub(crate) struct Global32Bit {
 }
 
 impl Module {
-    pub(crate) fn new(base: hipModule_t, sm_version: u32, bit32: Option<Metadata32Bit>) -> Self {
+    pub(crate) fn new(
+        base: hipModule_t,
+        sm_version: u32,
+        bit32: Option<Metadata32Bit>,
+        arg_info: FxHashMap<String, Vec<FunctionArgInfo>>,
+    ) -> Self {
         Self {
             base,
             sm_version,
+            arg_info,
             mutable: Mutex::new(ModuleMutable {
                 functions: FxHashMap::default(),
                 surfrefs: FxHashMap::default(),
@@ -154,21 +166,66 @@ impl Module {
 
     pub(crate) fn get_function<'a>(&'a self, name: &CStr) -> Result<&'static Function, CUerror> {
         let mut mutable = self.mutable.lock().map_err(|_| CUerror::UNKNOWN)?;
-        let explicit_args = self.bit32.as_ref().and_then(|meta| {
-            meta.explicit_args_size_align
-                .get(name.to_str().ok()?)
-                .map(Vec::clone)
-        });
+        let explicit_args = self
+            .bit32
+            .as_ref()
+            .and_then(|meta| {
+                meta.explicit_args_size_align
+                    .get(name.to_str().ok()?)
+                    .map(Vec::clone)
+            })
+            .or_else(|| self.arg_info.get(name.to_str().ok()?).cloned());
         mutable
             .get_function(self.base, self.sm_version, name.to_owned(), explicit_args)
             .map(|f| unsafe { (f as *const Function).as_ref().unwrap() })
     }
 }
 
+fn kernel_arg_info(
+    module: &ptx_parser::Module,
+) -> FxHashMap<String, Vec<FunctionArgInfo>> {
+    // Recover per-kernel parameter sizes from the PTX declarations. The
+    // recorder in impl::graph needs them to deep-copy array-style launch
+    // arguments (`cuLaunchKernel` passes one pointer per argument, the pointed
+    // values are caller-owned and die before a captured graph is replayed).
+    let mut result = FxHashMap::default();
+    for directive in &module.directives {
+        let ptx_parser::Directive::Method(_, function) = directive else {
+            continue;
+        };
+        let declaration = &function.func_directive;
+        if !declaration.name.is_kernel() {
+            continue;
+        }
+        let arguments = declaration
+            .input_arguments
+            .iter()
+            .map(|variable| match variable.info.v_type.layout() {
+                Some(layout) => FunctionArgInfo {
+                    size: layout.size() as u32,
+                    align: layout.align().min(u8::MAX as usize) as u32,
+                },
+                // texref/surfref are handles, i.e. pointers
+                None => FunctionArgInfo { size: 8, align: 8 },
+            })
+            .collect();
+        result.insert(declaration.name().to_string(), arguments);
+    }
+    result
+}
+
 fn get_best_ptx_and_compile(
     global_state: &GlobalState,
     image: CodeLibraryRef<'_>,
-) -> Result<(hipModule_t, u32, Option<Metadata32Bit>), CUerror> {
+) -> Result<
+    (
+        hipModule_t,
+        u32,
+        Option<Metadata32Bit>,
+        FxHashMap<String, Vec<FunctionArgInfo>>,
+    ),
+    CUerror,
+> {
     let mut ptx_modules = Vec::new();
     unsafe {
         CodeLibraryRef::iterate_modules(image, |_, module| match module {
@@ -241,6 +298,7 @@ fn get_best_ptx_and_compile(
         }
     };
     // TODO: get this information on initialization
+    let arg_info = kernel_arg_info(&module);
     let hip_properties = get_hip_properties()?;
     let gcn_arch = get_gcn_arch(&hip_properties)?;
     // gcn_arch may carry target features, e.g. "gfx1010:xnack-"
@@ -287,7 +345,7 @@ fn get_best_ptx_and_compile(
         );
         load_status?;
     }
-    Ok((hip_module, sm_version, zluda32))
+    Ok((hip_module, sm_version, zluda32, arg_info))
 }
 
 fn cow_bytes_to_str<'a>(data: Cow<'a, [u8]>) -> Option<Cow<'a, str>> {
@@ -299,7 +357,15 @@ fn cow_bytes_to_str<'a>(data: Cow<'a, [u8]>) -> Option<Cow<'a, str>> {
 
 pub(crate) fn load_hip_module(
     library: CodeLibraryRef,
-) -> Result<(hipModule_t, u32, Option<Metadata32Bit>), CUerror> {
+) -> Result<
+    (
+        hipModule_t,
+        u32,
+        Option<Metadata32Bit>,
+        FxHashMap<String, Vec<FunctionArgInfo>>,
+    ),
+    CUerror,
+> {
     let global_state = driver::global_state()?;
     get_best_ptx_and_compile(global_state, library)
 }
@@ -313,7 +379,7 @@ struct ExtraCacheAttributes {
     // (IR shims, device libs, PTX impl bitcode). Any change to those inputs
     // changes the cache key, so stale binaries can never be reused (RDNA1 A1).
     compiler_inputs: String,
-    // RDNA1 A3: wavefront mode changes codegen, so it must be in the key —
+    // RDNA1 A3: wavefront mode changes codegen, so it must be in the key вЂ”
     // otherwise CU and WGP binaries would collide in the cache.
     wave64: bool,
 }
@@ -389,7 +455,7 @@ fn compile_and_cache(
     // set ZLUDA_DUMP_DIR to a directory, each compiled module then leaves
     // zluda_<id>_linked.ll / _opt.ll / _asm / _o next to each other.
     // Note: cached modules don't recompile, so dumps appear only on a cache
-    // miss — point at a fresh kernel (or clear the cache) when debugging.
+    // miss вЂ” point at a fresh kernel (or clear the cache) when debugging.
     static DUMP_COUNTER: AtomicU64 = AtomicU64::new(0);
     let dump_hook: Option<Box<dyn Fn(&Vec<u8>, String)>> =
         std::env::var("ZLUDA_DUMP_DIR").ok().map(|dir| {
@@ -443,16 +509,16 @@ pub(crate) fn load(module: &mut CUmodule, fname: &CStr) -> CUresult {
     image.push(0);
     let library = unsafe { CodeLibraryRef::try_load(image.as_ptr() as *const std::ffi::c_void) }
         .map_err(|_| CUerror::NO_BINARY_FOR_GPU)?;
-    let (hip_module, sm_version, meta32) = load_hip_module(library)?;
-    *module = Module::new(hip_module, sm_version, meta32).wrap();
+    let (hip_module, sm_version, meta32, arg_info) = load_hip_module(library)?;
+    *module = Module::new(hip_module, sm_version, meta32, arg_info).wrap();
     Ok(())
 }
 
 pub(crate) fn load_data(module: &mut CUmodule, image: &std::ffi::c_void) -> CUresult {
     let library =
         unsafe { CodeLibraryRef::try_load(image) }.map_err(|_| CUerror::NO_BINARY_FOR_GPU)?;
-    let (hip_module, sm_version, meta32) = load_hip_module(library)?;
-    *module = Module::new(hip_module, sm_version, meta32).wrap();
+    let (hip_module, sm_version, meta32, arg_info) = load_hip_module(library)?;
+    *module = Module::new(hip_module, sm_version, meta32, arg_info).wrap();
     Ok(())
 }
 
@@ -534,3 +600,8 @@ pub(crate) unsafe fn get_surf_ref(
     *surfref = &*result;
     Ok(())
 }
+
+
+
+
+
