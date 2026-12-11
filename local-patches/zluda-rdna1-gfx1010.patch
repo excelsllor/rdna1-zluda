@@ -2268,10 +2268,10 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..65dd938241f8e7743016a02f8fe04d089f6d0f63
+index 0000000000000000000000000000000000000000..1f808460755fbb0b639076cd19c37082a70de658
 --- /dev/null
 +++ b/ROADMAP.md
-@@ -0,0 +1,775 @@
+@@ -0,0 +1,784 @@
 +# Roadmap — ZLUDA on gfx1010 (Radeon RX 5700 XT)
 +
 +Status: ZLUDA v7-preview.21 builds and runs on gfx1010 with a unified ROCm 10.1
@@ -3047,6 +3047,15 @@ index 0000000000000000000000000000000000000000..65dd938241f8e7743016a02f8fe04d08
 +    которые реально грузит `zluda_redirect`; `-Check` проверяет актуальность.
 +  - Не перенесено: bf16 lazy-map BB_HPA (сгенерированные Tensile-артефакты в ветке
 +    отсутствуют, у нас только `_fallback`), q4kt/MMQ для llama.cpp (Vulkan-путь).
++
++- **2026-12-11 — CUDA graphs: починка capture и быстрый replay, packed `setp`.** Краш `hipStreamEndCapture`
++  при захвате backward устранён (реестр capture-событий + запрет cross-stream wait внутри capture,
++  `zluda/src/impl/stream.rs`); replay переписан на запись плана в ZLUDA и проигрывание обычными HIP-вызовами
++  (`zluda/src/impl/graph.rs`), плюс перехват библиотечных GEMM через `zluda_graph_record_library` в
++  `zluda_blas`/`zluda_blaslt`. gdn2 шаг: wall 2.61–3.31 → **1.87 мс (1.40–1.77x)**, fused 2.97–3.14 →
++  **1.72–1.76 (1.72–1.78x)**, loss/grad diff 0.0; вендорный replay 1.99 мс. Packed `setp` (`f16x2`/`bf16x2`)
++  в `emit_setp` чинит torch.compile/Triton (13/13 блокеров). Детали — `docs/CUDA_GRAPHS_ZLUDA.md`.
++  Учесть: event-таймеры видят только GPU, eager CPU-очередь (~2.5 мс/шаг) в них не входит — сравнивать по wall.
 diff --git a/bench/apply_rematrix_to_engine_comparison.py b/bench/apply_rematrix_to_engine_comparison.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..5e8c9d980cb0d6e7ddc8661f456ea6a32f839712
@@ -8534,6 +8543,574 @@ index 0000000000000000000000000000000000000000..e4eb96755619405f54c944bbfc192a9c
 +
 +if __name__ == "__main__":
 +    sys.exit(main())
+diff --git a/bench/gdn2_cudagraph.py b/bench/gdn2_cudagraph.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bf311b180b7d3700e9d8f0ffe1e8da52604ea2a4
+--- /dev/null
++++ b/bench/gdn2_cudagraph.py
+@@ -0,0 +1,165 @@
++"""CUDA-graph capture/replay test for the gdn2 training step (F:\\ai project layer).
++
++The gdn2 attention layer (fla chunk_gdn2 + optional fused pack kernels) runs many
++small kernels per step, which is exactly the launch-bound regime where a graph
++can pay off. This script:
++
++  1. builds the layer from F:\\ai project\\scripts\\attn_impls.py,
++  2. runs an eager forward+backward step (warm-up + timing),
++  3. captures the same step into torch.cuda.CUDAGraph,
++  4. replays it, checks output/loss/grad parity against eager,
++  5. reports eager vs graph ms/step for GDN2_FUSED=0 and 1.
++
++Run under run-zluda.cmd with a fresh TRITON_CACHE_DIR.
++"""
++
++import argparse
++import json
++import os
++import sys
++import time
++
++import torch
++
++sys.path.insert(0, r"F:\ai project\scripts")
++
++LAYER_D, LAYER_H = 168, 3
++HEAD_DIM = LAYER_D // LAYER_H  # 56
++
++
++def build(mode: str, seed: int = 0):
++    os.environ["GDN2_FUSED"] = mode
++    from attn_impls import make_attn
++
++    torch.manual_seed(seed)
++    return make_attn("gdn2", LAYER_D, LAYER_H).to("cuda").train()
++
++
++def make_inputs(batch: int, seq: int, seed: int = 0, dtype=torch.float16):
++    torch.manual_seed(seed)
++    q = (torch.randn(batch, seq, LAYER_H, HEAD_DIM, device="cuda") * 0.5).to(dtype)
++    k = (torch.randn(batch, seq, LAYER_H, HEAD_DIM, device="cuda") * 0.5).to(dtype)
++    v = (torch.randn(batch, seq, LAYER_H, HEAD_DIM, device="cuda") * 0.5).to(dtype)
++    return q, k, v
++
++
++def fwd_bwd(model, q, k, v, autocast=True):
++    ctx = torch.autocast("cuda", dtype=torch.float16) if autocast else torch.no_grad()
++    if autocast:
++        with ctx:
++            out = model(q, k, v)
++        loss = out.float().pow(2).mean()
++    else:  # pragma: no cover - kept for symmetry
++        out = model(q, k, v)
++        loss = out.float().pow(2).mean()
++    loss.backward()
++    return out, loss
++
++
++def timed(fn, iters: int, warmup: int = 3) -> float:
++    for _ in range(warmup):
++        fn()
++    torch.cuda.synchronize()
++    start = torch.cuda.Event(enable_timing=True)
++    end = torch.cuda.Event(enable_timing=True)
++    start.record()
++    for _ in range(iters):
++        fn()
++    end.record()
++    torch.cuda.synchronize()
++    return start.elapsed_time(end) / iters
++
++
++def run_mode(mode: str, batch: int, seq: int, iters: int, no_graph: bool) -> dict:
++    print(f"\n=== GDN2_FUSED={mode} batch={batch} seq={seq} ===", flush=True)
++    model = build(mode)
++    q, k, v = make_inputs(batch, seq)
++
++    # Eager reference (also warms up kernels/autotuner and the allocator).
++    def eager_step():
++        model.zero_grad(set_to_none=True)
++        fwd_bwd(model, q, k, v)
++
++    out_e, loss_e = None, None
++    model.zero_grad(set_to_none=True)
++    out_e, loss_e = fwd_bwd(model, q, k, v)
++    torch.cuda.synchronize()
++    ref_grads = {n: p.grad.detach().clone() for n, p in model.named_parameters()
++                 if p.grad is not None}
++    t_eager = timed(eager_step, iters)
++
++    res = {"mode": mode, "eager_ms": round(t_eager, 3), "capture": "skipped" if no_graph else "tried"}
++    print(f"eager: {t_eager:.3f} ms/step, out absmean={out_e.float().abs().mean().item():.6f}", flush=True)
++    if no_graph:
++        return res
++
++    graph = torch.cuda.CUDAGraph()
++    try:
++        model.zero_grad(set_to_none=True)
++        torch.cuda.synchronize()
++        with torch.cuda.graph(graph):
++            with torch.autocast("cuda", dtype=torch.float16):
++                out_g = model(q, k, v)
++            loss_g = out_g.float().pow(2).mean()
++            loss_g.backward()
++        graph.replay()
++        torch.cuda.synchronize()
++        out_g2 = out_g.clone()
++        loss_g2 = loss_g.clone()
++        grads_g = {n: p.grad.detach().clone() for n, p in model.named_parameters()
++                   if p.grad is not None}
++        out_diff = (out_g2.float() - out_e.float()).abs().max().item()
++        loss_diff = abs(loss_g2.item() - loss_e.item())
++        grad_names = sorted(set(ref_grads) & set(grads_g))
++        grad_diff = max(((ref_grads[n] - grads_g[n]).abs().max().item()) for n in grad_names) if grad_names else 0.0
++        res.update({
++            "capture": "ok",
++            "out_maxdiff": out_diff,
++            "loss_base": loss_e.item(),
++            "loss_graph": loss_g2.item(),
++            "loss_absdiff": loss_diff,
++            "grad_maxdiff": grad_diff,
++            "grads_compared": len(grad_names),
++        })
++        print(f"capture OK: out maxdiff={out_diff:.3e} loss base/graph={loss_e.item():.6f}/{loss_g2.item():.6f} "
++              f"grad maxdiff={grad_diff:.3e} ({len(grad_names)} grads)", flush=True)
++
++        def replay():
++            graph.replay()
++
++        t_graph = timed(replay, iters)
++        res["graph_ms"] = round(t_graph, 3)
++        res["speedup"] = round(t_eager / t_graph, 3) if t_graph > 0 else 0.0
++        print(f"graph: {t_graph:.3f} ms/step speedup={res['speedup']:.3f}x", flush=True)
++    except Exception as exc:  # noqa: BLE001
++        res["capture"] = f"failed: {type(exc).__name__}: {exc}"
++        print(f"capture FAILED: {type(exc).__name__}: {exc}", flush=True)
++    return res
++
++
++def main() -> int:
++    global HEAD_DIM
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--modes", default="0,1")
++    ap.add_argument("--batch", type=int, default=2)
++    ap.add_argument("--seq", type=int, default=256)
++    ap.add_argument("--iters", type=int, default=10)
++    ap.add_argument("--no-graph", action="store_true")
++    ap.add_argument("--out", default="")
++    args = ap.parse_args()
++
++    print(f"torch {torch.__version__} cuda={torch.version.cuda} "
++          f"graph_supported={torch.cuda.is_available()}", flush=True)
++    results = []
++    for mode in args.modes.split(","):
++        results.append(run_mode(mode.strip(), args.batch, args.seq, args.iters, args.no_graph))
++    if args.out:
++        with open(args.out, "w", encoding="utf-8") as fh:
++            json.dump(results, fh, indent=2)
++    ok = all(r.get("capture") in ("ok", "skipped") for r in results)
++    print("\nGDN2 GRAPH " + ("OK" if ok else "FAIL"), flush=True)
++    return 0 if ok else 1
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/bench/gdn2_graph_bench2.py b/bench/gdn2_graph_bench2.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..83bf0eb76efdf35236ed4325c89bac8851ff452b
+--- /dev/null
++++ b/bench/gdn2_graph_bench2.py
+@@ -0,0 +1,151 @@
++﻿"""CUDA-graph capture/replay for the gdn2 training step, following the
++known-good PyTorch recipe (warm-up + capture on a side stream).
++
++For each GDN2_FUSED mode:
++  1. build the gdn2 layer and static inputs,
++  2. warm-up 3 steps on a side stream,
++  3. capture the step (zero_grad + autocast forward + backward [+ SGD step])
++     into torch.cuda.CUDAGraph on that stream,
++  4. replay and compare loss/output/grads with eager,
++  5. time eager vs replay and report ms/step.
++
++A capture crash kills the process (0xC0000005 inside hipStreamEndCapture), so
++run one mode per process: --mode 0|1
++"""
++
++import argparse
++import json
++import sys
++import time
++
++import torch
++
++sys.path.insert(0, r"F:\ai project\scripts")
++sys.path.insert(0, r"G:\zluda\bench")
++
++LAYER_D, LAYER_H = 168, 3
++HEAD_DIM = LAYER_D // LAYER_H
++
++
++def build(mode, seed=0):
++    import os
++
++    os.environ["GDN2_FUSED"] = mode
++    from attn_impls import make_attn
++
++    torch.manual_seed(seed)
++    return make_attn("gdn2", LAYER_D, LAYER_H).to("cuda").train()
++
++
++def inputs(batch=2, seq=256):
++    torch.manual_seed(0)
++    q = (torch.randn(batch, seq, LAYER_H, HEAD_DIM, device="cuda") * 0.5).half()
++    k = (torch.randn(batch, seq, LAYER_H, HEAD_DIM, device="cuda") * 0.5).half()
++    v = (torch.randn(batch, seq, LAYER_H, HEAD_DIM, device="cuda") * 0.5).half()
++    return q, k, v
++
++
++def timed(fn, iters=10, warmup=3):
++    for _ in range(warmup):
++        fn()
++    torch.cuda.synchronize()
++    start = torch.cuda.Event(enable_timing=True)
++    end = torch.cuda.Event(enable_timing=True)
++    start.record()
++    for _ in range(iters):
++        fn()
++    end.record()
++    torch.cuda.synchronize()
++    return start.elapsed_time(end) / iters
++
++
++def wall_ms(fn, iters=200):
++    """End-to-end (CPU enqueue + GPU) cost, which is what a training loop sees.
++
++    CUDA-event timing below reports the GPU timeline only: eager launches run
++    ahead of the GPU, so its CPU cost is invisible there, while replay shows up
++    almost fully. Both numbers are reported for that reason.
++    """
++    for _ in range(20):
++        fn()
++    torch.cuda.synchronize()
++    t0 = time.perf_counter()
++    for _ in range(iters):
++        fn()
++    torch.cuda.synchronize()
++    return 1000.0 * (time.perf_counter() - t0) / iters
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--mode", default="0")
++    ap.add_argument("--iters", type=int, default=10)
++    ap.add_argument("--opt", action="store_true", help="include SGD step in the graph")
++    args = ap.parse_args()
++
++    model = build(args.mode)
++    opt = torch.optim.SGD(model.parameters(), lr=1e-3) if args.opt else None
++    q, k, v = inputs()
++
++    def step():
++        if opt is not None:
++            opt.zero_grad(set_to_none=True)
++        else:
++            model.zero_grad(set_to_none=True)
++        with torch.autocast("cuda", dtype=torch.float16):
++            out = model(q, k, v)
++        loss = out.float().pow(2).mean()
++        loss.backward()
++        if opt is not None:
++            opt.step()
++        return loss
++
++    # eager reference + timing
++    model.zero_grad(set_to_none=True)
++    loss_e = step().item()
++    torch.cuda.synchronize()
++    ref_grads = {n: p.grad.detach().clone() for n, p in model.named_parameters()
++                 if p.grad is not None}
++    t_eager = timed(step, args.iters)
++    w_eager = wall_ms(step, args.iters)
++
++    side = torch.cuda.Stream()
++    g = torch.cuda.CUDAGraph()
++    with torch.cuda.stream(side):
++        for _ in range(3):
++            step()
++        torch.cuda.synchronize()
++        with torch.cuda.graph(g):
++            loss_g = step()
++    g.replay()
++    torch.cuda.synchronize()
++    out_loss = loss_g.item()
++    grads_g = {n: p.grad.detach().clone() for n, p in model.named_parameters()
++               if p.grad is not None}
++    names = sorted(set(ref_grads) & set(grads_g))
++    grad_diff = max((ref_grads[n] - grads_g[n]).abs().max().item() for n in names) if names else 0.0
++    loss_diff = abs(out_loss - loss_e)
++    t_graph = timed(lambda: g.replay(), args.iters)
++    w_graph = wall_ms(lambda: g.replay(), args.iters)
++
++    res = {
++        "mode": args.mode, "opt": args.opt,
++        "eager_ms": round(t_eager, 3), "graph_ms": round(t_graph, 3),
++        "speedup": round(t_eager / t_graph, 3) if t_graph else 0.0,
++        "loss_eager": loss_e, "loss_graph": out_loss, "loss_absdiff": loss_diff,
++        "eager_wall_ms": round(w_eager, 3), "graph_wall_ms": round(w_graph, 3),
++        "wall_speedup": round(w_eager / w_graph, 3) if w_graph else 0.0,
++        "grad_maxdiff": grad_diff, "grads_compared": len(names),
++    }
++    print(json.dumps(res), flush=True)
++    print(f"mode={args.mode} opt={args.opt}: eager {t_eager:.3f} ms -> "
++          f"graph {t_graph:.3f} ms ({res['speedup']:.3f}x), "
++          f"loss diff {loss_diff:.3e}, grad diff {grad_diff:.3e}", flush=True)
++    print(f"mode={args.mode}: wall eager {w_eager:.3f} ms -> replay {w_graph:.3f} ms "
++          f"({res['wall_speedup']:.3f}x end-to-end)", flush=True)
++    print("GDN2 GRAPH BENCH OK", flush=True)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/bench/gdn2_graph_crash_probe.py b/bench/gdn2_graph_crash_probe.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ee2b3674fb2ac3069f21e9770c20a9847b85d630
+--- /dev/null
++++ b/bench/gdn2_graph_crash_probe.py
+@@ -0,0 +1,98 @@
++"""Probe when the plain `torch.cuda.graph(g)` recipe crashes inside
++hipStreamEndCapture for the gdn2 training step (gdn2_cudagraph.py crashed after
++10 timed eager iterations, but a 2-warmup bisect captured fine).
++
++One config per process: --pre-iters N [--clone-grads] [--side-stream]
++Exit code 0 = capture+replay OK; 0xC0000005 = hipStreamEndCapture crash.
++"""
++
++import argparse
++import sys
++
++import torch
++
++sys.path.insert(0, r"F:\ai project\scripts")
++
++LAYER_D, LAYER_H = 168, 3
++HEAD_DIM = LAYER_D // LAYER_H
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--pre-iters", type=int, default=0)
++    ap.add_argument("--clone-grads", action="store_true")
++    ap.add_argument("--side-stream", action="store_true")
++    ap.add_argument("--with-events", action="store_true",
++                    help="run an event-timed benchmark before capture (like gdn2_cudagraph)")
++    args = ap.parse_args()
++
++    import os
++
++    os.environ["GDN2_FUSED"] = "0"
++    from attn_impls import make_attn
++
++    torch.manual_seed(0)
++    model = make_attn("gdn2", LAYER_D, LAYER_H).to("cuda").train()
++    torch.manual_seed(0)
++    q = (torch.randn(2, 256, LAYER_H, HEAD_DIM, device="cuda") * 0.5).half()
++    k = (torch.randn(2, 256, LAYER_H, HEAD_DIM, device="cuda") * 0.5).half()
++    v = (torch.randn(2, 256, LAYER_H, HEAD_DIM, device="cuda") * 0.5).half()
++
++    def step():
++        model.zero_grad(set_to_none=True)
++        with torch.autocast("cuda", dtype=torch.float16):
++            out = model(q, k, v)
++        loss = out.float().pow(2).mean()
++        loss.backward()
++        return loss
++
++    def target(iters):
++        for _ in range(iters):
++            step()
++
++    def event_timing(iters=10):
++        for _ in range(3):
++            step()
++        torch.cuda.synchronize()
++        start = torch.cuda.Event(enable_timing=True)
++        end = torch.cuda.Event(enable_timing=True)
++        start.record()
++        for _ in range(iters):
++            step()
++        end.record()
++        torch.cuda.synchronize()
++        print(f"eager {start.elapsed_time(end) / iters:.3f} ms/step", flush=True)
++
++    if args.side_stream:
++        side = torch.cuda.Stream()
++        with torch.cuda.stream(side):
++            target(max(2, args.pre_iters) + 2)
++            torch.cuda.synchronize()
++            if args.clone_grads:
++                _ = {n: p.grad.detach().clone() for n, p in model.named_parameters()
++                     if p.grad is not None}
++            g = torch.cuda.CUDAGraph()
++            with torch.cuda.graph(g):
++                step()
++            g.replay()
++    else:
++        target(args.pre_iters)
++        torch.cuda.synchronize()
++        if args.with_events:
++            event_timing(10)
++        if args.clone_grads:
++            _ = {n: p.grad.detach().clone() for n, p in model.named_parameters()
++                 if p.grad is not None}
++        g = torch.cuda.CUDAGraph()
++        with torch.cuda.graph(g):
++            step()
++        g.replay()
++
++    torch.cuda.synchronize()
++    print(f"CAPTURE OK pre_iters={args.pre_iters} clone={args.clone_grads} "
++          f"side={args.side_stream}", flush=True)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/bench/gdn2_graph_parts.py b/bench/gdn2_graph_parts.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..204eb03a9cc7c09936b63946bf4bad0d136bfe08
+--- /dev/null
++++ b/bench/gdn2_graph_parts.py
+@@ -0,0 +1,130 @@
++"""Bisect where CUDA-graph capture crashes for the gdn2 training step.
++
++Run one part per process (a capture crash takes the whole process down):
++
++  python bench/gdn2_graph_parts.py --part gates
++  python bench/gdn2_graph_parts.py --part chunk
++  python bench/gdn2_graph_parts.py --part fwd
++  python bench/gdn2_graph_parts.py --part bwd
++
++Parts:
++  gates : gates GEMM (3 F.linear via cat) + activations (softplus/sigmoid chains)
++  chunk : fla chunk_gdn2 forward only (static prebuilt inputs, no_grad)
++  fwd   : full Gdn2FlaAttn.forward under no_grad
++  bwd   : forward+backward training step
++
++Exit code 0 and "PART ... OK" means capture + replay succeeded; a crash prints
++"C0000005" style codes in the launcher log.
++"""
++
++import argparse
++import os
++import sys
++import torch
++
++sys.path.insert(0, r"F:\ai project\scripts")
++
++LAYER_D, LAYER_H = 168, 3
++HEAD_DIM = LAYER_D // LAYER_H
++
++
++def build(mode="0"):
++    os.environ["GDN2_FUSED"] = mode
++    from attn_impls import make_attn
++
++    torch.manual_seed(0)
++    return make_attn("gdn2", LAYER_D, LAYER_H).to("cuda").train()
++
++
++def inputs(batch=2, seq=256):
++    torch.manual_seed(0)
++    q = (torch.randn(batch, seq, LAYER_H, HEAD_DIM, device="cuda") * 0.5).half()
++    k = (torch.randn(batch, seq, LAYER_H, HEAD_DIM, device="cuda") * 0.5).half()
++    v = (torch.randn(batch, seq, LAYER_H, HEAD_DIM, device="cuda") * 0.5).half()
++    return q, k, v
++
++
++def capture(fn, warmup=3):
++    for _ in range(warmup):
++        fn()
++    torch.cuda.synchronize()
++    g = torch.cuda.CUDAGraph()
++    with torch.cuda.graph(g):
++        out = fn()
++    g.replay()
++    torch.cuda.synchronize()
++    ok = True
++    if torch.is_tensor(out):
++        ok = bool(torch.isfinite(out).all())
++    print(f"captured+replayed, finite={ok}", flush=True)
++    return g, out
++
++
++def main() -> int:
++    ap = argparse.ArgumentParser()
++    ap.add_argument("--part", required=True, choices=["gates", "chunk", "fwd", "bwd"])
++    ap.add_argument("--mode", default="0")
++    args = ap.parse_args()
++    part = args.part
++    q, k, v = inputs()
++    print(f"part={part} mode={args.mode} torch={torch.__version__}", flush=True)
++
++    if part == "gates":
++        m = build(args.mode)
++        B, S = q.shape[0], q.shape[1]
++
++        def fn():
++            with torch.autocast("cuda", dtype=torch.float16):
++                ga, ba, wa = m._gates_raw(q, B, S)
++                return m._gates_act(ga, ba, wa, B, S, LAYER_H, HEAD_DIM)[0]
++
++        capture(fn)
++
++    elif part == "chunk":
++        from fla.ops.gdn2 import chunk_gdn2
++
++        m = build(args.mode)
++        B, S = q.shape[0], q.shape[1]
++        with torch.autocast("cuda", dtype=torch.float16):
++            ga, ba, wa = m._gates_raw(q, B, S)
++            g, b, w = m._gates_act(ga, ba, wa, B, S, LAYER_H, HEAD_DIM)
++        qn, kn, vn = q.half(), k.half(), v.half()
++        scale = m.scale
++
++        def fn():
++            with torch.no_grad():
++                o, _ = chunk_gdn2(q=qn, k=kn, v=vn, g=g, b=b, w=w, scale=scale,
++                                  use_qk_l2norm_in_kernel=True, disable_recompute=True)
++            return o
++
++        capture(fn)
++
++    elif part == "fwd":
++        m = build(args.mode)
++
++        def fn():
++            with torch.no_grad():
++                with torch.autocast("cuda", dtype=torch.float16):
++                    return m(q, k, v)
++
++        capture(fn)
++
++    else:  # bwd
++        m = build(args.mode)
++
++        def fn():
++            m.zero_grad(set_to_none=True)
++            with torch.autocast("cuda", dtype=torch.float16):
++                out = m(q, k, v)
++            loss = out.float().pow(2).mean()
++            loss.backward()
++            return out
++
++        capture(fn, warmup=2)
++
++    print(f"PART {part} OK", flush=True)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
 diff --git a/bench/gemv.py b/bench/gemv.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..9c5f5609f080fd02d1e5069efa2fbf4b3ac5d2c1
@@ -9552,6 +10129,149 @@ index 0000000000000000000000000000000000000000..fcbefeabd1e0e8465822f498ccefa82b
 +
 +if __name__ == "__main__":
 +    sys.exit(main())
+diff --git a/bench/graph_replay_latency.py b/bench/graph_replay_latency.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..0a5399c6e1115e467c4358f2fe863c3805ea5020
+--- /dev/null
++++ b/bench/graph_replay_latency.py
+@@ -0,0 +1,68 @@
++"""Diagnose CUDA-graph replay latency on ZLUDA (see graph_replay_scale.py for
++the first, possibly GPU-contended measurement).
++
++For N chained tiny kernels report:
++  * eager average (event-timed, 20 iters),
++  * first graph replay (wall clock, one sync),
++  * per-replay wall clock for 5 single replays (each synced),
++  * pipelined event-timed average over 20 replays.
++"""
++
++import json
++import time
++
++import torch
++
++
++def event_ms(fn, iters=20, warmup=5):
++    for _ in range(warmup):
++        fn()
++    torch.cuda.synchronize()
++    start = torch.cuda.Event(enable_timing=True)
++    end = torch.cuda.Event(enable_timing=True)
++    start.record()
++    for _ in range(iters):
++        fn()
++    end.record()
++    torch.cuda.synchronize()
++    return start.elapsed_time(end) / iters
++
++
++def main() -> int:
++    for n in (1, 4, 16, 64):
++        tensors = [torch.randn(512, 512, device="cuda", dtype=torch.float16) for _ in range(n)]
++
++        def run():
++            for t in tensors:
++                t.mul_(1.0625)
++
++        run()
++        torch.cuda.synchronize()
++        t_eager = event_ms(run)
++
++        g = torch.cuda.CUDAGraph()
++        with torch.cuda.graph(g):
++            run()
++        torch.cuda.synchronize()
++
++        t0 = time.perf_counter()
++        g.replay()
++        torch.cuda.synchronize()
++        t_first = (time.perf_counter() - t0) * 1e3
++
++        singles = []
++        for _ in range(5):
++            t0 = time.perf_counter()
++            g.replay()
++            torch.cuda.synchronize()
++            singles.append(round((time.perf_counter() - t0) * 1e3, 4))
++
++        t_pipe = event_ms(lambda: g.replay())
++        print(json.dumps({"n": n, "eager_ms": round(t_eager, 4), "first_replay_ms": round(t_first, 3),
++                          "single_replays_ms": singles, "pipelined_ms": round(t_pipe, 4)}), flush=True)
++    print("GRAPH LATENCY OK", flush=True)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/bench/graph_replay_scale.py b/bench/graph_replay_scale.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..738fcaab6deea1b6bfe363dc38c26349fee3b0a8
+--- /dev/null
++++ b/bench/graph_replay_scale.py
+@@ -0,0 +1,63 @@
++"""Measure CUDA-graph replay overhead vs eager launch for N chained kernels.
++
++Motivation: capturing the gdn2 training step with the side-stream recipe gives
++exact numerics but replay is ~7x slower than eager (0.283 ms -> 1.973 ms).
++This script isolates whether HIP's graph replay has a per-node cost on gfx1010
++by capturing chains of N tiny elementwise kernels and timing both paths.
++
++Run under run-zluda.cmd.
++"""
++
++import json
++import sys
++
++import torch
++
++
++def timed(fn, iters=20, warmup=5):
++    for _ in range(warmup):
++        fn()
++    torch.cuda.synchronize()
++    start = torch.cuda.Event(enable_timing=True)
++    end = torch.cuda.Event(enable_timing=True)
++    start.record()
++    for _ in range(iters):
++        fn()
++    end.record()
++    torch.cuda.synchronize()
++    return start.elapsed_time(end) / iters
++
++
++def main() -> int:
++    results = []
++    for n in (1, 4, 16, 64, 256):
++        tensors = [torch.randn(512, 512, device="cuda", dtype=torch.float16) for _ in range(n)]
++
++        def run():
++            for t in tensors:
++                t.mul_(1.0625)  # exact in fp16: just a per-tensor kernel launch
++
++        run()
++        torch.cuda.synchronize()
++        t_eager = timed(run)
++
++        g = torch.cuda.CUDAGraph()
++        with torch.cuda.graph(g):
++            run()
++        torch.cuda.synchronize()
++        t_graph = timed(lambda: g.replay())
++
++        results.append({"n": n, "eager_ms": round(t_eager, 4), "graph_ms": round(t_graph, 4),
++                        "ratio": round(t_eager / t_graph, 3) if t_graph else 0.0})
++        print(json.dumps(results[-1]), flush=True)
++
++    print("=== summary ===", flush=True)
++    for r in results:
++        print(f"n={r['n']:4d}  eager {r['eager_ms']:.4f} ms  graph {r['graph_ms']:.4f} ms  "
++              f"eager/graph={r['ratio']:.3f}", flush=True)
++    print("GRAPH SCALE OK", flush=True)
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
 diff --git a/bench/hip_gemv_proto.py b/bench/hip_gemv_proto.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..88664ca2a73075d875ee74ea4d22705c5909b07d
@@ -34007,10 +34727,10 @@ index 0000000000000000000000000000000000000000..82c3b4d2e1117e04f122c378af7c46ff
 +   артефактах 29.11 + двух лёгких проверках (torch-import/is_pinned, CPU pre-commit).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..9a5cd345743ba9fa61122d7364c9db84322801c1
+index 0000000000000000000000000000000000000000..aaf99f704f7db400a6b4aa9d3e8983b91053114d
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,327 @@
+@@ -0,0 +1,360 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -34338,6 +35058,39 @@ index 0000000000000000000000000000000000000000..9a5cd345743ba9fa61122d7364c9db84
 +  поэтому после `cargo build` нужно запускать `tools\deploy_shims.ps1`
 +  (обновляет versioned-копии; `-Check` — только проверка). Занятые чужими
 +  процессами файлы скрипт перечисляет и завершается с кодом 1.
++
++## 2026-12-11: CUDA graphs (починка capture и быстрый replay), packed `setp`
++
++- **Крах `hipStreamEndCapture` при захвате backward.** Причина: autograd во время capture делает
++  `hipEventRecord` на capture-стриме, затем `hipStreamWaitEvent` с другого стрима → `hipErrorStreamCaptureImplicit`,
++  после чего вендорный рантайм падает в `hipStreamEndCapture` (0xC0000005). Фикс в `zluda/src/impl/stream.rs`:
++  реестр событий, созданных внутри capture (`capture_events`), ожидание на них не передаётся в HIP; `event.rs`
++  снимает событие с учёта при destroy; `memory.rs` не делает эмулирующее зануление с `hipStreamSynchronize`
++  во время capture.
++- **Replay теперь исполняет ZLUDA, а не `hipGraphLaunch`.** Во время capture записываются launch/memcpy/memset
++  (`function.rs`, `memory.rs`), аргументы копируются, а `cuGraphLaunch` проигрывает план обычными HIP-вызовами.
++  Библиотечные GEMM (cuBLAS/cuBLASLt) записываются через экспорты `zluda_graph_is_capturing` /
++  `zluda_graph_record_library` (`zluda_blas/src/graph_hook.rs`, `zluda_blaslt/src/graph_hook.rs`) и проигрываются
++  вызовом тех же `rocblas_gemm_ex`/rocBLASLt. Неподдерживаемый узел → fallback на `hipGraphLaunch`;
++  `ZLUDA_GRAPH_HIP_REPLAY=1` — принудительно вендорный путь.
++- **Цифры (gdn2 D=168 H=3, batch 2 seq 256, `bench/gdn2_graph_bench2.py`, wall-clock, `--iters 50`)**:
++  mode 0 eager 2.61–3.31 мс → replay **1.87 мс (1.40–1.77x)**; mode 1 (GDN2_FUSED=1) 2.97–3.14 →
++  **1.72–1.76 мс (1.72–1.78x)**; loss/grad diff 0.0. Вендорный `hipGraphLaunch` на том же графе — 1.99 мс ровно
++  (наш replay в 2–7x быстрее). План: 86 команд (80 ядер, 3 библиотечных GEMM, 3 D2D memcpy) = 86 узлов
++  вендорного графа.
++- **Важно про измерения.** `torch.cuda.Event` видит только GPU-таймлайн: у eager ~2.5 мс/шаг уходит на
++  CPU-очередь и в событие не попадает, а replay ставит 86 команд за ~0.1 мс. Поэтому event-числа показывают
++  «граф в 6–10x медленнее», хотя сквозной цикл обучения с графом в 1.4–1.8x быстрее. В бенче теперь есть
++  `eager_wall_ms`/`graph_wall_ms`/`wall_speedup` — решения по обучению принимать по wall.
++- **Ограничения.** Legacy default stream захватывать по-прежнему нельзя (ограничение HIP). После HIP-capture
++  обычные eager-запуски в том же процессе остаются медленнее (~2.5 мс/шаг); воспроизводится и на чисто
++  вендорном пути — побочный эффект HIP, не нашего рекордера. Графы помогают launch-bound нагрузкам,
++  GPU-bound шагу не дают ничего.
++- **Packed `setp`.** `emit_setp` (`ptx/src/pass/llvm/emit.rs`) распаковывает `f16x2/bf16x2/u16x2/s16x2`,
++  сравнивает половины отдельно и пишет два предиката — это чинило падение torch.compile/Triton
++  (relu/clamp/where fp16). Батарея блокеров 13/13, включая torch.compile mm+relu.
++- **Диагностика.** `ZLUDA_GRAPH_DEBUG=1` (типы узлов/план), `ZLUDA_GRAPH_STATS=1|2` (план и CPU-времена),
++  `ZLUDA_DUMP_DIR` (IR/asm модулей).
 diff --git a/docs/CROSS_BACKEND_COMPARISON.md b/docs/CROSS_BACKEND_COMPARISON.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a7530564f
@@ -34474,14 +35227,19 @@ index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a
 \ No newline at end of file
 diff --git a/docs/CUDA_GRAPHS_ZLUDA.md b/docs/CUDA_GRAPHS_ZLUDA.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..373e89e85dcf35f05f532a240135367b9c7abdcf
+index 0000000000000000000000000000000000000000..b2646f5d4a0c2fa62c732a6b0715d96c1136b927
 --- /dev/null
 +++ b/docs/CUDA_GRAPHS_ZLUDA.md
-@@ -0,0 +1,209 @@
-+# CUDA graphs under ZLUDA on gfx1010
+@@ -0,0 +1,299 @@
++﻿# CUDA graphs under ZLUDA on gfx1010
 +
-+Status 2026-11-25: **working for PyTorch `torch.cuda.CUDAGraph`** after adding
++Status 2026-11-25: **working for PyTorch torch.cuda.CUDAGraph** after adding
 +three missing driver-API entry points to this fork.
++
++Status 2026-12-11: **capture crash fixed and replay reimplemented in ZLUDA** —
++see the last section for the implicit-capture fix, the driver-level recording
++architecture, cross-DLL library capture and the end-to-end numbers (1.4–1.8x
++faster than eager on the gdn2 training step).
 +
 +## Why it matters for decode
 +
@@ -34658,35 +35416,120 @@ index 0000000000000000000000000000000000000000..373e89e85dcf35f05f532a240135367b
 +decode on this card.
 +
 +
-+## Проверка и замеры CUDA graphs (2026-11-29, clean run)
++## РџСЂРѕРІРµСЂРєР° Рё Р·Р°РјРµСЂС‹ CUDA graphs (2026-11-29, clean run)
 +
-+**Вердикт: CUDA graphs работают полноценно для capture/replay на ZLUDA/RDNA1.**
-+Проверено (`bench/cudagraph_quick.py`, `bench/cudagraph_verify.py`,
-+артефакты `bench/results/cudagraph_quick.json`, `cudagraph_verify.json`):
++**Р’РµСЂРґРёРєС‚: CUDA graphs СЂР°Р±РѕС‚Р°СЋС‚ РїРѕР»РЅРѕС†РµРЅРЅРѕ РґР»СЏ capture/replay РЅР° ZLUDA/RDNA1.**
++РџСЂРѕРІРµСЂРµРЅРѕ (`bench/cudagraph_quick.py`, `bench/cudagraph_verify.py`,
++Р°СЂС‚РµС„Р°РєС‚С‹ `bench/results/cudagraph_quick.json`, `cudagraph_verify.json`):
 +
-+| проверка | результат |
++| РїСЂРѕРІРµСЂРєР° | СЂРµР·СѓР»СЊС‚Р°С‚ |
 +|---|---|
-+| capture цепочки из 12 ядер (GEMM rocBLAS + relu/add/mul) | OK |
-+| replay после смены входных данных | OK, совпадает с eager (err 0.0) |
-+| capture полного decode-шага Qwen2.5-0.5B (включая Triton GEMV/attention) | OK |
-+| детерминизм: greedy-токены graph vs eager | **8/8 совпали** (fused и plain) |
-+| двойной replay / повторный запуск | OK |
-+| микро-бенч 12 ядер: eager 107.7 мкс → graph 94.4 мкс | **1.14x** (снятие launch overhead) |
++| capture С†РµРїРѕС‡РєРё РёР· 12 СЏРґРµСЂ (GEMM rocBLAS + relu/add/mul) | OK |
++| replay РїРѕСЃР»Рµ СЃРјРµРЅС‹ РІС…РѕРґРЅС‹С… РґР°РЅРЅС‹С… | OK, СЃРѕРІРїР°РґР°РµС‚ СЃ eager (err 0.0) |
++| capture РїРѕР»РЅРѕРіРѕ decode-С€Р°РіР° Qwen2.5-0.5B (РІРєР»СЋС‡Р°СЏ Triton GEMV/attention) | OK |
++| РґРµС‚РµСЂРјРёРЅРёР·Рј: greedy-С‚РѕРєРµРЅС‹ graph vs eager | **8/8 СЃРѕРІРїР°Р»Рё** (fused Рё plain) |
++| РґРІРѕР№РЅРѕР№ replay / РїРѕРІС‚РѕСЂРЅС‹Р№ Р·Р°РїСѓСЃРє | OK |
++| РјРёРєСЂРѕ-Р±РµРЅС‡ 12 СЏРґРµСЂ: eager 107.7 РјРєСЃ в†’ graph 94.4 РјРєСЃ | **1.14x** (СЃРЅСЏС‚РёРµ launch overhead) |
 +
-+Замеры скорости декода (Qwen2.5-0.5B fp16, контекст 1024, greedy):
-+| режим | ms/токен | токенов/с |
++Р—Р°РјРµСЂС‹ СЃРєРѕСЂРѕСЃС‚Рё РґРµРєРѕРґР° (Qwen2.5-0.5B fp16, РєРѕРЅС‚РµРєСЃС‚ 1024, greedy):
++| СЂРµР¶РёРј | ms/С‚РѕРєРµРЅ | С‚РѕРєРµРЅРѕРІ/СЃ |
 +|---|---|---|
-+| eager (обычный цикл, с выбором токена) | 22.63 | 44.2 |
-+| CUDA-graph replay (без обратной связи) | 10.88 | 91.9 |
++| eager (РѕР±С‹С‡РЅС‹Р№ С†РёРєР», СЃ РІС‹Р±РѕСЂРѕРј С‚РѕРєРµРЅР°) | 22.63 | 44.2 |
++| CUDA-graph replay (Р±РµР· РѕР±СЂР°С‚РЅРѕР№ СЃРІСЏР·Рё) | 10.88 | 91.9 |
 +| CUDA-graph replay + fused attention | 8.63 | **115.8** |
-+| CUDA-graph generate end-to-end (с argmax/item) | 13.77 | 72.6 |
++| CUDA-graph generate end-to-end (СЃ argmax/item) | 13.77 | 72.6 |
 +| CUDA-graph generate + fused attention | 11.07 | **90.4** |
 +
-+Итог: графы реально снимают launch-оверхед CPU (на eager-цикле экономия 1.6-2.1x
-+end-to-end, 2.1-2.6x в режиме replay-замера), токены идентичны eager.
-+Ограничения: фиксированные формы/буферы (вход обновляется через статические
-+тензоры), `cuGraphExecUpdate`/memory-nodes отдельно не проверялись; capture
-+требует non-default stream (torch.cuda.graph на side-stream).
++РС‚РѕРі: РіСЂР°С„С‹ СЂРµР°Р»СЊРЅРѕ СЃРЅРёРјР°СЋС‚ launch-РѕРІРµСЂС…РµРґ CPU (РЅР° eager-С†РёРєР»Рµ СЌРєРѕРЅРѕРјРёСЏ 1.6-2.1x
++end-to-end, 2.1-2.6x РІ СЂРµР¶РёРјРµ replay-Р·Р°РјРµСЂР°), С‚РѕРєРµРЅС‹ РёРґРµРЅС‚РёС‡РЅС‹ eager.
++РћРіСЂР°РЅРёС‡РµРЅРёСЏ: С„РёРєСЃРёСЂРѕРІР°РЅРЅС‹Рµ С„РѕСЂРјС‹/Р±СѓС„РµСЂС‹ (РІС…РѕРґ РѕР±РЅРѕРІР»СЏРµС‚СЃСЏ С‡РµСЂРµР· СЃС‚Р°С‚РёС‡РµСЃРєРёРµ
++С‚РµРЅР·РѕСЂС‹), `cuGraphExecUpdate`/memory-nodes РѕС‚РґРµР»СЊРЅРѕ РЅРµ РїСЂРѕРІРµСЂСЏР»РёСЃСЊ; capture
++С‚СЂРµР±СѓРµС‚ non-default stream (torch.cuda.graph РЅР° side-stream).
++
++
++## 2026-12-11: capture crash fixed, replay reimplemented in ZLUDA
++
++### What was broken
++
++1. **`hipStreamEndCapture` crash (0xC0000005) when capturing autograd backward.**
++   During a captured backward PyTorch's autograd engine does
++   `hipEventCreateWithFlags` -> `hipEventRecord` on the capture stream ->
++   `hipStreamWaitEvent` from the default stream -> `hipEventDestroy`. A wait on
++   an event that the captured graph itself produced is an implicit-capture
++   violation: `hipStreamGetCaptureInfo` starts returning
++   `hipErrorStreamCaptureImplicit`, and the vendor runtime then crashes in
++   `hipStreamEndCapture`. Capture modes (global/thread-local/relaxed) made no
++   difference; `torch.autograd.set_multithreading_enabled(False)` did not help.
++
++   Fix (`zluda/src/impl/stream.rs`): while a capture is active, remember the
++   event handles recorded on the capture stream (`ACTIVE_CAPTURES` counter +
++   `capture_events` set). `cuStreamWaitEvent` on one of those events is dropped
++   (the graph already orders that work); the event is forgotten on destroy.
++   `zluda/src/impl/memory.rs` also skips the emulated zero-fill
++   (`hipMemsetD8Async` + `hipStreamSynchronize`) while capturing, because that
++   synchronize is another implicit-capture violation.
++
++2. **Replay was slower than eager.** `hipGraphLaunch` costs ~5-6 us per node on
++   this runtime; the gdn2 training step has 86 nodes, so replay took ~1.99 ms
++   against 0.26 ms of GPU work. ZLUDA now records the capture itself and
++   re-executes it with ordinary HIP calls.
++
++### Architecture
++
++- `zluda/src/impl/graph.rs` — `Command::{Kernel, Memcpy, Memset, Library}`,
++  `KernelArgs::{Array, Packed}` (arguments copied at launch time, pointers
++  precomputed once), a `Recorder` filled during capture, `graph_plans()` on
++  `hipGraph_t` and `exec_plans()` on `hipGraphExec_t`. `capture_begin` /
++  `capture_end` / `capture_abort` are driven from `stream.rs`; `launch` replays
++  the plan (kernel = `hipModuleLaunchKernel`, memcpy = `hipMemcpyAsync`,
++  memset = `hipMemsetD8/D16/D32Async`) and falls back to `hipGraphLaunch` when
++  the capture contained anything the recorder cannot reproduce.
++  `ZLUDA_GRAPH_HIP_REPLAY=1` forces the vendor path (A/B), `ZLUDA_GRAPH_DEBUG=1`
++  and `ZLUDA_GRAPH_STATS=1|2` are diagnostics, and outside a capture the whole
++  recording path costs one atomic load.
++- `zluda/src/impl/function.rs` / `memory.rs` — every launch/memcpy/memset made
++  while a capture is active is recorded with a copy of its arguments
++  (`Function::explicit_args_size_align`, extended with per-kernel argument
++  sizes derived from the PTX AST in `zluda/src/impl/module.rs`).
++- **Cross-DLL library capture.** `cublas64_*.dll` / `cublasLt64_*.dll` call
++  rocBLAS directly, so their kernels are invisible to `function.rs`. Both shims
++  now expose `zluda_graph_is_capturing` / `zluda_graph_record_library`
++  (`zluda_blas/src/graph_hook.rs`, `zluda_blaslt/src/graph_hook.rs`), record an
++  opaque GEMM payload while capturing and replay it by calling the same
++  `rocblas_gemm_ex` / `rocblaslt` matmul on the target stream. The per-step
++  gdn2 graph contains 2 cublasLt GEMMs + 1 cuBLAS GEMM; without this the plan
++  would silently miss 3 of 83 nodes.
++
++### Numbers (gdn2 layer D=168 H=3, batch 2 seq 256, `bench/gdn2_graph_bench2.py`)
++
++| mode | eager wall | replay wall | speedup | loss/grad diff |
++|---|---|---|---|---|
++| 0 (layer only) | 2.61-3.31 ms | 1.87 ms | **1.40-1.77x** | 0.0 / 0.0 |
++| 1 (GDN2_FUSED=1) | 2.97-3.14 ms | 1.72-1.76 ms | **1.72-1.78x** | 0.0 / 0.0 |
++
++Vendor `hipGraphLaunch` on the same graph: 1.99 ms flat (no plan), i.e. the
++custom replay is 2-7x faster than the vendor replay path. `--iters 50` wall
++numbers are stable across runs; the recorded plan is 86 commands (80 kernels,
++3 library GEMMs, 3 D2D memcpys) matching the vendor graph's 86 nodes.
++
++**Measurement caveat.** `torch.cuda.Event` brackets only the GPU timeline:
++eager's CPU enqueue cost (~2.6 ms/step on this stack) is invisible there, while
++replay enqueues in ~0.1 ms and its GPU work shows up almost fully. That is why
++the event-timed `graph_ms` looks 6-10x worse than `eager_ms` while the
++end-to-end training loop is 1.4-1.8x faster with graphs. The benchmark now
++reports `eager_wall_ms` / `graph_wall_ms` next to the event numbers; use the
++wall numbers for training-loop decisions.
++
++### Known limits
++
++- Capturing the legacy default stream is still unsupported (HIP restriction);
++  capture on a `torch.cuda.Stream`.
++- After a HIP capture, ordinary eager launches stay slower in the same process
++  (~2.5 ms/step here) even after the graph is destroyed; reproduced with
++  `ZLUDA_GRAPH_HIP_REPLAY=1`, so it is a vendor HIP capture side effect, not
++  ZLUDA's recorder. Do not mix a long-lived captured graph with eager training
++  in one process when measuring.
++- Graphs help launch-bound workloads; a GPU-bound step sees no win.
 diff --git a/docs/ENGINE_COMPARISON_REMATRIX.md b/docs/ENGINE_COMPARISON_REMATRIX.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..aa6786a7e4c5d83d96eae7036b392920e4ad7204
@@ -53499,7 +54342,7 @@ index 8daa637e8ebf740e1c8eb76edcdbfdcdd58e2938..454c9b6a455ffe74de64c96724d0cfc2
  pub use pass::TranslateError;
 +pub use pass::baked_bitcode;
 diff --git a/ptx/src/pass/llvm/emit.rs b/ptx/src/pass/llvm/emit.rs
-index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..e06fc9751e09140b7a0fd23ed84476977774629c 100644
+index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..90de7f2deb5728e38d44c84fb98a2ac512361d8a 100644
 --- a/ptx/src/pass/llvm/emit.rs
 +++ b/ptx/src/pass/llvm/emit.rs
 @@ -67,9 +67,10 @@ pub(crate) fn run<'input>(
@@ -53596,7 +54439,50 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..e06fc9751e09140b7a0fd23ed8447697
              ast::Instruction::CpAsyncWaitGroup { .. } => Ok(()), // nop
              ast::Instruction::CpAsyncWaitAll { .. } => Ok(()), // nop
              ast::Instruction::GridDepControl { .. } => Ok(()), // nop
-@@ -3022,7 +3046,7 @@ impl<'a> MethodEmitContext<'a> {
+@@ -1942,8 +1966,40 @@ impl<'a> MethodEmitContext<'a> {
+         data: ptx_parser::SetpData,
+         arguments: ptx_parser::SetpArgs<SpirvWord>,
+     ) -> Result<(), TranslateError> {
+-        if data.type_.packed_type().is_some() {
+-            return Err(error_todo_msg("setp with a packed type not yet supported"));
++        if let Some(scalar_type) = data.type_.packed_type() {
++            // PTX `setp.*.f16x2 p|q, a, b` (and the bf16x2/u16x2/s16x2 forms)
++            // compares the low and high halves independently: p receives the
++            // low-half result and q the high-half result. LLVM represents the
++            // packed operands as <2 x T> vectors, so unpack both halves,
++            // compare them with the scalar path and bind the two predicates.
++            // Triton emits this for patterns like `mask = a > b; mask |= a != a;
++            // tl.where(mask, a, b)` on fp16 (torch.compile/inductor relu/clamp).
++            let src1 = self.resolver.value(arguments.src1)?;
++            let src2 = self.resolver.value(arguments.src2)?;
++            let i32_llvm = get_scalar_type(self.context, ast::ScalarType::S32);
++            let zero = unsafe { LLVMConstInt(i32_llvm, 0, 0) };
++            let one = unsafe { LLVMConstInt(i32_llvm, 1, 0) };
++            let src1_0 = unsafe {
++                LLVMBuildExtractElement(self.builder, src1, zero, LLVM_UNNAMED.as_ptr())
++            };
++            let src1_1 =
++                unsafe { LLVMBuildExtractElement(self.builder, src1, one, LLVM_UNNAMED.as_ptr()) };
++            let src2_0 = unsafe {
++                LLVMBuildExtractElement(self.builder, src2, zero, LLVM_UNNAMED.as_ptr())
++            };
++            let src2_1 =
++                unsafe { LLVMBuildExtractElement(self.builder, src2, one, LLVM_UNNAMED.as_ptr()) };
++            let scalar_data = ptx_parser::SetpData {
++                type_: scalar_type,
++                ..data
++            };
++            let result_0 = self.emit_setp_impl(scalar_data, src1_0, src2_0)?;
++            let result_1 = self.emit_setp_impl(scalar_data, src1_1, src2_1)?;
++            self.resolver.register(arguments.dst1, result_0);
++            if let Some(dst2) = arguments.dst2 {
++                self.resolver.register(dst2, result_1);
++            }
++            return Ok(());
+         }
+         let src1 = self.resolver.value(arguments.src1)?;
+         let src2 = self.resolver.value(arguments.src2)?;
+@@ -3022,7 +3078,7 @@ impl<'a> MethodEmitContext<'a> {
              ),
          };
          let intrinsic = format!("{}.{}\0", prefix, LLVMTypeDisplay(data.type_));
@@ -53605,7 +54491,7 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..e06fc9751e09140b7a0fd23ed8447697
              unsafe { CStr::from_bytes_with_nul_unchecked(intrinsic.as_bytes()) },
              Some(arguments.dst),
              vec![&data.type_.into()],
-@@ -3042,6 +3066,15 @@ impl<'a> MethodEmitContext<'a> {
+@@ -3042,6 +3098,15 @@ impl<'a> MethodEmitContext<'a> {
              ],
              metadata,
          )?;
@@ -53621,7 +54507,7 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..e06fc9751e09140b7a0fd23ed8447697
          Ok(())
      }
  
-@@ -3295,11 +3328,71 @@ impl<'a> MethodEmitContext<'a> {
+@@ -3295,11 +3360,71 @@ impl<'a> MethodEmitContext<'a> {
          data: CpAsyncDetails,
          arguments: CpAsyncArgs<SpirvWord>,
      ) -> Result<(), TranslateError> {
@@ -53694,7 +54580,7 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..e06fc9751e09140b7a0fd23ed8447697
  
          let from_type = unsafe { LLVMIntTypeInContext(self.context, (src_size as u32) * 8) };
  
-@@ -3313,6 +3406,9 @@ impl<'a> MethodEmitContext<'a> {
+@@ -3313,6 +3438,9 @@ impl<'a> MethodEmitContext<'a> {
          unsafe {
              LLVMSetAlignment(load, cp_size.as_u64() as u32);
          }
@@ -53704,7 +54590,7 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..e06fc9751e09140b7a0fd23ed8447697
  
          let extended = unsafe { LLVMBuildZExt(self.builder, load, to_type, LLVM_UNNAMED.as_ptr()) };
  
-@@ -3323,6 +3419,148 @@ impl<'a> MethodEmitContext<'a> {
+@@ -3323,6 +3451,148 @@ impl<'a> MethodEmitContext<'a> {
          Ok(())
      }
  
@@ -53853,7 +54739,7 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..e06fc9751e09140b7a0fd23ed8447697
      fn flush_denormals(
          &mut self,
          type_: ptx_parser::ScalarType,
-@@ -3554,6 +3792,11 @@ impl<'a> MethodEmitContext<'a> {
+@@ -3554,6 +3824,11 @@ impl<'a> MethodEmitContext<'a> {
              }
              _ => return Err(error_unreachable()),
          };
@@ -53865,7 +54751,7 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..e06fc9751e09140b7a0fd23ed8447697
          let pred = get_scalar_type(self.context, ast::ScalarType::Pred);
          let zero = unsafe { LLVMConstInt(pred, 0, 0) };
          self.emit_intrinsic(
-@@ -3579,6 +3822,40 @@ impl<'a> MethodEmitContext<'a> {
+@@ -3579,6 +3854,40 @@ impl<'a> MethodEmitContext<'a> {
          Ok(())
      }
  
@@ -53906,7 +54792,7 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..e06fc9751e09140b7a0fd23ed8447697
      fn emit_trap(&mut self) -> Result<(), TranslateError> {
          self.emit_intrinsic(c"llvm.trap", None, vec![], vec![])?;
          unsafe { LLVMBuildUnreachable(self.builder) };
-@@ -4157,7 +4434,10 @@ impl std::fmt::Display for LLVMTypeDisplay {
+@@ -4157,7 +4466,10 @@ impl std::fmt::Display for LLVMTypeDisplay {
              | ast::ScalarType::S16
              | ast::ScalarType::E4m3x2
              | ast::ScalarType::E5m2x2 => write!(f, "i16"),
@@ -53918,7 +54804,7 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..e06fc9751e09140b7a0fd23ed8447697
              ast::ScalarType::B64 | ast::ScalarType::U64 | ast::ScalarType::S64 => write!(f, "i64"),
              ptx_parser::ScalarType::B128 => write!(f, "i128"),
              ast::ScalarType::F16 => write!(f, "f16"),
-@@ -4257,8 +4537,16 @@ impl FloatingPoint {
+@@ -4257,8 +4569,16 @@ impl FloatingPoint {
          src2: LLVMValueRef,
      ) -> Result<LLVMValueRef, TranslateError> {
          match self.mode {
@@ -53936,7 +54822,7 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..e06fc9751e09140b7a0fd23ed8447697
              })),
              FloatingPointMode::Constrained => self.emit_constrained(
                  resolver,
-@@ -4282,8 +4570,14 @@ impl FloatingPoint {
+@@ -4282,8 +4602,14 @@ impl FloatingPoint {
          let src1 = resolver.value(src1)?;
          let src2 = resolver.value(src2)?;
          match self.mode {
@@ -53952,7 +54838,7 @@ index 079a8016fb4a1ee411a2073e6e6fa70a503a22b9..e06fc9751e09140b7a0fd23ed8447697
              })),
              FloatingPointMode::Constrained => self.emit_constrained(
                  resolver,
-@@ -4328,8 +4622,14 @@ impl FloatingPoint {
+@@ -4328,8 +4654,14 @@ impl FloatingPoint {
          src2: LLVMValueRef,
      ) -> Result<LLVMValueRef, TranslateError> {
          match self.mode {
@@ -56345,11 +57231,11 @@ index 0000000000000000000000000000000000000000..43373dd17f55c79899470daffdcdffb9
 +}
 diff --git a/tools/deploy_shims.ps1 b/tools/deploy_shims.ps1
 new file mode 100644
-index 0000000000000000000000000000000000000000..67aae458e8b696e51051734850a880b10b10fa00
+index 0000000000000000000000000000000000000000..fc827e93291dfa1621a06cc0d0ce988edae02299
 --- /dev/null
 +++ b/tools/deploy_shims.ps1
 @@ -0,0 +1,106 @@
-+<#
++﻿<#
 +.SYNOPSIS
 +Refresh the versioned ZLUDA shim copies that zluda_redirect.dll resolves at
 +runtime (cublas64_11.dll, cublasLt64_11.dll, ...) from freshly built artifacts.
@@ -56453,7 +57339,7 @@ index 0000000000000000000000000000000000000000..67aae458e8b696e51051734850a880b1
 +    Write-Host "Close the processes that load those DLLs (e.g. python.exe, ComfyUI, llama.cpp) and rerun this script." -ForegroundColor Yellow
 +    exit 1
 +}
-+Write-Host ("DEPLOY OK: {0} file(s) refreshed, {1} already current" -f $copied.Count, ($map.Values | Measure-Object -Sum | Select-Object -ExpandProperty Sum) - $copied.Count) -ForegroundColor Green
++Write-Host ("DEPLOY OK: {0} file(s) refreshed, {1} already current" -f $copied.Count, ((($map.Values | ForEach-Object { @($_).Count }) | Measure-Object -Sum).Sum - $copied.Count)) -ForegroundColor Green
 +exit 0
 diff --git a/tools/doctor.ps1 b/tools/doctor.ps1
 new file mode 100644
@@ -57868,12 +58754,100 @@ index d4342e7168a84dcd0329a6073d83163644a56df2..9db8c965aac79304a418039f797aee70
      }
      function::launch_kernel(
          f,
+diff --git a/zluda/src/impl/event.rs b/zluda/src/impl/event.rs
+index 0392e73533da0649bfae8b6e3a47eb1011ed99e1..7b3cfaece8a0bff23e08e7485f8e82168f2b7173 100644
+--- a/zluda/src/impl/event.rs
++++ b/zluda/src/impl/event.rs
+@@ -1,3 +1,4 @@
++use crate::r#impl::stream as stream_impl;
+ use hip_runtime_sys::*;
+ 
+ pub(crate) unsafe fn create(event: *mut hipEvent_t, flags: ::core::ffi::c_uint) -> hipError_t {
+@@ -27,11 +28,16 @@ pub(crate) unsafe fn query(event: hipEvent_t) -> hipError_t {
+ }
+ 
+ pub(crate) unsafe fn destroy_v2(event: hipEvent_t) -> hipError_t {
++    stream_impl::forget_event(event);
+     hipEventDestroy(event)
+ }
+ 
+ pub(crate) unsafe fn record(event: hipEvent_t, stream: hipStream_t) -> hipError_t {
+-    hipEventRecord(event, stream)
++    let result = hipEventRecord(event, stream);
++    if result.is_ok() {
++        stream_impl::note_event_recorded(event);
++    }
++    result
+ }
+ 
+ pub(crate) unsafe fn record_with_flags(
+@@ -47,7 +53,7 @@ pub(crate) unsafe fn record_with_flags(
+         return hipError_t::ErrorInvalidValue;
+     }
+ 
+-    hipEventRecord(event, stream)
++    record(event, stream)
+ }
+ 
+ pub(crate) unsafe fn synchronize(event: hipEvent_t) -> hipError_t {
+diff --git a/zluda/src/impl/function.rs b/zluda/src/impl/function.rs
+index b4761e12a5f2ee1da5e74c5606287345cad77277..0ce4bf9181b8d9649e230ed822866c1bc0148a22 100644
+--- a/zluda/src/impl/function.rs
++++ b/zluda/src/impl/function.rs
+@@ -1,10 +1,11 @@
+-use crate::r#impl::driver;
++﻿use crate::r#impl::driver;
+ use cuda_types::cuda::{CUerror, CUfunction, CUfunction_attribute, CUkernel};
+ use dark_api::FunctionArgInfo;
+ use hip_runtime_sys::*;
+ use std::mem;
+ 
+ pub(crate) struct Function {
++    pub(crate) name: String,
+     pub(crate) base: hipFunction_t,
+     pub(crate) sm_version: u32,
+     pub(crate) explicit_args_size_align: Option<Vec<FunctionArgInfo>>,
+@@ -93,7 +94,19 @@ pub(crate) unsafe fn launch_kernel(
+     kernel_params: *mut *mut ::core::ffi::c_void,
+     extra: *mut *mut ::core::ffi::c_void,
+ ) -> hipError_t {
+-    if let Some(extra) = extra.cast::<[usize; 5]>().as_ref() {
++    // While a stream capture is active, record the launch so the executable
++    // graph can be replayed with ordinary HIP launches (see impl::graph).
++    crate::r#impl::graph::record_launch(
++        f.name.as_str(),
++        f.base,
++        [grid_dim_x, grid_dim_y, grid_dim_z],
++        [block_dim_x, block_dim_y, block_dim_z],
++        shared_mem_bytes,
++        stream,
++        kernel_params,
++        extra,
++        f.explicit_args_size_align.as_deref(),
++    );    if let Some(extra) = extra.cast::<[usize; 5]>().as_ref() {
+         match extra {
+             [CU_LAUNCH_PARAM_BUFFER_POINTER, pointer, CU_LAUNCH_PARAM_BUFFER_SIZE, size, CU_LAUNCH_PARAM_END] =>
+             {
+@@ -210,3 +223,7 @@ mod tests {
+         assert_eq!(ptx_version, 60);
+     }
+ }
++
++
++
++
 diff --git a/zluda/src/impl/graph.rs b/zluda/src/impl/graph.rs
-index 9776c16a5a7f4d36f3253f0bc512f00dd927117c..1c313210035b58ed9637b15ddb397a0f87c38472 100644
+index 9776c16a5a7f4d36f3253f0bc512f00dd927117c..f7b7581d1c0c6f1f395860183829bd96a0a65018 100644
 --- a/zluda/src/impl/graph.rs
 +++ b/zluda/src/impl/graph.rs
-@@ -2,6 +2,11 @@ use cuda_types::cuda::{CUerror, CUgraphExecUpdateResult, CUresult, CUresultConst
+@@ -1,20 +1,777 @@
+-use cuda_types::cuda::{CUerror, CUgraphExecUpdateResult, CUresult, CUresultConsts};
++﻿use cuda_types::cuda::{CUerror, CUgraphExecUpdateResult, CUresult, CUresultConsts};
++use dark_api::FunctionArgInfo;
  use hip_runtime_sys::*;
++use std::collections::HashMap;
++use std::ffi::c_void;
++use std::sync::{Arc, Mutex, OnceLock};
  use zluda_common::FromCuda;
  
 +pub(crate) unsafe fn create(graph: &mut hipGraph_t, flags: ::core::ffi::c_uint) -> hipError_t {
@@ -57884,8 +58858,814 @@ index 9776c16a5a7f4d36f3253f0bc512f00dd927117c..1c313210035b58ed9637b15ddb397a0f
  pub(crate) unsafe fn destroy(graph: hipGraph_t) -> hipError_t {
      hipGraphDestroy(graph)
  }
-@@ -79,3 +84,13 @@ pub(crate) unsafe fn instantiate_with_flags(
+ 
++/// Kernel arguments copied while a stream capture is active.
++enum KernelArgs {
++    /// One heap buffer per kernel argument (cudart-style `kernelParams` array).
++    /// `pointers` is built once when the launch is recorded; the buffers are
++    /// owned by this value, so their addresses stay valid for every replay and
++    /// no per-replay allocation is needed.
++    Array {
++        buffers: Vec<Vec<u8>>,
++        pointers: Vec<*mut c_void>,
++    },
++    /// A CUDA packed-argument buffer (`CU_LAUNCH_PARAM_BUFFER_POINTER` protocol).
++    Packed { buffer: Vec<u8>, extra: [usize; 5] },
++}
++
++/// Library DLL whose work was captured through a different CUDA shim
++/// (`cublas64_*.dll` / `cublasLt64_*.dll`).
++///
++/// Those shims call rocBLAS directly, so their kernels are invisible to
++/// [`record_launch`] but present in the vendor graph. They record an opaque
++/// payload through [`zluda_graph_record_library`] and replay it by calling
++/// back into the shim that produced it.
++#[derive(Clone, Copy)]
++enum LibraryTarget {
++    Blas,
++    BlasLt,
++}
++
++impl LibraryTarget {
++    fn from_u32(value: u32) -> Option<Self> {
++        match value {
++            1 => Some(Self::Blas),
++            2 => Some(Self::BlasLt),
++            _ => None,
++        }
++    }
++
++    fn replay_export(self) -> &'static [u8] {
++        match self {
++            Self::Blas => b"zluda_blas_graph_replay\0",
++            Self::BlasLt => b"zluda_blaslt_graph_replay\0",
++        }
++    }
++
++    fn modules(self) -> &'static [&'static [u8]] {
++        match self {
++            Self::Blas => &[
++                b"cublas64_11.dll\0",
++                b"cublas64_12.dll\0",
++                b"cublas64_13.dll\0",
++                b"cublas.dll\0",
++            ],
++            Self::BlasLt => &[
++                b"cublasLt64_11.dll\0",
++                b"cublasLt64_12.dll\0",
++                b"cublasLt64_13.dll\0",
++                b"cublaslt.dll\0",
++            ],
++        }
++    }
++}
++
++/// One captured operation, replayed by [`launch`].
++///
++/// ZLUDA records the launches itself instead of reading them back out of the
++/// HIP graph: `hipGraphKernelNodeGetParams` is documented as beta API, and on
++/// the RDNA1 Windows runtime its `kernelParams` array is not launch-ready
++/// (replaying it through `hipModuleLaunchKernel` crashes with 0xC0000005).
++///
++/// Replaying the captured graph through `hipGraphLaunch` costs tens of
++/// microseconds per node on this runtime, which made training-step graphs
++/// several times slower than eager execution, so ZLUDA re-executes the
++/// recorded operations with ordinary HIP launches instead.
++enum Command {
++    Kernel {
++        name: String,
++        func: hipFunction_t,
++        grid: [u32; 3],
++        block: [u32; 3],
++        shared_mem_bytes: u32,
++        args: KernelArgs,
++    },
++    Memcpy {
++        dst: *mut c_void,
++        src: *const c_void,
++        size: usize,
++        kind: hipMemcpyKind,
++    },
++    Memset {
++        dst: hipDeviceptr_t,
++        element_size: u32,
++        value: u32,
++        width: usize,
++    },
++    Library {
++        target: LibraryTarget,
++        kind: u32,
++        payload: Vec<u8>,
++    },
++}
++
++// Raw pointers are only read during replay. Captured argument bytes are owned
++// by the plan; device buffers and host staging buffers stay alive for as long
++// as the executable graph does (an H2D memcpy node re-reads its source buffer
++// on every replay, as CUDA semantics require).
++unsafe impl Send for Command {}
++unsafe impl Sync for Command {}
++
++struct Plan(Vec<Command>);
++
++unsafe impl Send for Plan {}
++unsafe impl Sync for Plan {}
++
++struct Recorder {
++    stream: usize,
++    commands: Vec<Command>,
++    unsupported: bool,
++}
++
++fn recorder() -> &'static Mutex<Option<Recorder>> {
++    static RECORDER: OnceLock<Mutex<Option<Recorder>>> = OnceLock::new();
++    RECORDER.get_or_init(|| Mutex::new(None))
++}
++
++/// Returns 1 while a capture that ZLUDA plans to replay is active.
++///
++/// The CUDA shim DLLs (`cublas64_*.dll`, `cublasLt64_*.dll`) call this before
++/// launching rocBLAS work: such kernels are invisible to [`record_launch`]
++/// because they go straight to HIP, so they must be recorded explicitly,
++/// otherwise the recorded plan cannot reproduce the vendor graph.
++#[no_mangle]
++pub extern "C" fn zluda_graph_is_capturing() -> u32 {
++    if replay_disabled() {
++        return 0;
++    }
++    match recorder().lock() {
++        Ok(slot) => u32::from(slot.is_some()),
++        Err(_) => 0,
++    }
++}
++
++/// Append one opaque library operation to the capture plan.
++///
++/// `target` is 1 for cublas and 2 for cublasLt; `kind` and `payload` are
++/// defined by the shim that calls this. The payload is copied, so the caller
++/// may free it immediately. Returns 0 when recorded.
++#[no_mangle]
++pub unsafe extern "C" fn zluda_graph_record_library(
++    target: u32,
++    kind: u32,
++    payload: *const u8,
++    len: usize,
++) -> u32 {
++    if replay_disabled() || (payload.is_null() && len != 0) {
++        return 1;
++    }
++    let Some(target) = LibraryTarget::from_u32(target) else {
++        return 1;
++    };
++    let bytes = if len == 0 {
++        Vec::new()
++    } else {
++        std::slice::from_raw_parts(payload, len).to_vec()
++    };
++    let Ok(mut slot) = recorder().lock() else {
++        return 1;
++    };
++    let Some(recorder) = slot.as_mut() else {
++        return 1;
++    };
++    if recorder.unsupported {
++        return 1;
++    }
++    recorder.commands.push(Command::Library {
++        target,
++        kind,
++        payload: bytes,
++    });
++    0
++}
++
++type LibraryReplayFn = unsafe extern "C" fn(u32, *const u8, usize, *mut c_void) -> i32;
++
++/// Resolve the replay entry point of the shim that recorded the operation.
++unsafe fn resolve_library_replay(target: LibraryTarget) -> Option<LibraryReplayFn> {
++    extern "system" {
++        fn GetModuleHandleA(module_name: *const u8) -> *mut c_void;
++        fn GetProcAddress(module: *mut c_void, proc_name: *const u8) -> *mut c_void;
++    }
++    for module_name in target.modules() {
++        let module = GetModuleHandleA(module_name.as_ptr());
++        if module.is_null() {
++            continue;
++        }
++        let proc = GetProcAddress(module, target.replay_export().as_ptr());
++        if !proc.is_null() {
++            return Some(std::mem::transmute::<*mut c_void, LibraryReplayFn>(proc));
++        }
++    }
++    None
++}
++
++/// Plans captured on a `hipGraph_t`, keyed by the graph handle.
++fn graph_plans() -> &'static Mutex<HashMap<usize, Arc<Plan>>> {
++    static GRAPH_PLANS: OnceLock<Mutex<HashMap<usize, Arc<Plan>>>> = OnceLock::new();
++    GRAPH_PLANS.get_or_init(|| Mutex::new(HashMap::new()))
++}
++
++/// Plans attached to an executable graph, keyed by the `hipGraphExec_t` handle.
++fn exec_plans() -> &'static Mutex<HashMap<usize, Arc<Plan>>> {
++    static EXEC_PLANS: OnceLock<Mutex<HashMap<usize, Arc<Plan>>>> = OnceLock::new();
++    EXEC_PLANS.get_or_init(|| Mutex::new(HashMap::new()))
++}
++
++fn replay_disabled() -> bool {
++    // Escape hatch for A/B measurements and for debugging suspected replay
++    // problems: ZLUDA_GRAPH_HIP_REPLAY=1 keeps the vendor hipGraphLaunch path.
++    static DISABLED: OnceLock<bool> = OnceLock::new();
++    *DISABLED.get_or_init(|| std::env::var_os("ZLUDA_GRAPH_HIP_REPLAY").is_some())
++}
++
++fn debug_enabled() -> bool {
++    static DEBUG: OnceLock<bool> = OnceLock::new();
++    *DEBUG.get_or_init(|| std::env::var_os("ZLUDA_GRAPH_DEBUG").is_some())
++}
++
++/// Short one-line-per-launch diagnostics (plan used / vendor fallback),
++/// independent of the very verbose `ZLUDA_GRAPH_DEBUG` tracing.
++fn stats_enabled() -> bool {
++    static STATS: OnceLock<bool> = OnceLock::new();
++    *STATS.get_or_init(|| std::env::var_os("ZLUDA_GRAPH_STATS").is_some())
++}
++
++pub(crate) fn capture_begin(stream: hipStream_t) {
++    if replay_disabled() {
++        return;
++    }
++    if let Ok(mut slot) = recorder().lock() {
++        *slot = Some(Recorder {
++            stream: stream.0 as usize,
++            commands: Vec::new(),
++            unsupported: false,
++        });
++    }
++}
++
++pub(crate) fn capture_abort() {
++    if let Ok(mut slot) = recorder().lock() {
++        *slot = None;
++    }
++}
++
++pub(crate) fn capture_end(graph: hipGraph_t) {
++    if replay_disabled() {
++        return;
++    }
++    let commands = match recorder().lock() {
++        Ok(mut slot) => slot.take().and_then(|recorder| {
++            if recorder.unsupported {
++                if debug_enabled() {
++                    eprintln!("[graph] capture contains unsupported operations: vendor replay");
++                }
++                None
++            } else {
++                Some(recorder.commands)
++            }
++        }),
++        Err(_) => None,
++    };
++    if let Some(commands) = commands {
++        if !unsafe { capture_matches_graph(graph, &commands) } {
++            if debug_enabled() {
++                eprintln!("[graph] recorded commands do not match the vendor graph: vendor replay");
++            }
++            return;
++        }
++        if debug_enabled() || stats_enabled() {
++            let kernels = commands
++                .iter()
++                .filter(|c| matches!(c, Command::Kernel { .. }))
++                .count();
++            let library = commands
++                .iter()
++                .filter(|c| matches!(c, Command::Library { .. }))
++                .count();
++            let copies = commands.iter().filter(|c| matches!(c, Command::Memcpy { .. })).count();
++            let sets = commands.iter().filter(|c| matches!(c, Command::Memset { .. })).count();
++            eprintln!(
++                "[graph] captured {} commands (kernel {kernels}, library {library}, memcpy {copies}, memset {sets})",
++                commands.len()
++            );
++            if stats_enabled() {
++                for (index, command) in commands.iter().enumerate() {
++                    match command {
++                        Command::Kernel {
++                            name, grid, block, ..
++                        } => {
++                            eprintln!(
++                                "[graph] cmd {index}: kernel `{name}` grid={grid:?} block={block:?}"
++                            )
++                        }
++                        Command::Memcpy { size, .. } => {
++                            eprintln!("[graph] cmd {index}: memcpy size={size}")
++                        }
++                        Command::Memset { width, .. } => {
++                            eprintln!("[graph] cmd {index}: memset width={width}")
++                        }
++                        Command::Library { kind, payload, .. } => eprintln!(
++                            "[graph] cmd {index}: library kind={kind} payload={}",
++                            payload.len()
++                        ),
++                    }
++                }
++            }
++        }
++        if let Ok(mut plans) = graph_plans().lock() {
++            plans.insert(graph as usize, Arc::new(Plan(commands)));
++        }
++    }
++}
++
++/// Verify that the graph HIP captured contains exactly the operations we
++/// recorded at the CUDA API level.
++///
++/// Library launches (rocBLAS/hipBLASLt, rocFFT, ...) execute kernels through
++/// HIP internally, so a stream capture records them in the vendor graph but
++/// [`record_launch`] never sees them. Replaying such a graph from our plan
++/// would silently skip those kernels (e.g. every `torch.mm`), so a graph whose
++/// work-node counts differ from the recorded command counts must stay on the
++/// vendor `hipGraphLaunch` path. Wait nodes also disqualify the graph: they
++/// encode cross-stream dependencies that our sequential replay cannot model.
++unsafe fn capture_matches_graph(graph: hipGraph_t, commands: &[Command]) -> bool {
++    let mut node_count = 0usize;
++    if hipGraphGetNodes(graph, std::ptr::null_mut(), &mut node_count).is_err() {
++        return false;
++    }
++    let mut nodes: Vec<hipGraphNode_t> = vec![std::mem::zeroed(); node_count];
++    let mut returned = node_count;
++    if node_count != 0
++        && hipGraphGetNodes(graph, nodes.as_mut_ptr(), &mut returned).is_err()
++    {
++        return false;
++    }
++    nodes.truncate(returned);
++    let (mut kernels, mut copies, mut sets) = (0usize, 0usize, 0usize);
++    for node in nodes {
++        let mut node_type = hipGraphNodeType(0);
++        if hipGraphNodeGetType(node, &mut node_type).is_err() {
++            return false;
++        }
++        if node_type == hipGraphNodeType::hipGraphNodeTypeKernel {
++            kernels += 1;
++        } else if node_type == hipGraphNodeType::hipGraphNodeTypeMemcpy {
++            copies += 1;
++        } else if node_type == hipGraphNodeType::hipGraphNodeTypeMemset {
++            sets += 1;
++        } else if node_type == hipGraphNodeType::hipGraphNodeTypeEmpty
++            || node_type == hipGraphNodeType::hipGraphNodeTypeEventRecord
++        {
++            // No work, and record-only nodes do not change ordering.
++        } else {
++            return false;
++        }
++    }
++    let recorded_kernels = commands
++        .iter()
++        .filter(|c| matches!(c, Command::Kernel { .. } | Command::Library { .. }))
++        .count();
++    let recorded_copies = commands
++        .iter()
++        .filter(|c| matches!(c, Command::Memcpy { .. }))
++        .count();
++    let recorded_sets = commands
++        .iter()
++        .filter(|c| matches!(c, Command::Memset { .. }))
++        .count();
++    if debug_enabled() {
++        eprintln!(
++            "[graph] vendor nodes: kernel {kernels}, memcpy {copies}, memset {sets}; recorded: kernel {recorded_kernels}, memcpy {recorded_copies}, memset {recorded_sets}"
++        );
++    }
++    kernels == recorded_kernels && copies == recorded_copies && sets == recorded_sets
++}
++
++/// Mark the capture on `stream` as not replayable; the graph then goes through
++/// `hipGraphLaunch`. Used for node kinds this recorder does not understand.
++pub(crate) fn mark_unsupported(stream: hipStream_t) {
++    if replay_disabled() {
++        return;
++    }
++    if let Ok(mut slot) = recorder().lock() {
++        if let Some(recorder) = slot.as_mut() {
++            if recorder.stream == stream.0 as usize {
++                if debug_enabled() {
++                    eprintln!("[graph] external wait during capture: vendor replay");
++                }
++                recorder.unsupported = true;
++            }
++        }
++    }
++}
++
++/// Mark any active capture as not replayable (used by operations whose stream
++/// is not passed to the wrapper, such as the synchronous copy helpers).
++pub(crate) fn mark_unsupported_any() {
++    if replay_disabled() {
++        return;
++    }
++    if let Ok(mut slot) = recorder().lock() {
++        if let Some(recorder) = slot.as_mut() {
++            recorder.unsupported = true;
++        }
++    }
++}
++
++/// Copy kernel arguments out of a launch that happens while capturing.
++unsafe fn capture_args(
++    kernel_params: *mut *mut c_void,
++    extra: *mut *mut c_void,
++    arg_info: Option<&[FunctionArgInfo]>,
++) -> Option<KernelArgs> {
++    if !extra.is_null() {
++        let protocol = &*(extra as *const [usize; 5]);
++        if protocol[0] != 1 || protocol[2] != 2 || protocol[4] != 0 {
++            // Unknown extra convention: let the vendor graph run this capture.
++            return None;
++        }
++        let src = protocol[1] as *const u8;
++        let size = protocol[3];
++        if src.is_null() && size != 0 {
++            return None;
++        }
++        let mut buffer = vec![0u8; size];
++        if size != 0 {
++            std::ptr::copy_nonoverlapping(src, buffer.as_mut_ptr(), size);
++        }
++        let extra = [1, buffer.as_ptr() as usize, 2, buffer.len(), 3];
++        return Some(KernelArgs::Packed { buffer, extra });
++    }
++    let arg_info = arg_info?;
++    if kernel_params.is_null() && !arg_info.is_empty() {
++        return None;
++    }
++    let mut arguments = Vec::with_capacity(arg_info.len());
++    for (index, info) in arg_info.iter().enumerate() {
++        let src = *kernel_params.add(index) as *const u8;
++        if src.is_null() {
++            return None;
++        }
++        let size = info.size as usize;
++        let mut buffer = vec![0u8; size];
++        if size != 0 {
++            std::ptr::copy_nonoverlapping(src, buffer.as_mut_ptr(), size);
++        }
++        arguments.push(buffer);
++    }
++    let pointers = arguments
++        .iter()
++        .map(|argument| argument.as_ptr() as *mut c_void)
++        .collect();
++    Some(KernelArgs::Array {
++        buffers: arguments,
++        pointers,
++    })
++}
++
++pub(crate) fn record_launch(
++    name: &str,
++    func: hipFunction_t,
++    grid: [u32; 3],
++    block: [u32; 3],
++    shared_mem_bytes: u32,
++    stream: hipStream_t,
++    kernel_params: *mut *mut c_void,
++    extra: *mut *mut c_void,
++    arg_info: Option<&[FunctionArgInfo]>,
++) {
++    // Fast path: ordinary launches outside a capture must not pay for the lock
++    // or the environment lookups below.
++    if !crate::r#impl::stream::capture_in_progress() || replay_disabled() {
++        return;
++    }
++    let Ok(mut slot) = recorder().lock() else {
++        return;
++    };
++    let Some(recorder) = slot.as_mut() else {
++        return;
++    };
++    if recorder.stream != stream.0 as usize || recorder.unsupported {
++        return;
++    }
++    let args = match unsafe { capture_args(kernel_params, extra, arg_info) } {
++        Some(args) => args,
++        None => {
++            if debug_enabled() {
++                eprintln!(
++                    "[graph] unrecordable launch: extra={:?} kernel_params_null={} arg_info={}",
++                    extra,
++                    kernel_params.is_null(),
++                    arg_info.map(|info| info.len()).unwrap_or(0)
++                );
++            }
++            recorder.unsupported = true;
++            return;
++        }
++    };
++    recorder.commands.push(Command::Kernel {
++        name: name.to_owned(),
++        func,
++        grid,
++        block,
++        shared_mem_bytes,
++        args,
++    });
++}
++
++pub(crate) fn record_memcpy(
++    dst: *mut c_void,
++    src: *const c_void,
++    size: usize,
++    kind: hipMemcpyKind,
++    stream: hipStream_t,
++) {
++    // Fast path: ordinary launches outside a capture must not pay for the lock
++    // or the environment lookups below.
++    if !crate::r#impl::stream::capture_in_progress() || replay_disabled() {
++        return;
++    }
++    let Ok(mut slot) = recorder().lock() else {
++        return;
++    };
++    let Some(recorder) = slot.as_mut() else {
++        return;
++    };
++    if recorder.stream != stream.0 as usize || recorder.unsupported {
++        return;
++    }
++    recorder.commands.push(Command::Memcpy {
++        dst,
++        src,
++        size,
++        kind,
++    });
++}
++
++pub(crate) fn record_memset(
++    dst: hipDeviceptr_t,
++    element_size: u32,
++    value: u32,
++    width: usize,
++    stream: hipStream_t,
++) {
++    // Fast path: ordinary launches outside a capture must not pay for the lock
++    // or the environment lookups below.
++    if !crate::r#impl::stream::capture_in_progress() || replay_disabled() {
++        return;
++    }
++    let Ok(mut slot) = recorder().lock() else {
++        return;
++    };
++    let Some(recorder) = slot.as_mut() else {
++        return;
++    };
++    if recorder.stream != stream.0 as usize || recorder.unsupported {
++        return;
++    }
++    recorder.commands.push(Command::Memset {
++        dst,
++        element_size,
++        value,
++        width,
++    });
++}
++
++unsafe fn replay(plan: &Plan, stream: hipStream_t) -> hipError_t {
++    let debug = debug_enabled();
++    let slow_trace = std::env::var_os("ZLUDA_GRAPH_STATS")
++        .map(|value| value == "2")
++        .unwrap_or(false);
++    let replay_start = std::time::Instant::now();
++    let gpu_trace = std::env::var_os("ZLUDA_GRAPH_STATS")
++        .map(|value| value == "3")
++        .unwrap_or(false);
++    let mut gpu_events: Vec<(hipEvent_t, hipEvent_t)> = Vec::new();
++    for (index, command) in plan.0.iter().enumerate() {
++        let command_start = std::time::Instant::now();
++        let mut gpu_start: hipEvent_t = std::ptr::null_mut();
++        let mut gpu_end: hipEvent_t = std::ptr::null_mut();
++        if gpu_trace {
++            hipEventCreate(&mut gpu_start);
++            hipEventCreate(&mut gpu_end);
++            hipEventRecord(gpu_start, stream);
++        }
++        let result = match command {
++            Command::Kernel {
++                name: _,
++                func,
++                grid,
++                block,
++                shared_mem_bytes,
++                args,
++            } => {
++                if debug {
++                    eprintln!("[graph] replay #{} kernel", index);
++                }
++                match args {
++                    KernelArgs::Array { pointers, .. } => hipModuleLaunchKernel(
++                        *func,
++                        grid[0],
++                        grid[1],
++                        grid[2],
++                        block[0],
++                        block[1],
++                        block[2],
++                        *shared_mem_bytes,
++                        stream,
++                        pointers.as_ptr() as *mut *mut c_void,
++                        std::ptr::null_mut(),
++                    ),
++                    KernelArgs::Packed { extra, .. } => hipModuleLaunchKernel(
++                        *func,
++                        grid[0],
++                        grid[1],
++                        grid[2],
++                        block[0],
++                        block[1],
++                        block[2],
++                        *shared_mem_bytes,
++                        stream,
++                        std::ptr::null_mut(),
++                        extra.as_ptr() as *mut *mut c_void,
++                    ),
++                }
++            }
++            Command::Memcpy {
++                dst,
++                src,
++                size,
++                kind,
++            } => {
++                if debug {
++                    eprintln!(
++                        "[graph] replay #{} memcpy kind={:?} size={} src={:?} dst={:?}",
++                        index, kind, size, src, dst
++                    );
++                }
++                hipMemcpyAsync(*dst, *src, *size, *kind, stream)
++            }
++            Command::Memset {
++                dst,
++                element_size,
++                value,
++                width,
++            } => {
++                if debug {
++                    eprintln!("[graph] replay #{} memset {}", index, width);
++                }
++                match *element_size {
++                    1 => hipMemsetD8Async(*dst, *value as u8, *width, stream),
++                    2 => hipMemsetD16Async(*dst, *value as u16, *width, stream),
++                    4 => hipMemsetD32Async(*dst, *value as i32, *width, stream),
++                    _ => hipError_t::ErrorInvalidValue,
++                }
++            }
++            Command::Library {
++                target,
++                kind,
++                payload,
++            } => {
++                if debug {
++                    eprintln!(
++                        "[graph] replay #{} library kind={} payload={}",
++                        index,
++                        kind,
++                        payload.len()
++                    );
++                }
++                match resolve_library_replay(*target) {
++                    Some(callback) => {
++                        // The payload layout is private to the shim that
++                        // recorded it; it re-issues the same rocBLAS call on
++                        // the replay stream.
++                        let status =
++                            callback(*kind, payload.as_ptr(), payload.len(), stream.0 as *mut c_void);
++                        if status != 0 {
++                            if debug {
++                                eprintln!("[graph] library replay failed: status={status}");
++                            }
++                            return hipError_t::ErrorInvalidValue;
++                        }
++                        Ok(())
++                    }
++                    None => {
++                        if debug {
++                            eprintln!("[graph] library replay entry point not found");
++                        }
++                        return hipError_t::ErrorInvalidValue;
++                    }
++                }
++            }
++        };
++        if gpu_trace {
++            hipEventRecord(gpu_end, stream);
++            gpu_events.push((gpu_start, gpu_end));
++        }
++        if slow_trace {
++            let micros = command_start.elapsed().as_secs_f64() * 1e6;
++            if micros > 5.0 {
++                eprintln!("[graph] replay #{index} took {micros:.1} us");
++            }
++        }
++        if result.is_err() {
++            return result;
++        }
++    }
++    if gpu_trace {
++        if let Some((_, last_end)) = gpu_events.last() {
++            hipEventSynchronize(*last_end);
++        }
++        let mut total_ms = 0.0f32;
++        for (index, (start, end)) in gpu_events.iter().enumerate() {
++            let mut ms = 0.0f32;
++            if hipEventElapsedTime(&mut ms, *start, *end).is_ok() {
++                total_ms += ms;
++                if ms >= 0.01 {
++                    eprintln!("[graph] gpu #{index} {ms:.3} ms");
++                }
++            }
++        }
++        eprintln!("[graph] replay gpu total {total_ms:.3} ms");
++        for (start, end) in gpu_events.drain(..) {
++            hipEventDestroy(start);
++            hipEventDestroy(end);
++        }
++    }
++    if slow_trace {
++        let total = replay_start.elapsed().as_secs_f64() * 1e3;
++        eprintln!("[graph] replay cpu total {total:.3} ms");
++    }
++    Ok(())
++}
++
+ pub(crate) unsafe fn exec_destroy(graph_exec: hipGraphExec_t) -> hipError_t {
++    if let Ok(mut plans) = exec_plans().lock() {
++        plans.remove(&(graph_exec as usize));
++    }
+     hipGraphExecDestroy(graph_exec)
+ }
+-
+ pub(crate) fn exec_update_v2(
+     h_graph_exec: hipGraphExec_t,
+     h_graph: hipGraph_t,
+     result_info: &mut cuda_types::cuda::CUgraphExecUpdateResultInfo,
+ ) -> CUresult {
++    // The topology may change, so the recorded plan is no longer valid; the
++    // updated executable graph falls back to the vendor launcher.
++    if let Ok(mut plans) = exec_plans().lock() {
++        plans.remove(&(h_graph_exec as usize));
++    }
+     let mut h_error_node: hipGraphNode_t = unsafe { std::mem::zeroed() };
+     let mut update_result: hipGraphExecUpdateResult = hipGraphExecUpdateResult(0);
+     unsafe { hipGraphExecUpdate(h_graph_exec, h_graph, &mut h_error_node, &mut update_result) }?;
+@@ -68,14 +825,80 @@ pub(crate) unsafe fn get_nodes(
+     hipGraphGetNodes(graph, nodes, num_nodes)
+ }
+ 
++fn take_graph_plan(graph: hipGraph_t) -> Option<Arc<Plan>> {
++    if replay_disabled() {
++        return None;
++    }
++    graph_plans()
++        .lock()
++        .ok()
++        .and_then(|mut plans| plans.remove(&(graph as usize)))
++}
++
+ pub(crate) unsafe fn instantiate_with_flags(
+     graph_exec: *mut hipGraphExec_t,
+     graph: hipGraph_t,
+     flags: u64,
+ ) -> hipError_t {
+-    hipGraphInstantiateWithFlags(graph_exec, graph, flags)
++    let plan = take_graph_plan(graph);
++    let result = hipGraphInstantiateWithFlags(graph_exec, graph, flags);
++    if result.is_ok() && !graph_exec.is_null() {
++        if let Some(plan) = plan {
++            if let Ok(mut plans) = exec_plans().lock() {
++                plans.insert(*graph_exec as usize, plan);
++            }
++        }
++    }
++    result
+ }
+ 
  pub(crate) unsafe fn launch(graph_exec: hipGraphExec_t, stream: hipStream_t) -> hipError_t {
++    let plan = exec_plans()
++        .lock()
++        .ok()
++        .and_then(|plans| plans.get(&(graph_exec as usize)).cloned());
++    if let Some(plan) = plan {
++        if debug_enabled() || stats_enabled() {
++            eprintln!("[graph] launch replay commands={}", plan.0.len());
++        }
++        return replay(&plan, stream);
++    }
++    if debug_enabled() || stats_enabled() {
++        eprintln!("[graph] launch vendor hipGraphLaunch (no plan)");
++    }
      hipGraphLaunch(graph_exec, stream)
  }
 +
@@ -57896,13 +59676,115 @@ index 9776c16a5a7f4d36f3253f0bc512f00dd927117c..1c313210035b58ed9637b15ddb397a0f
 +    log_buffer: *mut ::core::ffi::c_char,
 +    buffer_size: usize,
 +) -> hipError_t {
-+    hipGraphInstantiate(graph_exec, graph, error_node, log_buffer, buffer_size)
++    let plan = take_graph_plan(graph);
++    let result = hipGraphInstantiate(graph_exec, graph, error_node, log_buffer, buffer_size);
++    if result.is_ok() && !graph_exec.is_null() {
++        if let Some(plan) = plan {
++            if let Ok(mut plans) = exec_plans().lock() {
++                plans.insert(*graph_exec as usize, plan);
++            }
++        }
++    }
++    result
 +}
++
++
++
++
++
++
++
++
++
++
++
++
++
++
++
+diff --git a/zluda/src/impl/library.rs b/zluda/src/impl/library.rs
+index 98be33e67d006e7b248e7dd3c03c7428feba1c29..607e5047aa49f780eb43a44ed27ab7eab96a42f6 100644
+--- a/zluda/src/impl/library.rs
++++ b/zluda/src/impl/library.rs
+@@ -1,4 +1,4 @@
+-use crate::r#impl::{
++﻿use crate::r#impl::{
+     context, driver,
+     function::Function,
+     module::{self, Module},
+@@ -21,8 +21,8 @@ impl Library {
+         let module_lock = self.modules.get(device).ok_or(CUerror::INVALID_DEVICE)?;
+         *module_lock.get_or_init(|| match self.data {
+             LibraryData::Lazy(lib) => {
+-                let (module, sm_version, meta32) = module::load_hip_module(lib)?;
+-                Ok(Module::new(module, sm_version, meta32).wrap())
++                let (module, sm_version, meta32, arg_info) = module::load_hip_module(lib)?;
++                Ok(Module::new(module, sm_version, meta32, arg_info).wrap())
+             }
+             LibraryData::Eager(()) => Err(CUerror::NOT_SUPPORTED),
+         })
+@@ -197,3 +197,4 @@ mod tests {
+         );
+     }
+ }
++
 diff --git a/zluda/src/impl/memory.rs b/zluda/src/impl/memory.rs
-index f003ce074646f230c96c8cfa48063e6b666b9d9b..830d9de27eb3d5ef3336da965e7eef1ed0b3a5f1 100644
+index f003ce074646f230c96c8cfa48063e6b666b9d9b..e80b5de13808faf88090dba6e2b668ac23e68d95 100644
 --- a/zluda/src/impl/memory.rs
 +++ b/zluda/src/impl/memory.rs
-@@ -205,11 +205,180 @@ fn remove_allocation(ptr: *mut std::ffi::c_void) -> Result<(), CUerror> {
+@@ -1,6 +1,8 @@
+-use crate::r#impl::{
++﻿use crate::r#impl::{
+     context,
+     driver::{self},
++    graph,
++    stream,
+ };
+ use cuda_types::cuda::{CUerror, CUresult, CUresultConsts};
+ use hip_runtime_sys::*;
+@@ -32,6 +34,17 @@ unsafe fn fill_with_zero_and_register(
+     let drop_guard = DropGuard(|| {
+         unsafe { hipFree(dptr.0) }.ok();
+     });
++    if stream::capture_in_progress() {
++        // CUDA allows cudaMalloc during stream capture, but the allocation
++        // content is undefined; issuing hipMemsetD8Async/hipStreamSynchronize
++        // on the allocation stream while another stream is being captured is an
++        // implicit-capture violation and the vendor runtime corrupts the capture
++        // (access violation inside hipStreamEndCapture for autograd backward
++        // captures). Skip the zero-fill for the duration of the capture.
++        add_allocation(dptr.0, bytesize, cu_context)?;
++        mem::forget(drop_guard);
++        return Ok(());
++    }
+     let mut capturing_status = mem::zeroed();
+     hipStreamIsCapturing(hipStream_t(ptr::null_mut()), &mut capturing_status)?;
+     if capturing_status == hipStreamCaptureStatus::hipStreamCaptureStatusNone {
+@@ -113,6 +126,7 @@ pub(crate) fn set_d8_async(
+     n: usize,
+     stream: hipStream_t,
+ ) -> hipError_t {
++    graph::record_memset(dst, 1, value as u32, n, stream);
+     unsafe { hipMemsetD8Async(dst, value, n, stream) }
+ }
+ 
+@@ -130,6 +144,7 @@ pub(crate) fn set_d16_async(
+     n: usize,
+     stream: hipStream_t,
+ ) -> hipError_t {
++    graph::record_memset(dst, 2, value as u32, n, stream);
+     unsafe { hipMemsetD16Async(dst, value, n, stream) }
+ }
+ 
+@@ -143,6 +158,7 @@ pub(crate) fn set_d32_async(
+     n: usize,
+     stream: hipStream_t,
+ ) -> hipError_t {
++    graph::record_memset(dst, 4, value, n, stream);
+     unsafe { hipMemsetD32Async(dst, value as _, n, stream) }
+ }
+ 
+@@ -205,11 +221,180 @@ fn remove_allocation(ptr: *mut std::ffi::c_void) -> Result<(), CUerror> {
      Ok(())
  }
  
@@ -58086,7 +59968,63 @@ index f003ce074646f230c96c8cfa48063e6b666b9d9b..830d9de27eb3d5ef3336da965e7eef1e
  }
  
  pub(crate) unsafe fn copy_hto_d_async_v2(
-@@ -255,11 +424,14 @@ pub(crate) unsafe fn copy_async(
+@@ -218,6 +403,13 @@ pub(crate) unsafe fn copy_hto_d_async_v2(
+     byte_count: usize,
+     stream: hipStream_t,
+ ) -> hipError_t {
++    graph::record_memcpy(
++        dst_device.0,
++        src_host,
++        byte_count,
++        hipMemcpyKind::hipMemcpyHostToDevice,
++        stream,
++    );
+     hipMemcpyHtoDAsync(dst_device, src_host.cast_mut(), byte_count, stream)
+ }
+ 
+@@ -227,6 +419,13 @@ pub(crate) unsafe fn copy_dto_h_async_v2(
+     byte_count: usize,
+     stream: hipStream_t,
+ ) -> hipError_t {
++    graph::record_memcpy(
++        dst_host,
++        src_device.0,
++        byte_count,
++        hipMemcpyKind::hipMemcpyDeviceToHost,
++        stream,
++    );
+     hipMemcpyDtoHAsync(dst_host, src_device, byte_count, stream)
+ }
+ 
+@@ -236,6 +435,13 @@ pub(crate) unsafe fn copy_dto_d_async_v2(
+     byte_count: usize,
+     stream: hipStream_t,
+ ) -> hipError_t {
++    graph::record_memcpy(
++        dst_device.0,
++        src_device.0,
++        byte_count,
++        hipMemcpyKind::hipMemcpyDeviceToDevice,
++        stream,
++    );
+     hipMemcpyDtoDAsync(dst_device, src_device, byte_count, stream)
+ }
+ 
+@@ -245,6 +451,13 @@ pub(crate) unsafe fn copy_async(
+     byte_count: usize,
+     stream: hipStream_t,
+ ) -> hipError_t {
++    graph::record_memcpy(
++        dst.0,
++        src.0,
++        byte_count,
++        hipMemcpyKind::hipMemcpyDefault,
++        stream,
++    );
+     hipMemcpyAsync(
+         dst.0,
+         src.0,
+@@ -255,11 +468,14 @@ pub(crate) unsafe fn copy_async(
  }
  
  pub(crate) fn get_allocation_granularity(
@@ -58105,7 +60043,7 @@ index f003ce074646f230c96c8cfa48063e6b666b9d9b..830d9de27eb3d5ef3336da965e7eef1e
  }
  
  pub(crate) unsafe fn alloc_pitch_v2(
-@@ -310,6 +482,82 @@ pub(crate) unsafe fn set_d2d32_async(
+@@ -310,6 +526,82 @@ pub(crate) unsafe fn set_d2d32_async(
      hipMemset2DAsync(dst_device.0, dst_pitch, value as _, width, height, stream)
  }
  
@@ -58188,10 +60126,21 @@ index f003ce074646f230c96c8cfa48063e6b666b9d9b..830d9de27eb3d5ef3336da965e7eef1e
  pub(crate) unsafe fn copy_hto_a_v2(
      dst_array: hipArray_t,
      dst_offset: usize,
+@@ -346,3 +638,4 @@ pub(crate) unsafe fn alloc_host_v2(
+ ) -> hipError_t {
+     hipHostMalloc(pp, bytesize, 0)
+ }
++
 diff --git a/zluda/src/impl/module.rs b/zluda/src/impl/module.rs
-index d3a895b0dc474b2c8765b450a0aa9b6e121f3411..c40b3f418bceec997ebf48d2d090eb3111368709 100644
+index d3a895b0dc474b2c8765b450a0aa9b6e121f3411..376d88976038483447a4dff913f74cbcf46a5faa 100644
 --- a/zluda/src/impl/module.rs
 +++ b/zluda/src/impl/module.rs
+@@ -1,4 +1,4 @@
+-use super::driver;
++﻿use super::driver;
+ use crate::r#impl::{driver::GlobalState, function::Function};
+ use crate::r#impl::{function, surf};
+ use cuda_types::{cuda::*, dark_api::FatbinFileHeader};
 @@ -6,6 +6,7 @@ use dark_api::FunctionArgInfo;
  use hip_runtime_sys::*;
  use rustc_hash::FxHashMap;
@@ -58200,8 +60149,122 @@ index d3a895b0dc474b2c8765b450a0aa9b6e121f3411..c40b3f418bceec997ebf48d2d090eb31
  use std::sync::Mutex;
  use std::{
      borrow::Cow,
-@@ -242,9 +243,23 @@ fn get_best_ptx_and_compile(
+@@ -19,6 +20,11 @@ pub(crate) struct Module {
+     pub(crate) base: hipModule_t,
+     pub(crate) sm_version: u32,
+     pub(crate) bit32: Option<Metadata32Bit>,
++    // Per-kernel argument sizes recovered from the PTX AST. 32-bit kernels get
++    // them from `Metadata32Bit::explicit_args_size_align`; 64-bit kernels have
++    // no metadata for it, so recompute here (needed by the graph recorder to
++    // snapshot array-style launch arguments, see impl::graph::record_launch).
++    pub(crate) arg_info: FxHashMap<String, Vec<FunctionArgInfo>>,
+     mutable: Mutex<ModuleMutable>,
+ }
+ 
+@@ -41,6 +47,7 @@ impl ModuleMutable {
+                 let mut func_handle = unsafe { std::mem::zeroed() };
+                 unsafe { hipModuleGetFunction(&mut func_handle, module, entry.key().as_ptr()) }?;
+                 let func = Box::new(Function {
++                    name: entry.key().to_string_lossy().into_owned(),
+                     base: func_handle,
+                     sm_version,
+                     explicit_args_size_align,
+@@ -139,10 +146,16 @@ pub(crate) struct Global32Bit {
+ }
+ 
+ impl Module {
+-    pub(crate) fn new(base: hipModule_t, sm_version: u32, bit32: Option<Metadata32Bit>) -> Self {
++    pub(crate) fn new(
++        base: hipModule_t,
++        sm_version: u32,
++        bit32: Option<Metadata32Bit>,
++        arg_info: FxHashMap<String, Vec<FunctionArgInfo>>,
++    ) -> Self {
+         Self {
+             base,
+             sm_version,
++            arg_info,
+             mutable: Mutex::new(ModuleMutable {
+                 functions: FxHashMap::default(),
+                 surfrefs: FxHashMap::default(),
+@@ -153,21 +166,66 @@ impl Module {
+ 
+     pub(crate) fn get_function<'a>(&'a self, name: &CStr) -> Result<&'static Function, CUerror> {
+         let mut mutable = self.mutable.lock().map_err(|_| CUerror::UNKNOWN)?;
+-        let explicit_args = self.bit32.as_ref().and_then(|meta| {
+-            meta.explicit_args_size_align
+-                .get(name.to_str().ok()?)
+-                .map(Vec::clone)
+-        });
++        let explicit_args = self
++            .bit32
++            .as_ref()
++            .and_then(|meta| {
++                meta.explicit_args_size_align
++                    .get(name.to_str().ok()?)
++                    .map(Vec::clone)
++            })
++            .or_else(|| self.arg_info.get(name.to_str().ok()?).cloned());
+         mutable
+             .get_function(self.base, self.sm_version, name.to_owned(), explicit_args)
+             .map(|f| unsafe { (f as *const Function).as_ref().unwrap() })
+     }
+ }
+ 
++fn kernel_arg_info(
++    module: &ptx_parser::Module,
++) -> FxHashMap<String, Vec<FunctionArgInfo>> {
++    // Recover per-kernel parameter sizes from the PTX declarations. The
++    // recorder in impl::graph needs them to deep-copy array-style launch
++    // arguments (`cuLaunchKernel` passes one pointer per argument, the pointed
++    // values are caller-owned and die before a captured graph is replayed).
++    let mut result = FxHashMap::default();
++    for directive in &module.directives {
++        let ptx_parser::Directive::Method(_, function) = directive else {
++            continue;
++        };
++        let declaration = &function.func_directive;
++        if !declaration.name.is_kernel() {
++            continue;
++        }
++        let arguments = declaration
++            .input_arguments
++            .iter()
++            .map(|variable| match variable.info.v_type.layout() {
++                Some(layout) => FunctionArgInfo {
++                    size: layout.size() as u32,
++                    align: layout.align().min(u8::MAX as usize) as u32,
++                },
++                // texref/surfref are handles, i.e. pointers
++                None => FunctionArgInfo { size: 8, align: 8 },
++            })
++            .collect();
++        result.insert(declaration.name().to_string(), arguments);
++    }
++    result
++}
++
+ fn get_best_ptx_and_compile(
+     global_state: &GlobalState,
+     image: CodeLibraryRef<'_>,
+-) -> Result<(hipModule_t, u32, Option<Metadata32Bit>), CUerror> {
++) -> Result<
++    (
++        hipModule_t,
++        u32,
++        Option<Metadata32Bit>,
++        FxHashMap<String, Vec<FunctionArgInfo>>,
++    ),
++    CUerror,
++> {
+     let mut ptx_modules = Vec::new();
+     unsafe {
+         CodeLibraryRef::iterate_modules(image, |_, module| match module {
+@@ -240,11 +298,26 @@ fn get_best_ptx_and_compile(
+         }
+     };
      // TODO: get this information on initialization
++    let arg_info = kernel_arg_info(&module);
      let hip_properties = get_hip_properties()?;
      let gcn_arch = get_gcn_arch(&hip_properties)?;
 +    // gcn_arch may carry target features, e.g. "gfx1010:xnack-"
@@ -58224,7 +60287,7 @@ index d3a895b0dc474b2c8765b450a0aa9b6e121f3411..c40b3f418bceec997ebf48d2d090eb31
      };
      let mut cache_with_key = match (text, global_state.cache_path.as_ref()) {
          (Some(text), Some(p)) => (|| {
-@@ -257,9 +272,21 @@ fn get_best_ptx_and_compile(
+@@ -257,10 +330,22 @@ fn get_best_ptx_and_compile(
      let cached_binary = load_cached_binary(&mut cache_with_key);
      let (elf_module, sm_version, zluda32) = cached_binary
          .ok_or(CUerror::UNKNOWN)
@@ -58237,6 +60300,7 @@ index d3a895b0dc474b2c8765b450a0aa9b6e121f3411..c40b3f418bceec997ebf48d2d090eb31
 +        })?;
      let mut hip_module = unsafe { mem::zeroed() };
 -    unsafe { hipModuleLoadData(&mut hip_module, elf_module.as_ptr().cast()) }?;
+-    Ok((hip_module, sm_version, zluda32))
 +    let load_status = unsafe { hipModuleLoadData(&mut hip_module, elf_module.as_ptr().cast()) };
 +    if load_status.is_err() {
 +        eprintln!(
@@ -58245,10 +60309,28 @@ index d3a895b0dc474b2c8765b450a0aa9b6e121f3411..c40b3f418bceec997ebf48d2d090eb31
 +        );
 +        load_status?;
 +    }
-     Ok((hip_module, sm_version, zluda32))
++    Ok((hip_module, sm_version, zluda32, arg_info))
  }
  
-@@ -281,6 +308,14 @@ pub(crate) fn load_hip_module(
+ fn cow_bytes_to_str<'a>(data: Cow<'a, [u8]>) -> Option<Cow<'a, str>> {
+@@ -272,7 +357,15 @@ fn cow_bytes_to_str<'a>(data: Cow<'a, [u8]>) -> Option<Cow<'a, str>> {
+ 
+ pub(crate) fn load_hip_module(
+     library: CodeLibraryRef,
+-) -> Result<(hipModule_t, u32, Option<Metadata32Bit>), CUerror> {
++) -> Result<
++    (
++        hipModule_t,
++        u32,
++        Option<Metadata32Bit>,
++        FxHashMap<String, Vec<FunctionArgInfo>>,
++    ),
++    CUerror,
++> {
+     let global_state = driver::global_state()?;
+     get_best_ptx_and_compile(global_state, library)
+ }
+@@ -281,6 +374,14 @@ pub(crate) fn load_hip_module(
  struct ExtraCacheAttributes {
      is_debug: bool,
      clock_rate: u32,
@@ -58257,13 +60339,13 @@ index d3a895b0dc474b2c8765b450a0aa9b6e121f3411..c40b3f418bceec997ebf48d2d090eb31
 +    // (IR shims, device libs, PTX impl bitcode). Any change to those inputs
 +    // changes the cache key, so stale binaries can never be reused (RDNA1 A1).
 +    compiler_inputs: String,
-+    // RDNA1 A3: wavefront mode changes codegen, so it must be in the key —
++    // RDNA1 A3: wavefront mode changes codegen, so it must be in the key вЂ”
 +    // otherwise CU and WGP binaries would collide in the cache.
 +    wave64: bool,
  }
  
  fn get_hip_properties<'a>() -> Result<hipDeviceProp_tR0600, CUerror> {
-@@ -295,6 +330,20 @@ fn get_gcn_arch<'a>(props: &'a hipDeviceProp_tR0600) -> Result<&'a str, CUerror>
+@@ -295,6 +396,20 @@ fn get_gcn_arch<'a>(props: &'a hipDeviceProp_tR0600) -> Result<&'a str, CUerror>
      gcn_arch.to_str().map_err(|_| CUerror::UNKNOWN)
  }
  
@@ -58284,7 +60366,7 @@ index d3a895b0dc474b2c8765b450a0aa9b6e121f3411..c40b3f418bceec997ebf48d2d090eb31
  fn get_cache_key<'a, 'b>(
      isa: &'a str,
      text: &str,
-@@ -336,14 +385,33 @@ fn compile_and_cache(
+@@ -336,14 +451,33 @@ fn compile_and_cache(
      ast: ptx_parser::Module,
      cache_with_key: &mut Option<(zluda_cache::ModuleCache, zluda_cache::ModuleKey)>,
  ) -> Result<(Vec<u8>, u32, Option<Metadata32Bit>), CUerror> {
@@ -58292,7 +60374,7 @@ index d3a895b0dc474b2c8765b450a0aa9b6e121f3411..c40b3f418bceec997ebf48d2d090eb31
 +    // set ZLUDA_DUMP_DIR to a directory, each compiled module then leaves
 +    // zluda_<id>_linked.ll / _opt.ll / _asm / _o next to each other.
 +    // Note: cached modules don't recompile, so dumps appear only on a cache
-+    // miss — point at a fresh kernel (or clear the cache) when debugging.
++    // miss вЂ” point at a fresh kernel (or clear the cache) when debugging.
 +    static DUMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 +    let dump_hook: Option<Box<dyn Fn(&Vec<u8>, String)>> =
 +        std::env::var("ZLUDA_DUMP_DIR").ok().map(|dir| {
@@ -58319,7 +60401,7 @@ index d3a895b0dc474b2c8765b450a0aa9b6e121f3411..c40b3f418bceec997ebf48d2d090eb31
      let ptx_impl = llvm_module.linked_bitcode();
      let sm_version = llvm_module.metadata.sm_version;
      let metadata32 = llvm_module.metadata32.as_ref().map(Metadata32Bit::new);
-@@ -355,9 +423,12 @@ fn compile_and_cache(
+@@ -355,9 +489,12 @@ fn compile_and_cache(
          llvm_module.attributes_ir,
          llvm_module.metadata,
          llvm_module.metadata32,
@@ -58334,23 +60416,145 @@ index d3a895b0dc474b2c8765b450a0aa9b6e121f3411..c40b3f418bceec997ebf48d2d090eb31
      if let Some((cache, key)) = cache_with_key {
          key.last_access = zluda_cache::ModuleCache::time_now();
          cache.insert_module(key, &elf_module);
+@@ -372,16 +509,16 @@ pub(crate) fn load(module: &mut CUmodule, fname: &CStr) -> CUresult {
+     image.push(0);
+     let library = unsafe { CodeLibraryRef::try_load(image.as_ptr() as *const std::ffi::c_void) }
+         .map_err(|_| CUerror::NO_BINARY_FOR_GPU)?;
+-    let (hip_module, sm_version, meta32) = load_hip_module(library)?;
+-    *module = Module::new(hip_module, sm_version, meta32).wrap();
++    let (hip_module, sm_version, meta32, arg_info) = load_hip_module(library)?;
++    *module = Module::new(hip_module, sm_version, meta32, arg_info).wrap();
+     Ok(())
+ }
+ 
+ pub(crate) fn load_data(module: &mut CUmodule, image: &std::ffi::c_void) -> CUresult {
+     let library =
+         unsafe { CodeLibraryRef::try_load(image) }.map_err(|_| CUerror::NO_BINARY_FOR_GPU)?;
+-    let (hip_module, sm_version, meta32) = load_hip_module(library)?;
+-    *module = Module::new(hip_module, sm_version, meta32).wrap();
++    let (hip_module, sm_version, meta32, arg_info) = load_hip_module(library)?;
++    *module = Module::new(hip_module, sm_version, meta32, arg_info).wrap();
+     Ok(())
+ }
+ 
+@@ -463,3 +600,8 @@ pub(crate) unsafe fn get_surf_ref(
+     *surfref = &*result;
+     Ok(())
+ }
++
++
++
++
++
 diff --git a/zluda/src/impl/stream.rs b/zluda/src/impl/stream.rs
-index 708b043726b82c2622c2640260299c3d44c20e22..254902408fdd6e86416b6d5aa02102ac6cedd55d 100644
+index 708b043726b82c2622c2640260299c3d44c20e22..0cb1a0c2a719e9c25258a129fc2384eb66d54cd2 100644
 --- a/zluda/src/impl/stream.rs
 +++ b/zluda/src/impl/stream.rs
-@@ -20,6 +20,11 @@ pub(crate) fn destroy_v2(stream: hipStream_t) -> hipError_t {
+@@ -1,4 +1,63 @@
+-use hip_runtime_sys::*;
++﻿use hip_runtime_sys::*;
++use std::collections::HashSet;
++use std::sync::atomic::{AtomicUsize, Ordering};
++use std::sync::{Mutex, OnceLock};
++
++/// Events that were recorded while a stream capture was active. Waiting on such
++/// an event from a non-capturing stream is an implicit-capture violation: HIP
++/// reports `hipErrorStreamCaptureImplicit` on the next capture query and the
++/// vendor runtime corrupts the capture (access violation inside
++/// `hipStreamEndCapture`). PyTorch's autograd engine does exactly this when a
++/// backward pass is captured (it synchronizes the caller's default stream with
++/// an event recorded on the capturing stream); the wait is meaningless outside
++/// the captured graph, so ZLUDA drops it.
++fn capture_events() -> &'static Mutex<HashSet<usize>> {
++    static CAPTURE_EVENTS: OnceLock<Mutex<HashSet<usize>>> = OnceLock::new();
++    CAPTURE_EVENTS.get_or_init(|| Mutex::new(HashSet::new()))
++}
++
++pub(crate) fn note_event_recorded(event: hipEvent_t) {
++    let key = event as usize;
++    let mut events = capture_events()
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner());
++    if capture_in_progress() {
++        events.insert(key);
++    } else {
++        events.remove(&key);
++    }
++}
++
++pub(crate) fn forget_event(event: hipEvent_t) {
++    let key = event as usize;
++    let mut events = capture_events()
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner());
++    events.remove(&key);
++}
++
++fn is_capture_event(event: hipEvent_t) -> bool {
++    let key = event as usize;
++    let events = capture_events()
++        .lock()
++        .unwrap_or_else(|poisoned| poisoned.into_inner());
++    events.contains(&key)
++}
++
++/// Number of stream captures currently in progress. ZLUDA keeps this counter
++/// so that unrelated driver entry points (notably the zero-fill performed by
++/// `cuMemAlloc` in `memory.rs`) can avoid issuing stream operations on other
++/// streams while a capture is active: HIP's global capture mode treats such
++/// calls as implicit-capture violations and the vendor runtime can corrupt the
++/// capture (observed as an access violation inside `hipStreamEndCapture` when
++/// capturing an autograd backward pass). CUDA itself allows `cudaMalloc`
++/// during capture; the allocation content is undefined, so the zero-fill is
++/// simply skipped for the duration of the capture.
++static ACTIVE_CAPTURES: AtomicUsize = AtomicUsize::new(0);
++
++pub(crate) fn capture_in_progress() -> bool {
++    ACTIVE_CAPTURES.load(Ordering::Relaxed) > 0
++}
+ 
+ pub(crate) fn synchronize(stream: hipStream_t) -> hipError_t {
+     unsafe { hipStreamSynchronize(stream) }
+@@ -20,12 +79,36 @@ pub(crate) fn destroy_v2(stream: hipStream_t) -> hipError_t {
      unsafe { hipStreamDestroy(stream) }
  }
  
 +pub(crate) fn begin_capture(stream: hipStream_t) -> hipError_t {
++    crate::r#impl::graph::capture_begin(stream);
 +    // legacy (non-v2) cuStreamBeginCapture has no mode argument; CUDA uses
 +    // CU_STREAM_CAPTURE_MODE_GLOBAL semantics for it.
-+    unsafe { hipStreamBeginCapture(stream, hipStreamCaptureMode(0)) }
++    let result = unsafe { hipStreamBeginCapture(stream, hipStreamCaptureMode(0)) };
++    if result.is_ok() {
++        ACTIVE_CAPTURES.fetch_add(1, Ordering::Relaxed);
++    }
++    result
 +}
  pub(crate) fn begin_capture_v2(stream: hipStream_t, mode: hipStreamCaptureMode) -> hipError_t {
-     unsafe { hipStreamBeginCapture(stream, mode) }
+-    unsafe { hipStreamBeginCapture(stream, mode) }
++    crate::r#impl::graph::capture_begin(stream);
++    let result = unsafe { hipStreamBeginCapture(stream, mode) };
++    if result.is_ok() {
++        ACTIVE_CAPTURES.fetch_add(1, Ordering::Relaxed);
++    }
++    result
  }
-@@ -35,6 +40,13 @@ pub(crate) fn is_capturing(
+ 
+ pub(crate) fn end_capture(stream: hipStream_t, graph: *mut hipGraph_t) -> hipError_t {
+-    unsafe { hipStreamEndCapture(stream, graph) }
++    let result = unsafe { hipStreamEndCapture(stream, graph) };
++    if result.is_ok() {
++        crate::r#impl::graph::capture_end(unsafe { *graph });
++    } else {
++        crate::r#impl::graph::capture_abort();
++    }
++    if result.is_ok() {
++        ACTIVE_CAPTURES.fetch_sub(1, Ordering::Relaxed);
++    }
++    result
+ }
+ 
+ pub(crate) fn is_capturing(
+@@ -35,6 +118,13 @@ pub(crate) fn is_capturing(
      unsafe { hipStreamIsCapturing(stream, capture_status) }
  }
  
@@ -58364,6 +60568,27 @@ index 708b043726b82c2622c2640260299c3d44c20e22..254902408fdd6e86416b6d5aa02102ac
  pub(crate) fn get_capture_info_v2(
      stream: hipStream_t,
      capture_status: *mut hipStreamCaptureStatus,
+@@ -84,9 +174,20 @@ pub(crate) fn wait_event(
+     event: hipEvent_t,
+     flags: ::core::ffi::c_uint,
+ ) -> hipError_t {
++    if is_capture_event(event) {
++        // See capture_events(): joining the capture stream from outside the
++        // capture is invalid in HIP; the event only orders nodes inside the
++        // captured graph, so dropping the wait preserves observable semantics.
++        return Ok(());
++    }
++    if ACTIVE_CAPTURES.load(Ordering::Relaxed) > 0 {
++        crate::r#impl::graph::mark_unsupported(stream);
++    }
+     unsafe { hipStreamWaitEvent(stream, event, flags) }
+ }
+ 
+ pub(crate) fn query(stream: hipStream_t) -> hipError_t {
+     unsafe { hipStreamQuery(stream) }
+ }
++
++
 diff --git a/zluda/src/lib.rs b/zluda/src/lib.rs
 index 666f926b2797f9f4f86b5ad1e2096161d11e5e65..f8d7ba3e95306f5cb06a354b3e619229d89a0470 100644
 --- a/zluda/src/lib.rs
@@ -58974,12 +61199,231 @@ index 0000000000000000000000000000000000000000..663749f5676c81af042b6e45f3da0374
 +    }
 +    Ok(())
 +}
+diff --git a/zluda_blas/src/graph_hook.rs b/zluda_blas/src/graph_hook.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..28fe15f28d931ee533d25e8f90ac493598929add
+--- /dev/null
++++ b/zluda_blas/src/graph_hook.rs
+@@ -0,0 +1,213 @@
++//! Capture-time recording of rocBLAS GEMMs for ZLUDA's CUDA graph replay.
++//!
++//! ZLUDA's `nvcuda.dll` replays captured graphs by re-issuing the recorded
++//! operations itself. HIP kernels launched through the CUDA driver API are
++//! visible to it, but the kernels rocBLAS launches from this DLL are not, so
++//! while a capture is active every rocBLAS GEMM is additionally recorded here
++//! as an opaque payload and later replayed by calling back into this DLL on
++//! the replay stream.
++
++use std::ffi::c_void;
++use std::sync::OnceLock;
++
++type CapturingFn = unsafe extern "C" fn() -> u32;
++type RecordFn = unsafe extern "C" fn(u32, u32, *const u8, usize) -> u32;
++
++extern "system" {
++    fn GetModuleHandleA(module_name: *const u8) -> *mut c_void;
++    fn GetProcAddress(module: *mut c_void, proc_name: *const u8) -> *mut c_void;
++}
++
++/// `target` value that selects this DLL in `nvcuda.dll`.
++const TARGET_BLAS: u32 = 1;
++const KIND_GEMM_EX: u32 = 1;
++
++struct Hooks {
++    capturing: CapturingFn,
++    record: RecordFn,
++}
++
++fn hooks() -> Option<&'static Hooks> {
++    static HOOKS: OnceLock<Option<Hooks>> = OnceLock::new();
++    HOOKS.get_or_init(|| unsafe { resolve_hooks() }).as_ref()
++}
++
++unsafe fn resolve_hooks() -> Option<Hooks> {
++    let module = GetModuleHandleA(b"nvcuda.dll\0".as_ptr());
++    if module.is_null() {
++        return None;
++    }
++    let capturing = GetProcAddress(module, b"zluda_graph_is_capturing\0".as_ptr());
++    let record = GetProcAddress(module, b"zluda_graph_record_library\0".as_ptr());
++    if capturing.is_null() || record.is_null() {
++        return None;
++    }
++    Some(Hooks {
++        capturing: std::mem::transmute::<*mut c_void, CapturingFn>(capturing),
++        record: std::mem::transmute::<*mut c_void, RecordFn>(record),
++    })
++}
++
++/// One `rocblas_gemm_ex` call with all scalar arguments captured by value.
++///
++/// The nvcuda side treats this as opaque bytes; the layout is private to this
++/// DLL and only has to stay stable within one process.
++#[repr(C)]
++pub(crate) struct GemmExCall {
++    handle: usize,
++    transa: i32,
++    transb: i32,
++    m: i32,
++    n: i32,
++    k: i32,
++    alpha: [u8; 8],
++    beta: [u8; 8],
++    a: usize,
++    a_type: i32,
++    lda: i32,
++    b: usize,
++    b_type: i32,
++    ldb: i32,
++    c: usize,
++    c_type: i32,
++    ldc: i32,
++    compute_type: i32,
++    algo: i32,
++}
++
++fn datatype_size(dtype: i32) -> usize {
++    match dtype {
++        // f16 (150), bf16 (168)
++        150 | 168 => 2,
++        // f64 (152)
++        152 => 8,
++        // f32 (151) and anything else: treat as a 4-byte scalar
++        _ => 4,
++    }
++}
++
++fn copy_scalar(ptr: *const c_void, dtype: i32) -> [u8; 8] {
++    let mut bytes = [0u8; 8];
++    if ptr.is_null() {
++        return bytes;
++    }
++    let size = datatype_size(dtype).min(bytes.len());
++    unsafe {
++        std::ptr::copy_nonoverlapping(ptr as *const u8, bytes.as_mut_ptr(), size);
++    }
++    bytes
++}
++
++/// True while ZLUDA is capturing a stream whose graph it can replay itself.
++pub(crate) fn capture_active() -> bool {
++    let Some(hooks) = hooks() else {
++        return false;
++    };
++    unsafe { (hooks.capturing)() != 0 }
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) unsafe fn record_gemm_ex(
++    handle: usize,
++    transa: i32,
++    transb: i32,
++    m: i32,
++    n: i32,
++    k: i32,
++    alpha: *const c_void,
++    a: *const c_void,
++    a_type: i32,
++    lda: i32,
++    b: *const c_void,
++    b_type: i32,
++    ldb: i32,
++    beta: *const c_void,
++    c: *mut c_void,
++    c_type: i32,
++    ldc: i32,
++    compute_type: i32,
++    algo: i32,
++) {
++    let Some(hooks) = hooks() else {
++        return;
++    };
++    let call = GemmExCall {
++        handle,
++        transa,
++        transb,
++        m,
++        n,
++        k,
++        alpha: copy_scalar(alpha, compute_type),
++        beta: copy_scalar(beta, compute_type),
++        a: a as usize,
++        a_type,
++        lda,
++        b: b as usize,
++        b_type,
++        ldb,
++        c: c as usize,
++        c_type,
++        ldc,
++        compute_type,
++        algo,
++    };
++    let payload = std::slice::from_raw_parts(
++        &call as *const GemmExCall as *const u8,
++        std::mem::size_of::<GemmExCall>(),
++    );
++    (hooks.record)(TARGET_BLAS, KIND_GEMM_EX, payload.as_ptr(), payload.len());
++}
++
++/// Replay entry point called by `nvcuda.dll`'s graph launcher.
++#[no_mangle]
++pub unsafe extern "C" fn zluda_blas_graph_replay(
++    kind: u32,
++    payload: *const u8,
++    len: usize,
++    stream: *mut c_void,
++) -> i32 {
++    if kind != KIND_GEMM_EX || payload.is_null() || len < std::mem::size_of::<GemmExCall>() {
++        return 1;
++    }
++    let call = &*(payload as *const GemmExCall);
++    let rocm = match crate::r#impl::rocblas() {
++        Ok(rocm) => rocm,
++        Err(_) => return 2,
++    };
++    let handle = rocblas_sys::rocblas_handle(call.handle as *mut rocblas_sys::_rocblas_handle);
++    let hip_stream = hip_runtime_sys::hipStream_t(stream as *mut hip_runtime_sys::ihipStream_t);
++    if rocm.rocblas_set_stream(handle, hip_stream).is_err() {
++        return 3;
++    }
++    let status = rocm.rocblas_gemm_ex(
++        handle,
++        rocblas_sys::rocblas_operation(call.transa as u32),
++        rocblas_sys::rocblas_operation(call.transb as u32),
++        call.m,
++        call.n,
++        call.k,
++        call.alpha.as_ptr() as *const c_void,
++        call.a as *const c_void,
++        rocblas_sys::rocblas_datatype(call.a_type as u32),
++        call.lda,
++        call.b as *const c_void,
++        rocblas_sys::rocblas_datatype(call.b_type as u32),
++        call.ldb,
++        call.beta.as_ptr() as *const c_void,
++        call.c as *mut c_void,
++        rocblas_sys::rocblas_datatype(call.c_type as u32),
++        call.ldc,
++        call.c as *mut c_void,
++        rocblas_sys::rocblas_datatype(call.c_type as u32),
++        call.ldc,
++        rocblas_sys::rocblas_datatype(call.compute_type as u32),
++        rocblas_sys::rocblas_gemm_algo(call.algo as u32),
++        0,
++        0,
++    );
++    if status.is_err() {
++        return 4;
++    }
++    0
++}
 diff --git a/zluda_blas/src/impl.rs b/zluda_blas/src/impl.rs
-index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7fd5c54838 100644
+index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8a13fdfc6478de544887bef94834daabba9944e6 100644
 --- a/zluda_blas/src/impl.rs
 +++ b/zluda_blas/src/impl.rs
 @@ -1,3 +1,8 @@
-+fn blas_debug(msg: &str) {
++﻿fn blas_debug(msg: &str) {
 +    if std::env::var_os("ZLUDA_CUBLAS_DEBUG").is_some() {
 +        eprintln!("zluda_blas: {}", msg);
 +    }
@@ -58987,15 +61431,17 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7f
  use cuda_types::cublas::*;
  use hip_runtime_sys::hipStream_t;
  use libloading::Library;
-@@ -7,6 +12,8 @@ use std::{mem, ptr, sync::OnceLock};
+@@ -7,7 +12,9 @@ use std::{mem, ptr, sync::OnceLock};
  use zluda_common::os;
  use zluda_common::{constants, from_cuda_object, ZludaObject};
  
+-fn rocblas() -> Result<&'static super::RocblasVtable, rocblas_error> {
 +use crate::gemv;
 +
- fn rocblas() -> Result<&'static super::RocblasVtable, rocblas_error> {
++pub(crate) fn rocblas() -> Result<&'static super::RocblasVtable, rocblas_error> {
      static LOCK: OnceLock<Result<super::RocblasVtable, rocblas_error>> = OnceLock::new();
      let unwrapped: &Result<super::RocblasVtable, rocblas_error> =
+         LOCK.get_or_init(|| unsafe { super::RocblasVtable::new() });
 @@ -115,11 +122,12 @@ pub(crate) fn get_status_string(status: cublasStatus_t) -> *const ::core::ffi::c
  }
  
@@ -59033,14 +61479,14 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7f
      Ok(())
  }
  
-+/// Пробует увести matvec (M == 1) в собственное ядро.
++/// Р СџРЎР‚Р С•Р В±РЎС“Р ВµРЎвЂљ РЎС“Р Р†Р ВµРЎРѓРЎвЂљР С‘ matvec (M == 1) Р Р† РЎРѓР С•Р В±РЎРѓРЎвЂљР Р†Р ВµР Р…Р Р…Р С•Р Вµ РЎРЏР Т‘РЎР‚Р С•.
 +///
-+/// Поддерживаются оба расклада, в которых PyTorch присылает matvec:
-+/// `C(1 x n) = x(1 x k) * w(k x n)` (`torch.mv`) и `C(m x 1) = w(m x k) * x(k x 1)`
-+/// (`F.linear`/`addmm` при M == 1).
++/// Р СџР С•Р Т‘Р Т‘Р ВµРЎР‚Р В¶Р С‘Р Р†Р В°РЎР‹РЎвЂљРЎРѓРЎРЏ Р С•Р В±Р В° РЎР‚Р В°РЎРѓР С”Р В»Р В°Р Т‘Р В°, Р Р† Р С”Р С•РЎвЂљР С•РЎР‚РЎвЂ№РЎвЂ¦ PyTorch Р С—РЎР‚Р С‘РЎРѓРЎвЂ№Р В»Р В°Р ВµРЎвЂљ matvec:
++/// `C(1 x n) = x(1 x k) * w(k x n)` (`torch.mv`) Р С‘ `C(m x 1) = w(m x k) * x(k x 1)`
++/// (`F.linear`/`addmm` Р С—РЎР‚Р С‘ M == 1).
 +///
-+/// `None` — случай не наш (или ядро не запустилось), вызывающая сторона обязана
-+/// пойти в rocBLAS. `Some(status)` — результат уже получен (сейчас всегда `Ok(())`).
++/// `None` РІР‚вЂќ РЎРѓР В»РЎС“РЎвЂЎР В°Р в„– Р Р…Р Вµ Р Р…Р В°РЎв‚¬ (Р С‘Р В»Р С‘ РЎРЏР Т‘РЎР‚Р С• Р Р…Р Вµ Р В·Р В°Р С—РЎС“РЎРѓРЎвЂљР С‘Р В»Р С•РЎРѓРЎРЉ), Р Р†РЎвЂ№Р В·РЎвЂ№Р Р†Р В°РЎР‹РЎвЂ°Р В°РЎРЏ РЎРѓРЎвЂљР С•РЎР‚Р С•Р Р…Р В° Р С•Р В±РЎРЏР В·Р В°Р Р…Р В°
++/// Р С—Р С•Р в„–РЎвЂљР С‘ Р Р† rocBLAS. `Some(status)` РІР‚вЂќ РЎР‚Р ВµР В·РЎС“Р В»РЎРЉРЎвЂљР В°РЎвЂљ РЎС“Р В¶Р Вµ Р С—Р С•Р В»РЎС“РЎвЂЎР ВµР Р… (РЎРѓР ВµР в„–РЎвЂЎР В°РЎРѓ Р Р†РЎРѓР ВµР С–Р Т‘Р В° `Ok(())`).
 +#[allow(clippy::too_many_arguments)]
 +unsafe fn try_gemv_m1(
 +    handle: &Handle,
@@ -59081,7 +61527,7 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7f
 +    if b_type != a_type || c_type != a_type {
 +        return None;
 +    }
-+    // COMPUTE_16F/64F отсекаем: у них другой тип alpha/beta.
++    // COMPUTE_16F/64F Р С•РЎвЂљРЎРѓР ВµР С”Р В°Р ВµР С: РЎС“ Р Р…Р С‘РЎвЂ¦ Р Т‘РЎР‚РЎС“Р С–Р С•Р в„– РЎвЂљР С‘Р С— alpha/beta.
 +    if compute_type != rocblas_datatype::rocblas_datatype_f32_r || k <= 0 {
 +        return None;
 +    }
@@ -59090,18 +61536,18 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7f
 +        return None;
 +    }
 +
-+    // Два фактических расклада, которые PyTorch присылает в cublasGemmEx; оба
-+    // сводятся к одному ядру y[j] = alpha * dot(w[j, 0..k], x) + beta * y[j]:
++    // Р вЂќР Р†Р В° РЎвЂћР В°Р С”РЎвЂљР С‘РЎвЂЎР ВµРЎРѓР С”Р С‘РЎвЂ¦ РЎР‚Р В°РЎРѓР С”Р В»Р В°Р Т‘Р В°, Р С”Р С•РЎвЂљР С•РЎР‚РЎвЂ№Р Вµ PyTorch Р С—РЎР‚Р С‘РЎРѓРЎвЂ№Р В»Р В°Р ВµРЎвЂљ Р Р† cublasGemmEx; Р С•Р В±Р В°
++    // РЎРѓР Р†Р С•Р Т‘РЎРЏРЎвЂљРЎРѓРЎРЏ Р С” Р С•Р Т‘Р Р…Р С•Р СРЎС“ РЎРЏР Т‘РЎР‚РЎС“ y[j] = alpha * dot(w[j, 0..k], x) + beta * y[j]:
 +    //
 +    //   mv (torch.mv): C(1 x n) = A(1 x k) * B(k x n), transa = transb = N,
-+    //      A = x (lda == 1, непрерывный вектор), B = w (строка j = b[j*ldb..]),
++    //      A = x (lda == 1, Р Р…Р ВµР С—РЎР‚Р ВµРЎР‚РЎвЂ№Р Р†Р Р…РЎвЂ№Р в„– Р Р†Р ВµР С”РЎвЂљР С•РЎР‚), B = w (РЎРѓРЎвЂљРЎР‚Р С•Р С”Р В° j = b[j*ldb..]),
 +    //      y[j] = c[j*ldc]           -> w = b, x = a, ldw = ldb, inc_y = ldc
-+    //   addmm (F.linear при M == 1): C(m x 1) = A(m x k) * B(k x 1),
-+    //      transa = T (A = w, строка j = a[j*lda..]), transb = N (B = x),
-+    //      C — один столбец, элементы c[j] -> w = a, x = b, ldw = lda, inc_y = 1
++    //   addmm (F.linear Р С—РЎР‚Р С‘ M == 1): C(m x 1) = A(m x k) * B(k x 1),
++    //      transa = T (A = w, РЎРѓРЎвЂљРЎР‚Р С•Р С”Р В° j = a[j*lda..]), transb = N (B = x),
++    //      C РІР‚вЂќ Р С•Р Т‘Р С‘Р Р… РЎРѓРЎвЂљР С•Р В»Р В±Р ВµРЎвЂ , РЎРЊР В»Р ВµР СР ВµР Р…РЎвЂљРЎвЂ№ c[j] -> w = a, x = b, ldw = lda, inc_y = 1
 +    //
-+    // Проверка lda == 1 (а не lda == k): при m == 1 и transa == N элемент
-+    // A(0, j) лежит по адресу j * lda, т.е. непрерывный x требует ровно lda == 1.
++    // Р СџРЎР‚Р С•Р Р†Р ВµРЎР‚Р С”Р В° lda == 1 (Р В° Р Р…Р Вµ lda == k): Р С—РЎР‚Р С‘ m == 1 Р С‘ transa == N РЎРЊР В»Р ВµР СР ВµР Р…РЎвЂљ
++    // A(0, j) Р В»Р ВµР В¶Р С‘РЎвЂљ Р С—Р С• Р В°Р Т‘РЎР‚Р ВµРЎРѓРЎС“ j * lda, РЎвЂљ.Р Вµ. Р Р…Р ВµР С—РЎР‚Р ВµРЎР‚РЎвЂ№Р Р†Р Р…РЎвЂ№Р в„– x РЎвЂљРЎР‚Р ВµР В±РЎС“Р ВµРЎвЂљ РЎР‚Р С•Р Р†Р Р…Р С• lda == 1.
 +    let (layout, w, x, y, n_out, ldw, inc_y) = if m == 1
 +        && transa == rocblas_operation::rocblas_operation_none
 +        && transb == rocblas_operation::rocblas_operation_none
@@ -59123,7 +61569,7 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7f
 +    } else {
 +        return None;
 +    };
-+    // Строки w непрерывны и начинаются с 16-байтовой границы.
++    // Р РЋРЎвЂљРЎР‚Р С•Р С”Р С‘ w Р Р…Р ВµР С—РЎР‚Р ВµРЎР‚РЎвЂ№Р Р†Р Р…РЎвЂ№ Р С‘ Р Р…Р В°РЎвЂЎР С‘Р Р…Р В°РЎР‹РЎвЂљРЎРѓРЎРЏ РЎРѓ 16-Р В±Р В°Р в„–РЎвЂљР С•Р Р†Р С•Р в„– Р С–РЎР‚Р В°Р Р…Р С‘РЎвЂ РЎвЂ№.
 +    if ldw % vector_width != 0 {
 +        return None;
 +    }
@@ -59133,7 +61579,7 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7f
 +
 +    let rocblas = rocblas().ok()?;
 +
-+    // pointer mode живёт в rocBLAS-хэндле (его выставляет cublasSetPointerMode_v2).
++    // pointer mode Р В¶Р С‘Р Р†РЎвЂРЎвЂљ Р Р† rocBLAS-РЎвЂ¦РЎРЊР Р…Р Т‘Р В»Р Вµ (Р ВµР С–Р С• Р Р†РЎвЂ№РЎРѓРЎвЂљР В°Р Р†Р В»РЎРЏР ВµРЎвЂљ cublasSetPointerMode_v2).
 +    let mut pointer_mode = rocblas_pointer_mode::rocblas_pointer_mode_host;
 +    if rocblas
 +        .rocblas_get_pointer_mode(handle.rocm_handle, &mut pointer_mode)
@@ -59143,7 +61589,7 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7f
 +        return None;
 +    }
 +
-+    // Тот же stream, что использовал бы rocBLAS.
++    // Р СћР С•РЎвЂљ Р В¶Р Вµ stream, РЎвЂЎРЎвЂљР С• Р С‘РЎРѓР С—Р С•Р В»РЎРЉР В·Р С•Р Р†Р В°Р В» Р В±РЎвЂ№ rocBLAS.
 +    let mut stream = hipStream_t(ptr::null_mut());
 +    if rocblas
 +        .rocblas_get_stream(handle.rocm_handle, &mut stream)
@@ -59152,7 +61598,7 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7f
 +        return None;
 +    }
 +
-+    // Для COMPUTE_32F alpha/beta — это float (не зависит от типа A/B).
++    // Р вЂќР В»РЎРЏ COMPUTE_32F alpha/beta РІР‚вЂќ РЎРЊРЎвЂљР С• float (Р Р…Р Вµ Р В·Р В°Р Р†Р С‘РЎРѓР С‘РЎвЂљ Р С•РЎвЂљ РЎвЂљР С‘Р С—Р В° A/B).
 +    let alpha = *(alpha as *const f32);
 +    let beta = if beta.is_null() {
 +        0.0
@@ -59177,7 +61623,7 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7f
  pub(crate) unsafe fn gemm_ex(
      handle: &Handle,
      transa: rocblas_operation,
-@@ -260,6 +409,12 @@ pub(crate) unsafe fn gemm_ex(
+@@ -260,6 +409,40 @@ pub(crate) unsafe fn gemm_ex(
      compute_type: rocblas_datatype,
      algo: rocblas_gemm_algo,
  ) -> rocblas_status {
@@ -59187,10 +61633,38 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7f
 +    ) {
 +        return status;
 +    }
++    // The rocBLAS kernels launched below are invisible to ZLUDA's capture
++    // recorder, which only sees launches made through the CUDA driver API.
++    // While a graph capture is active, record this GEMM so the graph replay can
++    // re-issue it. See zluda/src/impl/graph.rs.
++    #[cfg(windows)]
++    if crate::graph_hook::capture_active() {
++        crate::graph_hook::record_gemm_ex(
++            handle.rocm_handle.0 as usize,
++            transa.0 as i32,
++            transb.0 as i32,
++            m,
++            n,
++            k,
++            alpha,
++            a,
++            a_type.0 as i32,
++            lda,
++            b,
++            b_type.0 as i32,
++            ldb,
++            beta,
++            c,
++            c_type.0 as i32,
++            ldc,
++            compute_type.0 as i32,
++            algo.0 as i32,
++        );
++    }
      rocblas()?.rocblas_gemm_ex(
          handle.rocm_handle,
          transa,
-@@ -344,6 +499,15 @@ pub(crate) unsafe fn gemm_batched_ex(
+@@ -344,6 +527,15 @@ pub(crate) unsafe fn gemm_batched_ex(
      compute_type: rocblas_datatype,
      algo: rocblas_gemm_algo,
  ) -> rocblas_status {
@@ -59206,7 +61680,7 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7f
      rocblas()?.rocblas_gemm_batched_ex(
          handle.rocm_handle,
          transa,
-@@ -398,6 +562,17 @@ pub(crate) unsafe fn gemm_strided_batched_ex(
+@@ -398,6 +590,17 @@ pub(crate) unsafe fn gemm_strided_batched_ex(
      compute_type: rocblas_datatype,
      algo: rocblas_gemm_algo,
  ) -> rocblas_status {
@@ -59224,7 +61698,7 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7f
      rocblas()?.rocblas_gemm_strided_batched_ex(
          handle.rocm_handle,
          transa,
-@@ -559,3 +734,555 @@ mod tests {
+@@ -559,3 +762,556 @@ mod tests {
          api.cublasDestroy_v2(handle);
      }
  }
@@ -59780,20 +62254,23 @@ index 671e24b8f4c3f2dffd4493fbe22dd20dded24240..8f5c213e74eb09d20b6c5510a97b5a7f
 +    status
 +}
 +
++
 diff --git a/zluda_blas/src/lib.rs b/zluda_blas/src/lib.rs
-index f7b190d270d76e66455f865c38f948e1b54540e3..0742bb27b740d4a32a67f5ad4f3c0cffccc3d870 100644
+index f7b190d270d76e66455f865c38f948e1b54540e3..231f19930c6d693c7f930ebddb5e1ad53338d81b 100644
 --- a/zluda_blas/src/lib.rs
 +++ b/zluda_blas/src/lib.rs
-@@ -1,5 +1,8 @@
+@@ -1,5 +1,10 @@
 +mod stubs;
 +
  use cuda_types::cublas::cublasError_t;
  
 +mod gemv;
++#[cfg(windows)]
++mod graph_hook;
  mod r#impl;
  
  macro_rules! unimplemented {
-@@ -43,6 +46,10 @@ macro_rules! implemented_and_always_succeeds {
+@@ -43,6 +48,10 @@ macro_rules! implemented_and_always_succeeds {
      };
  }
  
@@ -59804,7 +62281,7 @@ index f7b190d270d76e66455f865c38f948e1b54540e3..0742bb27b740d4a32a67f5ad4f3c0cff
  cuda_macros::cublas_function_declarations!(
      unimplemented,
      implemented
-@@ -61,8 +68,22 @@ cuda_macros::cublas_function_declarations!(
+@@ -61,8 +70,22 @@ cuda_macros::cublas_function_declarations!(
              cublasSetWorkspace_v2,
              cublasSetVector,
              cublasSgemmStridedBatched,
@@ -59827,7 +62304,7 @@ index f7b190d270d76e66455f865c38f948e1b54540e3..0742bb27b740d4a32a67f5ad4f3c0cff
      implemented_and_always_succeeds
          <= [
              cublasGetStatusName,
-@@ -72,9 +93,6 @@ cuda_macros::cublas_function_declarations!(
+@@ -72,9 +95,6 @@ cuda_macros::cublas_function_declarations!(
          ]
  );
  
@@ -59837,7 +62314,7 @@ index f7b190d270d76e66455f865c38f948e1b54540e3..0742bb27b740d4a32a67f5ad4f3c0cff
  
  #[cfg(windows)]
  mod os_macro {
-@@ -146,6 +164,8 @@ cuda_macros::rocblas_function_declarations!(
+@@ -146,6 +166,8 @@ cuda_macros::rocblas_function_declarations!(
              rocblas_gemm_ex,
              rocblas_gemm_strided_batched_ex,
              rocblas_get_math_mode,
@@ -59846,7 +62323,7 @@ index f7b190d270d76e66455f865c38f948e1b54540e3..0742bb27b740d4a32a67f5ad4f3c0cff
              rocblas_get_vector,
              rocblas_hgemm,
              rocblas_set_math_mode,
-@@ -155,8 +175,207 @@ cuda_macros::rocblas_function_declarations!(
+@@ -155,8 +177,207 @@ cuda_macros::rocblas_function_declarations!(
              rocblas_set_workspace,
              rocblas_sgemm_strided_batched,
              rocblas_sgemm,
@@ -60053,6 +62530,213 @@ index f7b190d270d76e66455f865c38f948e1b54540e3..0742bb27b740d4a32a67f5ad4f3c0cff
 +        Err(e) => return Err(e),
 +    };
 +    crate::r#impl::dgetrf_batched_raw(h, n, a_array, lda, p, info, batch)
++}
+diff --git a/zluda_blaslt/src/graph_hook.rs b/zluda_blaslt/src/graph_hook.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..3da53946c9767f9625ad35a64466d4208996816e
+--- /dev/null
++++ b/zluda_blaslt/src/graph_hook.rs
+@@ -0,0 +1,201 @@
++//! Capture-time recording of rocBLAS fallback GEMMs for ZLUDA's CUDA graph
++//! replay.
++//!
++//! cuBLASLt calls land in [`crate::rocblas::gemm`], which launches rocBLAS
++//! kernels directly through HIP. ZLUDA's `nvcuda.dll` only sees launches made
++//! through the CUDA driver API, so during a capture each GEMM is recorded as
++//! an opaque payload and replayed by calling back into this DLL.
++
++use std::ffi::c_void;
++use std::sync::OnceLock;
++
++type CapturingFn = unsafe extern "C" fn() -> u32;
++type RecordFn = unsafe extern "C" fn(u32, u32, *const u8, usize) -> u32;
++
++extern "system" {
++    fn GetModuleHandleA(module_name: *const u8) -> *mut c_void;
++    fn GetProcAddress(module: *mut c_void, proc_name: *const u8) -> *mut c_void;
++}
++
++/// `target` value that selects this DLL in `nvcuda.dll`.
++const TARGET_BLASLT: u32 = 2;
++const KIND_GEMM: u32 = 1;
++
++struct Hooks {
++    capturing: CapturingFn,
++    record: RecordFn,
++}
++
++fn hooks() -> Option<&'static Hooks> {
++    static HOOKS: OnceLock<Option<Hooks>> = OnceLock::new();
++    HOOKS.get_or_init(|| unsafe { resolve_hooks() }).as_ref()
++}
++
++unsafe fn resolve_hooks() -> Option<Hooks> {
++    let module = GetModuleHandleA(b"nvcuda.dll\0".as_ptr());
++    if module.is_null() {
++        return None;
++    }
++    let capturing = GetProcAddress(module, b"zluda_graph_is_capturing\0".as_ptr());
++    let record = GetProcAddress(module, b"zluda_graph_record_library\0".as_ptr());
++    if capturing.is_null() || record.is_null() {
++        return None;
++    }
++    Some(Hooks {
++        capturing: std::mem::transmute::<*mut c_void, CapturingFn>(capturing),
++        record: std::mem::transmute::<*mut c_void, RecordFn>(record),
++    })
++}
++
++/// One [`crate::rocblas::gemm`] call with all scalar arguments by value.
++///
++/// The nvcuda side treats this as opaque bytes; the layout is private to this
++/// DLL.
++#[repr(C)]
++pub(crate) struct GemmCall {
++    trans_a: i32,
++    trans_b: i32,
++    m: i32,
++    n: i32,
++    k: i32,
++    alpha: [u8; 8],
++    a: usize,
++    a_type: i32,
++    lda: i32,
++    b: usize,
++    b_type: i32,
++    ldb: i32,
++    beta: [u8; 8],
++    c: usize,
++    c_type: i32,
++    ldc: i32,
++    d: usize,
++    d_type: i32,
++    ldd: i32,
++    compute_type: i32,
++}
++
++fn datatype_size(dtype: i32) -> usize {
++    match dtype {
++        // f16 (150), bf16 (168)
++        150 | 168 => 2,
++        // f64 (152)
++        152 => 8,
++        // f32 (151) and anything else: treat as a 4-byte scalar
++        _ => 4,
++    }
++}
++
++fn copy_scalar(ptr: *const c_void, dtype: i32) -> [u8; 8] {
++    let mut bytes = [0u8; 8];
++    if ptr.is_null() {
++        return bytes;
++    }
++    let size = datatype_size(dtype).min(bytes.len());
++    unsafe {
++        std::ptr::copy_nonoverlapping(ptr as *const u8, bytes.as_mut_ptr(), size);
++    }
++    bytes
++}
++
++/// True while ZLUDA is capturing a stream whose graph it can replay itself.
++pub(crate) fn capture_active() -> bool {
++    let Some(hooks) = hooks() else {
++        return false;
++    };
++    unsafe { (hooks.capturing)() != 0 }
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) unsafe fn record_gemm(
++    trans_a: i32,
++    trans_b: i32,
++    m: i32,
++    n: i32,
++    k: i32,
++    alpha: *const c_void,
++    a: *const c_void,
++    a_type: i32,
++    lda: i32,
++    b: *const c_void,
++    b_type: i32,
++    ldb: i32,
++    beta: *const c_void,
++    c: *const c_void,
++    c_type: i32,
++    ldc: i32,
++    d: *mut c_void,
++    d_type: i32,
++    ldd: i32,
++    compute_type: i32,
++) {
++    let Some(hooks) = hooks() else {
++        return;
++    };
++    let call = GemmCall {
++        trans_a,
++        trans_b,
++        m,
++        n,
++        k,
++        alpha: copy_scalar(alpha, compute_type),
++        a: a as usize,
++        a_type,
++        lda,
++        b: b as usize,
++        b_type,
++        ldb,
++        beta: copy_scalar(beta, compute_type),
++        c: c as usize,
++        c_type,
++        ldc,
++        d: d as usize,
++        d_type,
++        ldd,
++        compute_type,
++    };
++    let payload = std::slice::from_raw_parts(
++        &call as *const GemmCall as *const u8,
++        std::mem::size_of::<GemmCall>(),
++    );
++    (hooks.record)(TARGET_BLASLT, KIND_GEMM, payload.as_ptr(), payload.len());
++}
++
++/// Replay entry point called by `nvcuda.dll`'s graph launcher.
++#[no_mangle]
++pub unsafe extern "C" fn zluda_blaslt_graph_replay(
++    kind: u32,
++    payload: *const u8,
++    len: usize,
++    stream: *mut c_void,
++) -> i32 {
++    if kind != KIND_GEMM || payload.is_null() || len < std::mem::size_of::<GemmCall>() {
++        return 1;
++    }
++    let call = &*(payload as *const GemmCall);
++    crate::rocblas::gemm(
++        call.trans_a,
++        call.trans_b,
++        call.m,
++        call.n,
++        call.k,
++        call.alpha.as_ptr() as *const c_void,
++        call.a as *const c_void,
++        call.a_type,
++        call.lda,
++        call.b as *const c_void,
++        call.b_type,
++        call.ldb,
++        call.beta.as_ptr() as *const c_void,
++        call.c as *const c_void,
++        call.c_type,
++        call.ldc,
++        call.d as *mut c_void,
++        call.d_type,
++        call.ldd,
++        call.compute_type,
++        stream,
++    )
++    .map(|_| 0)
++    .unwrap_or(2)
 +}
 diff --git a/zluda_blaslt/src/impl.rs b/zluda_blaslt/src/impl.rs
 index b5cb70c41a102cfd91272c3396f7900b9638a9e4..83ec83a4a2d42d50d6211aef1f337273a9cc36c6 100644
@@ -60680,12 +63364,14 @@ index b5cb70c41a102cfd91272c3396f7900b9638a9e4..83ec83a4a2d42d50d6211aef1f337273
      Ok(())
  }
 diff --git a/zluda_blaslt/src/lib.rs b/zluda_blaslt/src/lib.rs
-index 720ba307f1e9fcc98ccc039f2a807da877f56b43..d4fd632a15de341b242ea173cc63e32bc088ab06 100644
+index 720ba307f1e9fcc98ccc039f2a807da877f56b43..f729c46e18b1d27dd214ac28f1f1d14299feda90 100644
 --- a/zluda_blaslt/src/lib.rs
 +++ b/zluda_blaslt/src/lib.rs
-@@ -1,5 +1,8 @@
+@@ -1,5 +1,10 @@
  mod r#impl;
  
++#[cfg(windows)]
++mod graph_hook;
 +#[cfg(windows)]
 +mod rocblas;
 +
@@ -60694,11 +63380,11 @@ index 720ba307f1e9fcc98ccc039f2a807da877f56b43..d4fd632a15de341b242ea173cc63e32b
          $(
 diff --git a/zluda_blaslt/src/rocblas.rs b/zluda_blaslt/src/rocblas.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5fda83cacf51be4522bcf4f35f32d05829f2fb47
+index 0000000000000000000000000000000000000000..cc281ba15a61874b7cd5f892b9ad39d88f1d7be3
 --- /dev/null
 +++ b/zluda_blaslt/src/rocblas.rs
-@@ -0,0 +1,281 @@
-+use std::collections::HashMap;
+@@ -0,0 +1,291 @@
++﻿use std::collections::HashMap;
 +use std::ffi::c_void;
 +use std::sync::{Mutex, OnceLock};
 +
@@ -60917,6 +63603,15 @@ index 0000000000000000000000000000000000000000..5fda83cacf51be4522bcf4f35f32d058
 +    if (rocm.set_stream)(handle, stream) != 0 {
 +        return Err(());
 +    }
++    // cuBLASLt GEMMs land here and launch rocBLAS kernels straight through
++    // HIP, which ZLUDA's capture recorder cannot see. Record the call while a
++    // capture is active so the graph replay can re-issue it.
++    if crate::graph_hook::capture_active() {
++        crate::graph_hook::record_gemm(
++            trans_a, trans_b, m, n, k, alpha, a, a_type, lda, b, b_type, ldb, beta, c, c_type, ldc,
++            d, d_type, ldd, compute_type,
++        );
++    }
 +    let status = (rocm.gemm_ex)(
 +        handle, trans_a, trans_b, m, n, k, alpha, a, a_type, lda, b, b_type, ldb, beta, c, c_type,
 +        ldc, d, d_type, ldd, compute_type, 0, 0, 0,
@@ -60979,6 +63674,7 @@ index 0000000000000000000000000000000000000000..5fda83cacf51be4522bcf4f35f32d058
 +        stream,
 +    )
 +}
++
 diff --git a/zluda_blaslt/src/stubs.rs b/zluda_blaslt/src/stubs.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..3518cb2ad838ace933573b9be0addf1325f11a23
