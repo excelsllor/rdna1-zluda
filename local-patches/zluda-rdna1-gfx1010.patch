@@ -631,10 +631,10 @@ index 70295034ea49a3c52e4055c83411b71a92cd8635..00000000000000000000000000000000
 -    secrets: inherit
 \ No newline at end of file
 diff --git a/.gitignore b/.gitignore
-index 0749ad9edbf77d9343230a23373d840d97afab2e..80f27d7b37b73deaf0e52c414051f2b3ee0d58c6 100644
+index 0749ad9edbf77d9343230a23373d840d97afab2e..0fb2af23357ff148ad690036e9b3ca84f0fdb089 100644
 --- a/.gitignore
 +++ b/.gitignore
-@@ -6,3 +6,36 @@ Cargo.lock
+@@ -6,3 +6,37 @@ Cargo.lock
  
  ptx/lib/zluda_ptx_impl.ll
  ptx/lib/zluda_ptx_impl_constrained.ll
@@ -670,6 +670,7 @@ index 0749ad9edbf77d9343230a23373d840d97afab2e..80f27d7b37b73deaf0e52c414051f2b3
 +.toolchains/
 +app_torch*/
 +engine_*.json
++.inductor_parallel
 +
 diff --git a/BEFORE_AFTER.md b/BEFORE_AFTER.md
 new file mode 100644
@@ -2268,10 +2269,10 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..6bc7214a1e2002f265ad8ac00ddecfb6502af1ee
+index 0000000000000000000000000000000000000000..4d84fb3f35819ba0dd2b21a64d6d05674d4c0198
 --- /dev/null
 +++ b/ROADMAP.md
-@@ -0,0 +1,803 @@
+@@ -0,0 +1,816 @@
 +# Roadmap — ZLUDA on gfx1010 (Radeon RX 5700 XT)
 +
 +Status: ZLUDA v7-preview.21 builds and runs on gfx1010 with a unified ROCm 10.1
@@ -3062,19 +3063,32 @@ index 0000000000000000000000000000000000000000..6bc7214a1e2002f265ad8ac00ddecfb6
 +  `LLVM ERROR: Cannot select: intrinsic %llvm.nvvm.shfl.sync.bfly.i32` (exit 0x80000003). Теперь дефолт
 +  8.6, явная 8.5 нормализуется в 8.6. Проверено без `ZLUDA_CC`: sum/cumsum/softmax, Inductor-compile и
 +  graph-тест проходят. `ZLUDA_WAVE64=1` компилируется, но даёт неверные результаты — волна непригодна.
-+- 2026-12-11: CUDA-�����, ������ ����� library GEMM. `zluda_blas/src/graph_hook.rs`
-+  ������ ���������� � ���� ��� rocBLAS-����� ����� (`gemm_ex`, `hgemm`, `sgemm`,
-+  `sgemm_strided_batched`, `gemm_batched_ex`, `gemm_strided_batched_ex`) �
-+  ����������� GEMV-���� M=1. �� ����� �� 10 293 ����� ���� ������ ��
-+  ����������� (`capture_matches_graph`), vendor fallback ~100 ���/���� ������ ��
-+  ����������. `bench/graph_lib_entries.py`: 8/8 ���� matmul, `maxdiff 0.0`; GDN-2 wall
-+  1.29x/1.40x.- 2026-12-11 (3): CUDA graphs — `capture_matches_graph` принимает графы, где
++- 2026-12-11: CUDA-графы, полный охват library GEMM. `zluda_blas/src/graph_hook.rs`
++  теперь записывает в план все rocBLAS-точки входа (`gemm_ex`, `hgemm`, `sgemm`,
++  `sgemm_strided_batched`, `gemm_batched_ex`, `gemm_strided_batched_ex`) и
++  собственное GEMV-ядро M=1. На графе из 10 293 узлов план больше не
++  отвергается (`capture_matches_graph`), vendor fallback ~100 мкс/узел больше не
++  включается. `bench/graph_lib_entries.py`: 8/8 форм matmul, `maxdiff 0.0`; GDN-2 wall
++  1.29x/1.40x.
++
++- 2026-12-11 (3): CUDA graphs — `capture_matches_graph` принимает графы, где
 +  библиотечный вызов запустил больше одного ядра (`vendor_kernels >=
 +  recorded_kernels`, строгий режим `ZLUDA_GRAPH_STRICT=1`); replay-точка шима
 +  кэшируется (`GetProcAddress` один раз на DLL) — 400 GEMM 96³ fp16: replay
 +  10.7 → 1.9 мс (eager 3.7 мс); добавлена проба `ZLUDA_GRAPH_SYNC=1`, печатающая
 +  GPU-время плана. Реальная модель (10 293 узла, 5566 библиотечных вызовов)
 +  теперь остаётся на своём плане вместо vendor fallback.
++
++- **2026-12-11 (4): параллельная компиляция Inductor на Windows.** Пул компиляции
++  Inductor (`SubprocPool`) использует `subprocess.Popen(pass_fds=...)`, а на Windows
++  `pass_fds` не поддерживается — `TORCHINDUCTOR_COMPILE_THREADS=8` падал с
++  `AssertionError: pass_fds not supported on Windows`, и компиляция оставалась
++  последовательной; `TORCHINDUCTOR_WORKER_START=spawn` работал, но был медленнее из-за
++  импорта torch в каждом воркере. `tools/patch_torch_inductor_win.py` переключает пул на
++  `ThreadPoolExecutor` (Triton/LLVM отпускают GIL): 12-слойная MLP — 8.30 → 7.12 с
++  (1.16x), маркер `.inductor_parallel` включает потоки через `run-zluda.cmd`. Детали —
++  `docs/COMPAT_MATRIX.md`.
++
 diff --git a/bench/apply_rematrix_to_engine_comparison.py b/bench/apply_rematrix_to_engine_comparison.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..5e8c9d980cb0d6e7ddc8661f456ea6a32f839712
@@ -34829,10 +34843,10 @@ index 0000000000000000000000000000000000000000..82c3b4d2e1117e04f122c378af7c46ff
 +   артефактах 29.11 + двух лёгких проверках (torch-import/is_pinned, CPU pre-commit).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..291c0b37d2723e989c7a25338692e3ded8de5c92
+index 0000000000000000000000000000000000000000..3b39b9936b7e45ce40386492a849b48d01c57194
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,425 @@
+@@ -0,0 +1,461 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -35219,27 +35233,27 @@ index 0000000000000000000000000000000000000000..291c0b37d2723e989c7a25338692e3de
 +(`sum -76.63` против эталона `-66.41`): гость (Triton/ATen) компилируется под `warp_size=32`, WGP даёт
 +2×64 волны, редукции по LDS расходятся. Волна остаётся экспериментальной и непригодной для работы.
 +После апгрейда первый запуск перекомпилирует Triton-ядра: arch-строка в его кэше меняется с `sm_85` на `sm_86`, поэтому кэш промахивается один раз (дальше — как обычно).
-+## 2026-12-11 (2): ������ ����� rocBLAS GEMM � CUDA-������
++## 2026-12-11 (2): полный охват rocBLAS GEMM в CUDA-графах
 +
-+�� �������� ������� GEMM-���� ��������� rocBLAS, � �� CUDA-�������, �������
-+�������� ZLUDA ����� ������ `rocblas_gemm_ex`: ���� �� 10 293 ����� ����� ����
-+�� 10 173, `capture_matches_graph` ��� �������� � ������ ������ � vendor
-+`hipGraphLaunch` (~100 ���/���� �� RDNA1 Windows, ����� 1 �).
++На реальных моделях GEMM-ядра запускает rocBLAS, а не CUDA-драйвер, поэтому
++рекордер ZLUDA видел только `rocblas_gemm_ex`: граф из 10 293 узлов давал план
++из 10 173, `capture_matches_graph` его отвергал и запуск уходил в vendor
++`hipGraphLaunch` (~100 мкс/узел на RDNA1 Windows, около 1 с).
 +
-+������ `zluda_blas/src/graph_hook.rs` ����� � ���� ��� ����� �����, ���������
-+��������� ���� rocBLAS: `rocblas_gemm_ex`, `rocblas_hgemm`, `rocblas_sgemm`,
++Теперь `zluda_blas/src/graph_hook.rs` пишет в план все точки входа, способные
++запустить ядро rocBLAS: `rocblas_gemm_ex`, `rocblas_hgemm`, `rocblas_sgemm`,
 +`rocblas_sgemm_strided_batched`, `rocblas_gemm_batched_ex`,
-+`rocblas_gemm_strided_batched_ex` � ����������� GEMV-���� M=1 ��
-+`try_gemv_m1`. ������� (alpha/beta) ���������� �� �������� �� ����� capture,
-+��������� � ��� `usize`, replay ��������� ��� �� ����� rocBLAS �� stream �����.
++`rocblas_gemm_strided_batched_ex` и собственный GEMV-ядро M=1 из
++`try_gemv_m1`. Скаляры (alpha/beta) копируются по значению на этапе capture,
++указатели — как `usize`, replay повторяет тот же вызов rocBLAS на stream графа.
 +
-+�������� `bench/graph_lib_entries.py` (�� ������ ����� �� �����): mm fp16/fp32/bf16,
-+addmm, bmm fp16/fp32, baddbmm, mv � 8/8, `maxdiff 0.0`, ����� ������������,
-+��������� �recorded commands do not match� ���; �� �� �
++Проверка `bench/graph_lib_entries.py` (по одному графу на форму): mm fp16/fp32/bf16,
++addmm, bmm fp16/fp32, baddbmm, mv — 8/8, `maxdiff 0.0`, планы используются,
++сообщений «recorded commands do not match» нет; то же с
 +`ROCBLAS_USE_HIPBLASLT=0`. GDN-2: wall 1.29x / 1.40x, diff 0.0.
 +
-+��������� ������ �� �������� ������: ~1.3 ���/���� CPU (~13�15 ��) ����
-+GPU-����� ������ ~1 � � vendor-����.
++Ожидаемый эффект на реальной модели: ~1.3 мкс/узел CPU (~13–15 мс) плюс
++GPU-время вместо ~1 с у vendor-пути.
 +## 2026-12-11 (3): графы — slack по ядрам библиотек, кэш replay-точек, GPU/CPU проба
 +
 +На реальной модели (10 293 узла-ядра) вскрылись две вещи. Во-первых, вызов
@@ -35258,6 +35272,42 @@ index 0000000000000000000000000000000000000000..291c0b37d2723e989c7a25338692e3de
 +(`[graph] replay gpu (synced) … ms`), чтобы отделять время плана от времени
 +Python/autograd. GDN-2: mode 0 — 1.15x, mode 1 — 1.41x end-to-end, численно
 +точно.
++
++## 2026-12-12: параллельная компиляция Inductor на Windows
++
++Inductor компилирует Triton-ядра в пуле процессов: `SubprocPool` держит один
++постоянный рабочий процесс на поток, связанный с родителем парой `os.pipe()`
++через `subprocess.Popen(pass_fds=...)`. Windows `Popen` не поддерживает
++`pass_fds`, поэтому `TORCHINDUCTOR_COMPILE_THREADS=8` падает с
++`AssertionError: pass_fds not supported on Windows.` (torch 2.7.1,
++`torch/_inductor/async_compile.py:219`), и компиляция остаётся последовательной.
++Обход через `TORCHINDUCTOR_WORKER_START=spawn` работает, но каждый воркер
++заново импортирует torch, из-за чего в среднем выходит медленнее
++последовательной компиляции (замер на 12-слойной модели: 8.38 → 9.17 с).
++
++`tools/patch_torch_inductor_win.py` патчит активный PyTorch так, что на Windows
++«процессный» пул заменяется на `ThreadPoolExecutor` (`AsyncCompile.pool()`);
++POSIX-путь не меняется. Triton и его LLVM-бэкенд отпускают GIL, поэтому ядра
++компилируются параллельно — без импорта torch в воркерах и без требования
++`if __name__ == "__main__"`.
++
++Замер (12-слойная MLP: gelu/silu/tanh/relu + layer_norm + softmax, 128×512 fp16,
++свежие кэши, по 3 прогона): 8.30 с в среднем на 1 потоке против 7.12 с на 8
++(1.16x, −14 %); выигрыш тем больше, чем большую долю времени занимает
++кодогенерация Triton. Патч идемпотентен, `--revert` возвращает оригинал из
++`async_compile.py.bak_winpar`. После патча рядом с репозиторием пишется маркер
++`.inductor_parallel` с числом потоков; `run-zluda.cmd` читает его и выставляет
++`TORCHINDUCTOR_COMPILE_THREADS`, если переменная не задана. Без маркера
++поведение лаунчера не меняется.
++
++Использование:
++
++```bat
++venv\Scripts\python.exe tools\patch_torch_inductor_win.py          :: применить
++venv\Scripts\python.exe tools\patch_torch_inductor_win.py --check  :: статус
++venv\Scripts\python.exe tools\patch_torch_inductor_win.py --revert :: вернуть как было
++```
++
 diff --git a/docs/CROSS_BACKEND_COMPARISON.md b/docs/CROSS_BACKEND_COMPARISON.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a7530564f
@@ -35394,7 +35444,7 @@ index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a
 \ No newline at end of file
 diff --git a/docs/CUDA_GRAPHS_ZLUDA.md b/docs/CUDA_GRAPHS_ZLUDA.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..e22b17cc7242ac9b636698da40575fc937772a09
+index 0000000000000000000000000000000000000000..569bb2fac83c40d719b212cc9281b31ce26ccd74
 --- /dev/null
 +++ b/docs/CUDA_GRAPHS_ZLUDA.md
 @@ -0,0 +1,380 @@
@@ -35403,9 +35453,9 @@ index 0000000000000000000000000000000000000000..e22b17cc7242ac9b636698da40575fc9
 +Status 2026-11-25: **working for PyTorch torch.cuda.CUDAGraph** after adding
 +three missing driver-API entry points to this fork.
 +
-+Status 2026-12-11: **capture crash fixed and replay reimplemented in ZLUDA** �
++Status 2026-12-11: **capture crash fixed and replay reimplemented in ZLUDA** —
 +see the last section for the implicit-capture fix, the driver-level recording
-+architecture, cross-DLL library capture and the end-to-end numbers (1.4�1.8x
++architecture, cross-DLL library capture and the end-to-end numbers (1.4–1.8x
 +faster than eager on the gdn2 training step).
 +
 +## Why it matters for decode
@@ -35643,7 +35693,7 @@ index 0000000000000000000000000000000000000000..e22b17cc7242ac9b636698da40575fc9
 +
 +### Architecture
 +
-+- `zluda/src/impl/graph.rs` � `Command::{Kernel, Memcpy, Memset, Library}`,
++- `zluda/src/impl/graph.rs` — `Command::{Kernel, Memcpy, Memset, Library}`,
 +  `KernelArgs::{Array, Packed}` (arguments copied at launch time, pointers
 +  precomputed once), a `Recorder` filled during capture, `graph_plans()` on
 +  `hipGraph_t` and `exec_plans()` on `hipGraphExec_t`. `capture_begin` /
@@ -35654,7 +35704,7 @@ index 0000000000000000000000000000000000000000..e22b17cc7242ac9b636698da40575fc9
 +  `ZLUDA_GRAPH_HIP_REPLAY=1` forces the vendor path (A/B), `ZLUDA_GRAPH_DEBUG=1`
 +  and `ZLUDA_GRAPH_STATS=1|2` are diagnostics, and outside a capture the whole
 +  recording path costs one atomic load.
-+- `zluda/src/impl/function.rs` / `memory.rs` � every launch/memcpy/memset made
++- `zluda/src/impl/function.rs` / `memory.rs` — every launch/memcpy/memset made
 +  while a capture is active is recorded with a copy of its arguments
 +  (`Function::explicit_args_size_align`, extended with per-kernel argument
 +  sizes derived from the PTX AST in `zluda/src/impl/module.rs`).
@@ -55590,10 +55640,10 @@ index 0000000000000000000000000000000000000000..45fe5fbfcdf8683a72153758310ab7cc
 +call "%~dp0run-zluda.cmd" "%~dp0venv\Scripts\python.exe" "%~dp0tools\run_with_auto.py" %*
 diff --git a/run-zluda.cmd b/run-zluda.cmd
 new file mode 100644
-index 0000000000000000000000000000000000000000..d1f1539773cd988bdca7cd5446277c3425edee2f
+index 0000000000000000000000000000000000000000..fdafc4909e73a24e3973283dbe5de90ff31a8aa6
 --- /dev/null
 +++ b/run-zluda.cmd
-@@ -0,0 +1,32 @@
+@@ -0,0 +1,37 @@
 +@echo off
 +rem Run a command through ZLUDA.
 +rem All paths are relative to this repository; every variable can be overridden
@@ -55618,6 +55668,11 @@ index 0000000000000000000000000000000000000000..d1f1539773cd988bdca7cd5446277c34
 +if not defined TRITON_PTXAS_PATH set "TRITON_PTXAS_PATH=%ROOT%\target\release\ptxas.exe"
 +if not defined TRITON_CACHE_DIR set "TRITON_CACHE_DIR=%ROOT%\.triton_cache"
 +if not defined TORCHINDUCTOR_CACHE_DIR set "TORCHINDUCTOR_CACHE_DIR=%ROOT%\.inductor_cache"
++rem Inductor compiles Triton kernels sequentially on Windows unless its worker
++rem pool is made usable. tools\patch_torch_inductor_win.py patches the active
++rem PyTorch to compile in threads and drops this marker with the worker count;
++rem without the marker nothing changes.
++if not defined TORCHINDUCTOR_COMPILE_THREADS if exist "%ROOT%\.inductor_parallel" for /f "usebackq delims=" %%i in ("%ROOT%\.inductor_parallel") do set "TORCHINDUCTOR_COMPILE_THREADS=%%i"
 +rem RDNA1 has no tensor cores and ZLUDA cannot load tf32 mma kernels, so Triton
 +rem fp32 dots must use IEEE precision (otherwise kernels fail with "Triton Error [CUDA]: error").
 +if not defined TRITON_F32_DEFAULT set "TRITON_F32_DEFAULT=ieee"
@@ -58398,6 +58453,173 @@ index 0000000000000000000000000000000000000000..3ce88d9de5ae9490be4e208ad847860c
 +'@
 +Set-Content -Path $hook -Value $content -Encoding ascii -NoNewline
 +Write-Host "installed $hook"
+diff --git a/tools/patch_torch_inductor_win.py b/tools/patch_torch_inductor_win.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..30081d1c6087d1617e5158c54ed4142353a34aa3
+--- /dev/null
++++ b/tools/patch_torch_inductor_win.py
+@@ -0,0 +1,161 @@
++#!/usr/bin/env python
++"""Enable parallel Inductor compilation on Windows.
++
++Why
++---
++PyTorch's Inductor compiles Triton kernels in a pool of worker processes
++(``AsyncCompile.process_pool``).  On POSIX the pool is implemented by
++``SubprocPool``: one persistent worker process per thread, connected through
++``os.pipe()`` pairs which are passed to ``subprocess.Popen`` with ``pass_fds``.
++Windows ``subprocess.Popen`` does not support ``pass_fds``, so the pool fails
++with ``AssertionError: pass_fds not supported on Windows.``  The fallback
++(``TORCHINDUCTOR_WORKER_START=spawn``) uses ``ProcessPoolExecutor``, but every
++worker imports torch from scratch (seconds of startup), and the user script must
++be guarded by ``if __name__ == "__main__"``; measured end-to-end it is slower
++than sequential compilation.
++
++What
++----
++This tool patches ``torch/_inductor/async_compile.py`` inside the *active*
++Python environment so that, on Windows, the "process" pool becomes a
++``ThreadPoolExecutor`` (``AsyncCompile.pool()``): Triton and its LLVM backend
++release the GIL while generating code, so several kernels still compile
++concurrently.  The POSIX code path is left untouched.
++
++Measured on an RX 5700 XT / RDNA1 (12-layer MLP with gelu/silu/tanh/relu +
++layer_norm + softmax, fresh caches, 3 runs): 8.30 s average with 1 thread,
++7.12 s with 8 threads (1.16x).  Models whose compile time is dominated by
++Triton codegen gain more.
++
++Usage
++-----
++    venv\\Scripts\\python.exe tools\\patch_torch_inductor_win.py          # apply
++    venv\\Scripts\\python.exe tools\\patch_torch_inductor_win.py --check  # status
++    venv\\Scripts\\python.exe tools\\patch_torch_inductor_win.py --revert # undo
++
++On success the tool writes ``<repo>\\.inductor_parallel`` containing the worker
++count; ``run-zluda.cmd`` uses it to set ``TORCHINDUCTOR_COMPILE_THREADS`` when
++the variable is not already defined, so patched environments compile in
++parallel without extra setup.
++"""
++
++from __future__ import annotations
++
++import argparse
++import shutil
++import sys
++from pathlib import Path
++
++MARKER_NAME = ".inductor_parallel"
++
++OLD = "            pool = SubprocPool(get_compile_threads())"
++NEW = '''            if sys.platform == "win32":
++                # Windows: subprocess.Popen(pass_fds=...) is POSIX-only, so the
++                # persistent SubprocPool cannot be started. The spawn
++                # ProcessPoolExecutor needs an __main__ guard and pays a multi-second
++                # torch import per worker, which makes it slower than sequential
++                # compilation in practice. Compile in threads instead: Triton and
++                # its LLVM backend release the GIL, so compilations still overlap.
++                # (patched by tools/patch_torch_inductor_win.py)
++                pool = AsyncCompile.pool()
++            else:
++                # Wrapper around ProcessPoolExecutor forks in a new process we control
++                pool = SubprocPool(get_compile_threads())'''
++
++PATCHED_MARKER = "patched by tools/patch_torch_inductor_win.py"
++
++
++def torch_dir(python: Path | None, explicit: str | None) -> Path:
++    if explicit:
++        return Path(explicit).resolve()
++    import importlib.util
++
++    spec = importlib.util.find_spec("torch")
++    if spec is None or not spec.origin:
++        raise SystemExit(
++            "torch is not importable from this Python; run the tool with the "
++            "interpreter of the target environment (e.g. venv\\Scripts\\python.exe)"
++        )
++    return Path(spec.origin).resolve().parent
++
++
++def async_compile_path(torch: Path) -> Path:
++    path = torch / "_inductor" / "async_compile.py"
++    if not path.is_file():
++        raise SystemExit(f"not found: {path}")
++    return path
++
++
++def apply(torch: Path, threads: int, marker: Path) -> int:
++    path = async_compile_path(torch)
++    text = path.read_text(encoding="utf-8")
++    if PATCHED_MARKER in text:
++        print(f"already patched: {path}")
++        write_marker(marker, threads)
++        return 0
++    if text.count(OLD) != 1:
++        print(f"error: expected exactly one {OLD!r} in {path}, found {text.count(OLD)}")
++        return 1
++    backup = path.with_suffix(".py.bak_winpar")
++    if not backup.exists():
++        shutil.copy2(path, backup)
++        print(f"backup: {backup}")
++    path.write_text(text.replace(OLD, NEW), encoding="utf-8")
++    print(f"patched: {path}")
++    write_marker(marker, threads)
++    return 0
++
++
++def write_marker(marker: Path, threads: int) -> None:
++    marker.write_text(f"{threads}\n", encoding="utf-8")
++    print(f"marker: {marker} (threads={threads})")
++
++
++def revert(torch: Path, marker: Path) -> int:
++    path = async_compile_path(torch)
++    backup = path.with_suffix(".py.bak_winpar")
++    if PATCHED_MARKER not in path.read_text(encoding="utf-8"):
++        print(f"not patched: {path}")
++    elif not backup.exists():
++        print(f"error: patched but backup is missing: {backup}")
++        return 1
++    else:
++        shutil.copy2(backup, path)
++        print(f"restored from backup: {path}")
++    if marker.exists():
++        marker.unlink()
++        print(f"removed marker: {marker}")
++    return 0
++
++
++def check(torch: Path, marker: Path) -> int:
++    path = async_compile_path(torch)
++    patched = PATCHED_MARKER in path.read_text(encoding="utf-8")
++    print(f"async_compile.py: {'patched' if patched else 'unpatched'} ({path})")
++    print(f"marker: {'present' if marker.exists() else 'absent'} ({marker})")
++    return 0 if patched else 1
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--torch-dir", help="torch package directory (default: from import)")
++    parser.add_argument("--threads", type=int, default=8, help="worker count written to the marker (default 8)")
++    parser.add_argument("--marker", help=f"path of the {MARKER_NAME} marker (default: <repo>/{MARKER_NAME})")
++    parser.add_argument("--check", action="store_true", help="report status and exit")
++    parser.add_argument("--revert", action="store_true", help="restore the original file")
++    args = parser.parse_args()
++
++    torch = torch_dir(None, args.torch_dir)
++    marker = Path(args.marker).resolve() if args.marker else Path(__file__).resolve().parent.parent / MARKER_NAME
++    if args.threads < 1:
++        raise SystemExit("--threads must be >= 1")
++
++    if args.revert:
++        return revert(torch, marker)
++    if args.check:
++        return check(torch, marker)
++    return apply(torch, args.threads, marker)
++
++
++if __name__ == "__main__":
++    sys.exit(main())
 diff --git a/tools/post_ptx_regression.ps1 b/tools/post_ptx_regression.ps1
 new file mode 100644
 index 0000000000000000000000000000000000000000..7c2ecb0693dcab31361f5617f4575cdc9a21a024
