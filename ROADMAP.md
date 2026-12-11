@@ -782,3 +782,9 @@ guarantee selection; transforms add memory traffic and may lose accuracy.
   **1.72–1.76 (1.72–1.78x)**, loss/grad diff 0.0; вендорный replay 1.99 мс. Packed `setp` (`f16x2`/`bf16x2`)
   в `emit_setp` чинит torch.compile/Triton (13/13 блокеров). Детали — `docs/CUDA_GRAPHS_ZLUDA.md`.
   Учесть: event-таймеры видят только GPU, eager CPU-очередь (~2.5 мс/шаг) в них не входит — сравнивать по wall.
+
+- **2026-12-11 (2): compute capability 8.5 → 8.6.** Дефолт ZLUDA рапортовал 8.5, Triton строил
+  NVPTX-таргет `sm_85`, которого нет в LLVM, и любой `shfl.sync` падал с
+  `LLVM ERROR: Cannot select: intrinsic %llvm.nvvm.shfl.sync.bfly.i32` (exit 0x80000003). Теперь дефолт
+  8.6, явная 8.5 нормализуется в 8.6. Проверено без `ZLUDA_CC`: sum/cumsum/softmax, Inductor-compile и
+  graph-тест проходят. `ZLUDA_WAVE64=1` компилируется, но даёт неверные результаты — волна непригодна.
