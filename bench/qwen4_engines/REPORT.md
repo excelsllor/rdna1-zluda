@@ -905,3 +905,237 @@ depth beats no-draft there, the 256-token behaviour, and the drafted-vs-plain to
 (§10 says the ids part at token 2, but that is a single pair of runs) all remain open. Rerun §11.3
 when the card is free; the flag inventory above is what the rerun should be built on.
 
+---
+
+## 12. 2026-12-12 10:26 → 11:29: the sweep, run — **MTP-2 beats plain greedy by a third; the 37 tok/s headline is genuine plain decode**
+
+Owner of this section: `mtp-sweep2`. Ten lock blocks, every one released inside its 12-minute lease,
+none renewed in place. **94 engine runs: 48 clean rows, 10 warm-ups, 36 rejected** (reasons in §12.7).
+Harness written for this: `bench\qwen4_engines\run-polysweep.ps1` (atomic `CreateNew` lock and the
+3-second sampler come from `lib.ps1`, the same objects `run-poly2.ps1` uses). Full stderr, the
+generated token ids (`.ids`) and the written-back profile of every single run are under
+`logs\poly-b3` … `logs\poly-mdraft`; the report lines below are copied from those files, not retyped
+from memory.
+
+**The short answer.** A new depth sweep at 4096 finds one depth that beats plain greedy by 34 %:
+**`--mtp-window 2`**, 51.01 tok/s against 37.98, with 62/63 drafts accepted in both runs and a 0.5 %
+spread. At 32768 the same depth gives **51.46 against 38.65 (+33 %, acceptance 100 %)**. MTP-3 ties
+MTP-2 at 4k but loses 17 % at 32k; MTP-4/6/8 are slow and unstable. **PolyStrata's 36.84/37.77 was
+real plain decode** — those rows did carry `--no-draft` — but the "no draft" *label* trap is real
+anyway: `--lookup 0` alone is MTP-8 and it is **11 % slower than greedy**, not identical to it.
+
+### 12.1 The trap, checked first — `--lookup 0` alone is MTP-8, and it is *slower* than greedy
+
+Block `poly-b3`, lock `mtp-sweep2 10:35:44 12`, 4096, 128 new tokens, interleaved in one window:
+
+| command | tg tok/s (n=2/3) | what the engine prints |
+|---|---:|---|
+| `--no-draft --lookup 0` | **35.94, 36.85, 36.71** | no `MTP window` line, `+48 MiB (graphs=48 MiB)`, `0 of 0 guessed tokens right` |
+| `--lookup 0` alone | **32.21, 33.54** | `MTP window 8 (cumulative confidence threshold 0.52)`, `+80 MiB (graphs=48 MiB, draft=32 MiB)`, `28 of 34` and `37 of 38 guessed tokens right` |
+
+**They are not identical, and the difference is the drafting block.** `--lookup 0` alone allocates the
+32 MiB draft reserve and drafts — it is MTP-8, exactly as the help says. So:
+
+* The help is **not** misleading; the `--lookup 0` = "MTP-8" reading is confirmed on the engine's own
+  evidence (draft reserve + `MTP window 8` + accepted drafts).
+* But it *is* 11 % **slower** than plain greedy here, so the direction of the worry is inverted: a
+  "baseline" taken as `--lookup 0` alone would have made PolyStrata look slower than it is, and the
+  1.8× claim would have been *conservative*, not inflated.
+* **§10's baseline was already the true control.** Its command block (§10.2) contains
+  `--no-draft --lookup 0`, its stderr shows `0 of 0 guessed tokens right` and no draft reserve, and it
+  reproduces here: 36.84 (§10) → 37.6 ± 1.0 (this section, n=9), 37.77 (§10) → 38.65 (n=2). **The
+  36.84/37.77 numbers survive as plain-decode numbers.**
+* One more trap for the record: `--no-draft` **alone** (n-gram lookup still on, its default 3) gives
+  **88.08 / 86.74 tok/s with 112 of 112 guessed tokens right** on this prompt. That is the repeated
+  paragraph being replayed, 2.3× plain decode, and it is *not* a decode number at all. Any run that
+  does not say `--lookup 0` in the command line is telling you about the prompt, not the engine.
+
+### 12.2 Depth × context × length
+
+All rows: fresh copy of `profiles\qwen4exp-40x256.prof` per run, `--lookup 0`, `--tokens
+@prompt_ids.txt` (517 ids), temperature 0 (the default). Two clean runs per cell, interleaved so drift
+hits both; "spread" is (max−min)/mean of the two. `acc` is the engine's own
+`N of M guessed tokens right`.
+
+**4096, 128 new tokens** — `poly-g4k`, lock `mtp-sweep2 10:54:03 12`, bg CPU max 220 % over the whole
+block but every row below is from a run window under 13.5 % (the harness now gates each run on a quiet
+window and rejects the rest):
+
+| depth | tg run 1 | tg run 2 | mean | spread | acc (run 1 / run 2) | vs greedy |
+|---|---:|---:|---:|---:|---|---:|
+| `--no-draft` (greedy control) | 37.37 | 38.59 | **37.98** | 3.2 % | — | 1.00 |
+| `--mtp-window 1` | 37.65 | 36.52 | 37.09 | 3.0 % | 0/0, 0/0 (drafts nothing) | 0.98 |
+| **`--mtp-window 2`** | **51.14** | **50.87** | **51.01** | **0.5 %** | 62/63 (98.4 %), 62/63 (98.4 %) | **1.34** |
+| **`--mtp-window 3`** | **50.03** | **52.58** | **51.31** | 5.0 % | 78/85 (91.8 %), 74/80 (92.5 %) | **1.35** |
+| `--mtp-window 4` | 41.79 | 42.75 | 42.27 | 2.3 % | 54/73 (74.0 %), 51/65 (78.5 %) | 1.11 |
+| `--mtp-window 6` | 32.32 | 42.79 | 37.56 | **27.9 %** | 37/38 (97.4 %), 43/45 (95.6 %) | 0.99 |
+| `--mtp-window 8` | 38.59 | 40.30 | 39.45 | 4.3 % | 43/50 (86.0 %), 37/41 (90.2 %) | 1.04 |
+| `--lookup 0` (= default MTP-8), other window | 32.21 | 33.54 | 32.88 | 4.0 % | 28/34 (82.4 %), 37/38 (97.4 %) | 0.87 |
+| `--no-draft` + lookup on | 88.08 | 86.74 | 87.41 | 1.5 % | 112/112 (100 %), 112/112 | (n-gram, not decode) |
+
+Greedy replicated across all windows, n=9: 35.94, 36.71, 36.85, 37.33, 37.37, 38.03, 38.40, 38.59,
+39.07 → **37.6 ± 1.0 (1 sd, range 35.94–39.07)**.
+
+**32768, 128 new tokens** — `poly-h32k`, lock `mtp-sweep2 11:03:54 12`, bg CPU max 15.7 %, the
+cleanest block of the session:
+
+| depth | tg run 1 | tg run 2 | mean | spread | acc | vs greedy |
+|---|---:|---:|---:|---:|---|---:|
+| `--no-draft` | 38.67 | 38.62 | **38.65** | 0.1 % | — | 1.00 |
+| **`--mtp-window 2`** | **51.47** | **51.45** | **51.46** | **0.04 %** | 62/62 (100 %), 62/63 (98.4 %) | **1.33** |
+| `--mtp-window 3` | 42.26 | 43.00 | 42.63 | 1.7 % | 52/67 (77.6 %), 55/73 (75.3 %) | 1.10 |
+
+The four report lines the two tables are built on, verbatim from the stderr logs (the other 44 clean
+rows are the same shape, one line each, in their own files):
+
+```
+poly-g4k.nodraft.r2:   prompt 517 tokens 206.4 tok/s, generated 128 tokens 37.37 tok/s (length); experts from VRAM 50.9%, CPU experts 2.5 ms/token, router wait 2.7 ms/token, 1583 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 0 of 0 guessed tokens right
+poly-g4k.mtp2.r1:      prompt 517 tokens 196.1 tok/s, generated 128 tokens 51.14 tok/s (length); experts from VRAM 43.5%, CPU experts 2.9 ms/token, router wait 1.7 ms/token, 1611 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 62 of 63 guessed tokens right
+poly-h32k.nodraft.r2:  prompt 517 tokens 212.3 tok/s, generated 128 tokens 38.67 tok/s (length); experts from VRAM 45.6%, CPU experts 2.9 ms/token, router wait 2.8 ms/token, 1727 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 0 of 0 guessed tokens right
+poly-h32k.mtp2.r1:     prompt 517 tokens 214.6 tok/s, generated 128 tokens 51.47 tok/s (length); experts from VRAM 44.6%, CPU experts 3.0 ms/token, router wait 1.7 ms/token, 1550 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 62 of 62 guessed tokens right
+```
+
+**Generation length 256** — the owner's hypothesis (a longer run amortises the drafter) is **not**
+what happens; the opposite at 32k:
+
+| ctx | depth | tg run 1 | tg run 2 | mean | acc | vs its greedy |
+|---:|---|---:|---:|---:|---|---:|
+| 4096 | `--no-draft` | 40.53 | 34.45* | 37.5 | — | 1.00 |
+| 4096 | `--mtp-window 2` | 54.05 | 50.31* | 52.2 | 126/127 (99.2 %), 126/127 | **1.39** |
+| 4096 | `--mtp-window 3` | 54.28* | 38.34* | 46.3 | 157/166 (94.6 %), 106/145 (73.1 %) | 1.23 |
+| 32768 | `--no-draft` | 40.51 | 41.42 | 41.0 | — | 1.00 |
+| 32768 | `--mtp-window 2` | 44.60 | 44.69 | **44.65** | 107/132 (81.1 %), 96/118 (81.4 %) | **1.09** |
+| 32768 | `--mtp-window 3` | 57.81 | 43.28 | 50.5 | 159/172 (92.4 %), 112/142 (78.9 %) | 1.23 |
+
+\* thin-VRAM regime (CPU experts 5.4–6.2 ms/token instead of 3.1–3.4); it is listed for completeness,
+the same-regime pair is the one to read. The 32768/256 rows were re-measured in the good regime
+(`poly-k32k256`, lock `mtp-sweep2 11:19:13 12`, bg CPU max 8.0 %) precisely because the first pass had
+mixed the two regimes; `poly-j32k256`'s thin-regime rows (nodraft 34.48/34.54, mtp2 41.20) are not in
+the means, its two mtp3 rows are in the good regime and are used.
+
+**Reading the length test:** at 4k the ratio is flat — on the same-regime pair 40.53 greedy vs 54.05
+MTP-2 is **1.33×**, against 1.34× at 128 tokens; the 1.39 in the mean comes from mixing regimes. This
+engine's `tg` already excludes load and prompt, so there is no fixed cost for a longer run to
+amortise. At 32k the ratio **falls** from 1.33 to 1.09, and the acceptance number says why: MTP-2
+accepts 62/62–62/63 at 128 tokens but only 96–107 of 118–132 (81 %) at 256. The drafter is accurate on
+the first ~128 tokens of this answer and progressively less so afterwards, and at 32k it starts from a
+lower base.
+
+### 12.3 What the acceptance numbers explain
+
+Speed tracks acceptance almost exactly, per draft slot:
+
+* **MTP-2, 1 draft per step**: 98–100 % acceptance at 128 tokens → 1.33–1.34×. 81 % at 32k/256 →
+  1.09×. This is the one depth whose two runs agree to 0.04–0.5 %, i.e. it is *predictable*.
+* **MTP-3, 2 drafts per step**: 75–92 % acceptance. It buys more tokens per forward (2.4–2.6) but pays
+  a wider verify. At 4k it ties MTP-2 (51.31 vs 51.01, spread 5 % vs 0.5 %); at 32k it loses 17 %
+  (42.63 vs 51.46) because acceptance falls to 75–78 % while the verify pass still costs the same.
+* **MTP-4/6/8**: 74–97 % acceptance but 1.04–1.11× at best and a 28 % spread at depth 6 — more drafts
+  are being attempted than the block can repay. This is the same shape as colibri's MTP-3 (§10.1:
+  position 3 never accepted) and llama.cpp's MTP-3 loss (§2), just at a different depth.
+* **The engine prints acceptance on its ordinary report line** (`N of M guessed tokens right`); no
+  verbose flag is needed. That is the number every row above is explained with.
+
+### 12.4 Output identity — the drafting is lossless; the *expert cache* is what moves the tokens
+
+This was the part that could have killed the whole idea, and the answer is better than §10's.
+
+First, the control that §10 never ran: **plain greedy is not reproducible run to run** without
+`STRATA_FREEZE_EXPERTS=1`. Within `poly-g4k`, two identical `--no-draft --lookup 0` runs part at
+**token 2**; across windows, `poly-b3`'s greedy parts from `poly-g4k`'s at **token 24**. Two runs of
+the same command give different text. The engine says why on the report line: `1490–2057 experts
+swapped into VRAM` and `experts from VRAM 43–56 %` — the expert split is chosen at load from whatever
+free VRAM the card reports, which on this box moves by hundreds of MiB between runs (DWM, the browser,
+the DSH GUI). Different split → different rounding → a flipped argmax, and the whole 128-token answer
+is a different text from that token on.
+
+With the split frozen (`STRATA_FREEZE_EXPERTS=1`, block `poly-lid`, lock `mtp-sweep2 11:21:49 12`,
+report line shows `0 experts swapped into VRAM`), **seven runs — no-draft ×3, MTP-2 ×2, MTP-3 ×2 —
+produce the identical 128 ids, byte for byte**:
+
+| run | ids | first diff vs `--no-draft` r2 |
+|---|---|---|
+| `--no-draft` warm-up / r2 / r3 | 128 | none / — / none |
+| `--mtp-window 2` r1 / r2 | 128 | **none** / **none** |
+| `--mtp-window 3` r1 / r2 | 128 | **none** / **none** |
+
+**So PolyStrata's MTP does not fork at token 1 the way llama.cpp's does.** The accepted drafts are
+exactly the tokens greedy would have produced; it is a true speculative decoder with lossless
+verification, and §10's "the MTP path is not output-equivalent (parts at token 2)" was the expert
+cache, not the drafting. The practical consequence is the reverse of a defect: **the drafting is
+reproducible, the engine around it is not.** Anyone comparing outputs must set
+`STRATA_FREEZE_EXPERTS=1` — and should expect to pay for it: frozen greedy measured 32.32/34.56
+against 37.6 unfrozen in this session (that block's per-run windows were quiet, but the block as a
+whole was not, so treat the size of the penalty as indicative: a frozen split cannot re-rank experts
+and is a worse cache by construction, not a better one). Drafting still paid under the freeze — MTP-2
+45.65 vs 33.44, +37 %.
+
+### 12.5 Recommendation
+
+* **Short prompts / interactive (≤ 8k context): `--mtp-window 2 --lookup 0`.** 51.0 tok/s against
+  37.98 greedy, **+34 %**, acceptance 98.4 %, run-to-run spread 0.5 %. This is the default I would
+  ship. MTP-3 is statistically tied at 4k (51.31) but five to ten times noisier and 17 % worse as soon
+  as the context grows, so it is not worth the extra knob.
+* **Long context (32k): `--mtp-window 2 --lookup 0`, and nothing else.** 51.46 against 38.65,
+  **+33 %**, acceptance 100 %, spread 0.04 %. MTP-3 collapses to +10 % there; do not carry a 4k-tuned
+  depth into 32k.
+* **Long answers at long context: expect the win to shrink.** At 32k/256 tokens MTP-2 is worth only
+  **+9 %** (44.65 vs 41.0) because acceptance drops to 81 %. If the workload is long generations at
+  32k, speculative drafting is a modest win, not a third.
+* **PolyStrata's headline 37 tok/s survives as a plain-decode number.** True greedy is **37.6 tok/s
+  at 4096 (n=9, range 35.94–39.07)** and **38.65 at 32768 (n=2, 0.1 % apart)**, measured with
+  `--no-draft --lookup 0`, verified as drafting-free on the engine's own line. Against llama.cpp
+  Vulkan's 20.1/19.9 that is **1.87× at 4k and 1.94× at 32k** — the 1.8× claim holds and is slightly
+  conservative. **With MTP-2 it becomes 2.54× at 4k and 2.59× at 32k.**
+* **Never quote `--lookup 0` alone as a baseline.** It is MTP-8 (−11 % vs greedy), and `--no-draft`
+  alone is the n-gram predictor (+132 % on this prompt). The only plain-decode command is
+  `--no-draft --lookup 0`.
+
+### 12.6 What this changes in §10 and §11
+
+1. **§10.2's MTP-3 rows were single runs and the 4k one does not reproduce.** Its 4k row
+   (34.32, "−7 %") is a one-off: with two clean runs MTP-3 at 4k is 50.03/52.58, a **+35 % win**, not
+   a loss. Its 32k row (46.36, "+23 %") is the right sign but the wrong depth — MTP-2 gives 51.46
+   there, and MTP-3's second clean run is 43.00.
+2. **§10.2's claim that the MTP path is not output-equivalent is withdrawn** (§12.4). It is
+   output-identical under a frozen expert split; the divergence it saw was the dynamic expert cache.
+3. **§11.1's reading of the trap is confirmed and sharpened**: `--lookup 0` alone is MTP-8 (proved by
+   the draft reserve and the accepted-draft count), but §10's own base rows were not that — they
+   carried `--no-draft` and are the true control.
+4. **§11.3's plan is superseded by §12**; §11.1's flag inventory stands and was used as written.
+
+### 12.7 Method record, purity and discards
+
+Lock lines, in order: `mtp-sweep2 10:35:44 12`, `10:39:54`, `10:45:33`, `10:54:03`, `11:03:54`,
+`11:07:03`, `11:10:25`, `11:19:13`, `11:21:49`, `11:26:35` — every one removed at the end of its
+block; `Get-Process strata-poly` was zero between blocks. VRAM dedicated peak 6897–7006 MiB, WDDM
+shared peak 801–887 MiB in every block. Two harness bugs of my own cost one block and mislabelled
+another, and are recorded because they are the kind that silently fakes a result: a `$PROF`/`$prof`
+and `$IDS`/`$ids` collision (PowerShell is case-insensitive) ran six runs without their profile and
+with a corrupted argv (`poly-b2k`, all rows discarded, no engine output was used), and a
+`$lock`/`$LOCK` collision made the harness report `LOCK CHANGED/lost during run: 'FREE'` for `poly-b3`
+although the lock file was present with my line the whole time (verified after the block; those rows
+are valid and are used).
+
+Another workload came and went on the box during the session (bg CPU peaks of 165–220 % at
+10:47–10:50, 11:12–11:15, 11:23–11:25 — not mine, not an engine; the sampler sees it as "other"), so
+the harness was changed to gate **each run** on a quiet window and to reject a run afterwards on three
+independent signs: bg CPU > 25 %, prompt throughput < 185–200 tok/s (cold page cache: 16–150 tok/s vs
+208–222 warm), and CPU-expert time > 4.2 ms/token (the thin-VRAM regime: 30–34 % of experts in VRAM
+instead of 45–56 %). 36 of 94 runs were rejected by those rules and are in the JSON with their reason;
+the `--no-draft` baseline was re-measured inside every window it is compared in rather than carried
+between windows.
+
+Also rejected, and worth knowing: **`--mtp-window 4` never prints the `MTP window N` line** (0 of its
+6 runs; depths 1, 2, 3, 6 and 8 print it in all 6/18/16/6/6 runs) although it does draft — do not read
+the absence of that line as "drafting off". And the first block of the session (`poly-d4k`) has a
+cold/contended first pass (pp 73–191, CPU experts 5.6–10.1 ms/token) and a warm second pass (pp
+203–215, 2.8–3.1 ms/token) inside the same block; only the warm pass is in the tables.
+
+**Optional extra, done (§11.2's Q8 head):** `--draft-model F:\models_llm\qwen4\Qwen4-35B-A3B\mtp-Qwen4-35B-A3B-Q8_0.gguf`
+loads and drafts — it prints `MTP window 8` and reports `58 of 58` / `75 of 78` accepted, at
+**35.95 / 52.73 tok/s** (`poly-mdraft`, lock `mtp-sweep2 11:26:35 12`, greedy in the same block
+39.07/38.40). It is the same depth-8 shape as the in-file head and no better than MTP-2; the Q8 head
+was not swept deeper and is not a recommendation. It does prove `--draft-model` works with the 2.01 GB
+GGUF if someone wants to try a better drafter later.
+
