@@ -296,8 +296,9 @@ llama-perplexity -m <file> -f bench\q4k_kernel\ppl_text.txt -c 512 -b 512 --chun
 2. **Target weights** are a Q8_0 quantisation of the same checkpoint, not fp16. Its own error is
    ~0.3 % of the Q4_K error (relative L2 0.0006 vs 0.0061), so `r` is 99.5 % real; it also means
    the refinement can only chase a Q8_0 target, not the true fp16 weights.
-3. **Only Q4_K tensors were refined** (1.675 G of 2.2 G weights; the remaining 306 M are Q6_K in
-   `ffn_down`/`attn_v` and were left alone). Q6_K would add a codec, not a new argument.
+3. **Only Q4_K tensors were refined**: 1.675 G of the 1.98 G transformer weights (the other
+   306 M are Q6_K in `ffn_down`/`attn_v` and were left alone), and `token_embd`/`lm_head`
+   (524 M, also Q4_K) was deliberately skipped. Q6_K would add a codec, not a new argument.
 4. The PPL table's ± values are the corpus's own sampling error, not run-to-run noise: the runs
    are deterministic, so a 0.07 % difference is a real difference *on that corpus* and still a
    weak estimate for other text.
