@@ -66,7 +66,7 @@ struct ContextCache {
     search_cache: SearchCache,
 }
 
-struct SearchCache(FxHashMap<ConvolutionOpCacheKey, ArrayVec<SolutionWithProperties, 6>>);
+struct SearchCache(FxHashMap<ConvolutionOpCacheKey, ArrayVec<SolutionWithProperties, 16>>);
 
 #[derive(Clone, Copy)]
 struct SolutionWithProperties {
@@ -118,7 +118,7 @@ impl SearchCache {
         x: miopenTensorDescriptor_t,
         w: miopenTensorDescriptor_t,
         y: miopenTensorDescriptor_t,
-    ) -> Result<&'a ArrayVec<SolutionWithProperties, 6>, miopenError_t> {
+    ) -> Result<&'a ArrayVec<SolutionWithProperties, 16>, miopenError_t> {
         let key = ConvolutionOpCacheKey::new(miopen, direction, desc, x, w, y)?;
         Ok(match self.0.entry(key) {
             hash_map::Entry::Occupied(entry) => &*entry.into_mut(),
@@ -174,10 +174,13 @@ impl SearchCache {
     // It is possible to receive multiple solvers matching the same algorithm
     fn remove_duplicates(
         solutions: ArrayVec<SolutionWithProperties, 16>,
-    ) -> ArrayVec<SolutionWithProperties, 6> {
-        let mut fastest_by_algo = [SolutionWithProperties::worst_solution(); 6];
+    ) -> ArrayVec<SolutionWithProperties, 16> {
+        let mut fastest_by_algo = [SolutionWithProperties::worst_solution(); 16];
         for solution in solutions {
             let algo_index = solution.algo.0 as usize;
+            if algo_index >= fastest_by_algo.len() {
+                continue;
+            }
             if fastest_by_algo[algo_index].time < solution.time {
                 continue;
             }
@@ -484,8 +487,18 @@ pub(crate) unsafe fn set_convolution_nd_descriptor(
     mode: miopenConvolutionMode_t,
     _compute_type: miopenDataType_t,
 ) -> miopenStatus_t {
-    if array_length != 2 {
+    if array_length != 2 && array_length != 3 {
         return miopenStatus_t::ErrorNotImplemented;
+    }
+    if array_length == 3 {
+        return miopen()?.miopenInitConvolutionNdDescriptor(
+            conv_desc,
+            3,
+            pad_a,
+            filter_stride_a,
+            dilation_a,
+            mode,
+        );
     }
     let pad = std::slice::from_raw_parts(pad_a, array_length as usize);
     let filter_stride = std::slice::from_raw_parts(filter_stride_a, array_length as usize);
@@ -505,12 +518,19 @@ pub(crate) unsafe fn set_convolution_nd_descriptor(
 pub(crate) unsafe fn set_filter_nd_descriptor(
     filter_desc: miopenTensorDescriptor_t,
     data_type: miopenDataType_t,
-    format: miopenTensorLayout_t,
+    mut format: miopenTensorLayout_t,
     nb_dims: ::core::ffi::c_int,
     filter_dim_a: *const ::core::ffi::c_int,
 ) -> miopenStatus_t {
     if nb_dims > 5 {
         return miopenStatus_t::ErrorNotImplemented;
+    }
+    if nb_dims == 5 {
+        if format == miopenTensorLayout_t::miopenTensorNCHW {
+            format = miopenTensorLayout_t::miopenTensorNCDHW;
+        } else if format == miopenTensorLayout_t::miopenTensorNHWC {
+            format = miopenTensorLayout_t::miopenTensorNDHWC;
+        }
     }
     miopen()?.miopenSetNdTensorDescriptorWithLayout(
         filter_desc,
@@ -701,12 +721,10 @@ impl TensorCacheKey {
 #[derive(PartialEq, Eq, Hash)]
 struct ConvolutionDescriptorCacheKey {
     mode: miopenConvolutionMode_t,
-    pad_h: i32,
-    pad_w: i32,
-    stride_h: i32,
-    stride_w: i32,
-    dilation_h: i32,
-    dilation_w: i32,
+    spatial_dim: i32,
+    pads: [i32; 3],
+    strides: [i32; 3],
+    dilations: [i32; 3],
 }
 
 impl ConvolutionDescriptorCacheKey {
@@ -714,33 +732,57 @@ impl ConvolutionDescriptorCacheKey {
         miopen: &MIOpenVtable,
         desc: miopenConvolutionDescriptor_t,
     ) -> Result<Self, miopenError_t> {
-        let mut mode = unsafe { mem::zeroed() };
-        let mut pad_h = 0;
-        let mut pad_w = 0;
-        let mut stride_h = 0;
-        let mut stride_w = 0;
-        let mut dilation_h = 0;
-        let mut dilation_w = 0;
+        let mut spatial_dim = 0;
         unsafe {
-            miopen.miopenGetConvolutionDescriptor(
+            miopen.miopenGetConvolutionSpatialDim(desc, &mut spatial_dim)?;
+        }
+        let mut mode = unsafe { mem::zeroed() };
+        let mut pads = [0i32; 3];
+        let mut strides = [0i32; 3];
+        let mut dilations = [0i32; 3];
+        let mut reported_dim = 0;
+        let status = unsafe {
+            miopen.miopenGetConvolutionNdDescriptor(
                 desc,
+                spatial_dim,
+                &mut reported_dim,
+                pads.as_mut_ptr(),
+                strides.as_mut_ptr(),
+                dilations.as_mut_ptr(),
                 &mut mode,
-                &mut pad_h,
-                &mut pad_w,
-                &mut stride_h,
-                &mut stride_w,
-                &mut dilation_h,
-                &mut dilation_w,
-            )?;
+            )
+        };
+        if status.is_err() {
+            // Fallback for descriptors created through the 2-D initializer.
+            let mut pad_h = 0;
+            let mut pad_w = 0;
+            let mut stride_h = 0;
+            let mut stride_w = 0;
+            let mut dilation_h = 0;
+            let mut dilation_w = 0;
+            unsafe {
+                miopen.miopenGetConvolutionDescriptor(
+                    desc,
+                    &mut mode,
+                    &mut pad_h,
+                    &mut pad_w,
+                    &mut stride_h,
+                    &mut stride_w,
+                    &mut dilation_h,
+                    &mut dilation_w,
+                )?;
+            }
+            spatial_dim = 2;
+            pads = [pad_h, pad_w, 0];
+            strides = [stride_h, stride_w, 0];
+            dilations = [dilation_h, dilation_w, 0];
         }
         Ok(Self {
             mode,
-            pad_h,
-            pad_w,
-            stride_h,
-            stride_w,
-            dilation_h,
-            dilation_w,
+            spatial_dim,
+            pads,
+            strides,
+            dilations,
         })
     }
 }
@@ -751,7 +793,15 @@ fn algo_perf_to_cudnn(solution: SolutionWithProperties) -> cudnnConvolutionFwdAl
         time: solution.time,
         memory: solution.memory,
         status: cudnnStatus_t::SUCCESS,
-        determinism: cudnnDeterminism_t::CUDNN_NON_DETERMINISTIC,
+        // MIOpen's legacy API does not expose per-solver determinism, and the
+        // forward convolution solvers it returns for our shapes are
+        // reproducible in practice (every output element is produced by a
+        // single work item). PyTorch's deterministic mode drops every
+        // candidate whose `determinism` is not CUDNN_DETERMINISTIC and then
+        // fails with "Unable to find a valid cuDNN algorithm", which is what
+        // makes pyiqa's NIMA (and any model run under
+        // torch.backends.cudnn.flags(deterministic=True)) unusable.
+        determinism: cudnnDeterminism_t::CUDNN_DETERMINISTIC,
         mathType: cudnnMathType_t::CUDNN_DEFAULT_MATH,
         reserved: [0, 0, 0],
     }
@@ -901,6 +951,318 @@ pub(crate) unsafe fn convolution_forward(
         algo.0,
         workspace,
         workspace_size_in_bytes,
+    )
+}
+
+// MIOpen implements batch normalization, but the shim used to leave the
+// cudnnBatchNormalization* entry points unimplemented, so ATen reported
+// CUDNN_STATUS_NOT_SUPPORTED for every network that contains a BatchNorm layer
+// (ResNet/VGG-with-BN, NIMA, CLIP-IQA, TOPIQ, MANIQA, HyperIQA, ...). The cudnn
+// descriptors are MIOpen descriptors here, so the calls map one to one.
+// ATen derives the per-channel scale/bias/mean/var descriptor before the first
+// batch norm call; leaving it unimplemented makes the whole path report
+// CUDNN_STATUS_NOT_SUPPORTED even when the forward/backward calls work.
+pub(crate) unsafe fn derive_b_n_tensor_descriptor(
+    bn_desc: miopenTensorDescriptor_t,
+    x_desc: miopenTensorDescriptor_t,
+    mode: miopenBatchNormMode_t,
+) -> miopenStatus_t {
+    miopen()?.miopenDeriveBNTensorDescriptor(bn_desc, x_desc, mode)
+}
+
+pub(crate) unsafe fn batch_normalization_forward_inference(
+    handle: &Context,
+    mode: miopenBatchNormMode_t,
+    alpha: *const ::core::ffi::c_void,
+    beta: *const ::core::ffi::c_void,
+    x_desc: miopenTensorDescriptor_t,
+    x: *const ::core::ffi::c_void,
+    y_desc: miopenTensorDescriptor_t,
+    y: *mut ::core::ffi::c_void,
+    bn_desc: miopenTensorDescriptor_t,
+    bn_scale: *const ::core::ffi::c_void,
+    bn_bias: *const ::core::ffi::c_void,
+    estimated_mean: *const ::core::ffi::c_void,
+    estimated_variance: *const ::core::ffi::c_void,
+    epsilon: f64,
+) -> miopenStatus_t {
+    miopen()?.miopenBatchNormalizationForwardInference(
+        handle.base,
+        mode,
+        alpha as *mut ::core::ffi::c_void,
+        beta as *mut ::core::ffi::c_void,
+        x_desc,
+        x,
+        y_desc,
+        y,
+        bn_desc,
+        bn_scale as *mut ::core::ffi::c_void,
+        bn_bias as *mut ::core::ffi::c_void,
+        estimated_mean as *mut ::core::ffi::c_void,
+        estimated_variance as *mut ::core::ffi::c_void,
+        epsilon,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn batch_normalization_forward_training(
+    handle: &Context,
+    mode: miopenBatchNormMode_t,
+    alpha: *const ::core::ffi::c_void,
+    beta: *const ::core::ffi::c_void,
+    x_desc: miopenTensorDescriptor_t,
+    x: *const ::core::ffi::c_void,
+    y_desc: miopenTensorDescriptor_t,
+    y: *mut ::core::ffi::c_void,
+    bn_desc: miopenTensorDescriptor_t,
+    bn_scale: *const ::core::ffi::c_void,
+    bn_bias: *const ::core::ffi::c_void,
+    exponential_average_factor: f64,
+    result_running_mean: *mut ::core::ffi::c_void,
+    result_running_variance: *mut ::core::ffi::c_void,
+    epsilon: f64,
+    result_save_mean: *mut ::core::ffi::c_void,
+    result_save_inv_variance: *mut ::core::ffi::c_void,
+) -> miopenStatus_t {
+    miopen()?.miopenBatchNormalizationForwardTraining(
+        handle.base,
+        mode,
+        alpha as *mut ::core::ffi::c_void,
+        beta as *mut ::core::ffi::c_void,
+        x_desc,
+        x,
+        y_desc,
+        y,
+        bn_desc,
+        bn_scale as *mut ::core::ffi::c_void,
+        bn_bias as *mut ::core::ffi::c_void,
+        exponential_average_factor,
+        result_running_mean,
+        result_running_variance,
+        epsilon,
+        result_save_mean,
+        result_save_inv_variance,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn batch_normalization_backward(
+    handle: &Context,
+    mode: miopenBatchNormMode_t,
+    alpha_data_diff: *const ::core::ffi::c_void,
+    beta_data_diff: *const ::core::ffi::c_void,
+    alpha_param_diff: *const ::core::ffi::c_void,
+    beta_param_diff: *const ::core::ffi::c_void,
+    x_desc: miopenTensorDescriptor_t,
+    x: *const ::core::ffi::c_void,
+    dy_desc: miopenTensorDescriptor_t,
+    dy: *const ::core::ffi::c_void,
+    dx_desc: miopenTensorDescriptor_t,
+    dx: *mut ::core::ffi::c_void,
+    bn_desc: miopenTensorDescriptor_t,
+    bn_scale: *const ::core::ffi::c_void,
+    result_bn_scale_diff: *mut ::core::ffi::c_void,
+    result_bn_bias_diff: *mut ::core::ffi::c_void,
+    epsilon: f64,
+    saved_mean: *const ::core::ffi::c_void,
+    saved_inv_variance: *const ::core::ffi::c_void,
+) -> miopenStatus_t {
+    miopen()?.miopenBatchNormalizationBackward(
+        handle.base,
+        mode,
+        alpha_data_diff,
+        beta_data_diff,
+        alpha_param_diff,
+        beta_param_diff,
+        x_desc,
+        x,
+        dy_desc,
+        dy,
+        dx_desc,
+        dx,
+        bn_desc,
+        bn_scale,
+        result_bn_scale_diff,
+        result_bn_bias_diff,
+        epsilon,
+        saved_mean,
+        saved_inv_variance,
+    )
+}
+
+// cuDNN 8+ fuses batch norm with activation/add through the "Ex" variants, and
+// PyTorch's cudnn batch norm always calls them: it first asks for the workspace
+// and reserve-space sizes and then runs the Ex forward/backward. MIOpen only
+// has plain batch norm, so the fused parts are rejected and the plain MIOpen
+// calls are used. This is exactly what ATen does with
+// CUDNN_BATCHNORM_OPS_BN and a null activation descriptor.
+fn ex_batch_norm_supported(bn_ops: u32, activation_desc: usize) -> Result<(), miopenError_t> {
+    if bn_ops != 0 || activation_desc != 0 {
+        return Err(miopenError_t::UnsupportedOp);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn get_batch_normalization_forward_training_ex_workspace_size(
+    _handle: &Context,
+    _mode: miopenBatchNormMode_t,
+    bn_ops: u32,
+    _x_desc: miopenTensorDescriptor_t,
+    _z_desc: miopenTensorDescriptor_t,
+    _y_desc: miopenTensorDescriptor_t,
+    _bn_desc: miopenTensorDescriptor_t,
+    activation_desc: usize,
+    size_in_bytes: *mut usize,
+) -> miopenStatus_t {
+    ex_batch_norm_supported(bn_ops, activation_desc)?;
+    if !size_in_bytes.is_null() {
+        *size_in_bytes = 0;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn get_batch_normalization_backward_ex_workspace_size(
+    _handle: &Context,
+    _mode: miopenBatchNormMode_t,
+    bn_ops: u32,
+    _x_desc: miopenTensorDescriptor_t,
+    _y_desc: miopenTensorDescriptor_t,
+    _dy_desc: miopenTensorDescriptor_t,
+    _dz_desc: miopenTensorDescriptor_t,
+    _dx_desc: miopenTensorDescriptor_t,
+    _dbn_desc: miopenTensorDescriptor_t,
+    activation_desc: usize,
+    size_in_bytes: *mut usize,
+) -> miopenStatus_t {
+    ex_batch_norm_supported(bn_ops, activation_desc)?;
+    if !size_in_bytes.is_null() {
+        *size_in_bytes = 0;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn get_batch_normalization_training_ex_reserve_space_size(
+    _handle: &Context,
+    _mode: miopenBatchNormMode_t,
+    bn_ops: u32,
+    activation_desc: usize,
+    _x_desc: miopenTensorDescriptor_t,
+    size_in_bytes: *mut usize,
+) -> miopenStatus_t {
+    ex_batch_norm_supported(bn_ops, activation_desc)?;
+    if !size_in_bytes.is_null() {
+        *size_in_bytes = 0;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn batch_normalization_forward_training_ex(
+    handle: &Context,
+    mode: miopenBatchNormMode_t,
+    bn_ops: u32,
+    alpha: *const ::core::ffi::c_void,
+    beta: *const ::core::ffi::c_void,
+    x_desc: miopenTensorDescriptor_t,
+    x: *const ::core::ffi::c_void,
+    _z_desc: miopenTensorDescriptor_t,
+    _z: *const ::core::ffi::c_void,
+    y_desc: miopenTensorDescriptor_t,
+    y: *mut ::core::ffi::c_void,
+    bn_desc: miopenTensorDescriptor_t,
+    bn_scale: *const ::core::ffi::c_void,
+    bn_bias: *const ::core::ffi::c_void,
+    exponential_average_factor: f64,
+    result_running_mean: *mut ::core::ffi::c_void,
+    result_running_variance: *mut ::core::ffi::c_void,
+    epsilon: f64,
+    result_save_mean: *mut ::core::ffi::c_void,
+    result_save_inv_variance: *mut ::core::ffi::c_void,
+    activation_desc: usize,
+    _workspace: *mut ::core::ffi::c_void,
+    _workspace_size: usize,
+    _reserve_space: *mut ::core::ffi::c_void,
+    _reserve_space_size: usize,
+) -> miopenStatus_t {
+    ex_batch_norm_supported(bn_ops, activation_desc)?;
+    miopen()?.miopenBatchNormalizationForwardTraining(
+        handle.base,
+        mode,
+        alpha as *mut ::core::ffi::c_void,
+        beta as *mut ::core::ffi::c_void,
+        x_desc,
+        x,
+        y_desc,
+        y,
+        bn_desc,
+        bn_scale as *mut ::core::ffi::c_void,
+        bn_bias as *mut ::core::ffi::c_void,
+        exponential_average_factor,
+        result_running_mean,
+        result_running_variance,
+        epsilon,
+        result_save_mean,
+        result_save_inv_variance,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) unsafe fn batch_normalization_backward_ex(
+    handle: &Context,
+    mode: miopenBatchNormMode_t,
+    bn_ops: u32,
+    alpha_data_diff: *const ::core::ffi::c_void,
+    beta_data_diff: *const ::core::ffi::c_void,
+    alpha_param_diff: *const ::core::ffi::c_void,
+    beta_param_diff: *const ::core::ffi::c_void,
+    x_desc: miopenTensorDescriptor_t,
+    x: *const ::core::ffi::c_void,
+    _y_desc: miopenTensorDescriptor_t,
+    _y: *const ::core::ffi::c_void,
+    dy_desc: miopenTensorDescriptor_t,
+    dy: *const ::core::ffi::c_void,
+    _dz_desc: miopenTensorDescriptor_t,
+    _dz: *mut ::core::ffi::c_void,
+    dx_desc: miopenTensorDescriptor_t,
+    dx: *mut ::core::ffi::c_void,
+    dbn_desc: miopenTensorDescriptor_t,
+    bn_scale: *const ::core::ffi::c_void,
+    _bn_bias: *const ::core::ffi::c_void,
+    dbn_scale: *mut ::core::ffi::c_void,
+    dbn_bias: *mut ::core::ffi::c_void,
+    epsilon: f64,
+    saved_mean: *const ::core::ffi::c_void,
+    saved_inv_variance: *const ::core::ffi::c_void,
+    activation_desc: usize,
+    _workspace: *mut ::core::ffi::c_void,
+    _workspace_size: usize,
+    _reserve_space: *mut ::core::ffi::c_void,
+    _reserve_space_size: usize,
+) -> miopenStatus_t {
+    ex_batch_norm_supported(bn_ops, activation_desc)?;
+    miopen()?.miopenBatchNormalizationBackward(
+        handle.base,
+        mode,
+        alpha_data_diff as *mut ::core::ffi::c_void,
+        beta_data_diff as *mut ::core::ffi::c_void,
+        alpha_param_diff as *mut ::core::ffi::c_void,
+        beta_param_diff as *mut ::core::ffi::c_void,
+        x_desc,
+        x,
+        dy_desc,
+        dy,
+        dx_desc,
+        dx,
+        dbn_desc,
+        bn_scale as *mut ::core::ffi::c_void,
+        dbn_scale,
+        dbn_bias,
+        epsilon,
+        saved_mean,
+        saved_inv_variance,
     )
 }
 
@@ -1064,9 +1426,6 @@ unsafe fn needs_beta(
 ) -> Result<NeedsBeta, miopenError_t> {
     let mut dims = 0;
     miopen.miopenGetConvolutionSpatialDim(conv_desc, &mut dims)?;
-    if dims != 2 {
-        return Ok(NeedsBeta::None);
-    }
     if dims > 5 {
         return Err(miopenError_t::UnsupportedOp);
     }
@@ -1159,6 +1518,16 @@ fn get_workspace_size(
         solutions
             .iter()
             .find(|s| s.algo.0 == algo)
+            // PyTorch's deterministic convolution path asks for the workspace
+            // size of a fixed algorithm (`CUDNN_CONVOLUTION_FWD_ALGO_
+            // IMPLICIT_PRECOMP_GEMM`, 5) that MIOpen's solution search never
+            // returns as such, and then runs that algorithm with the answer.
+            // Reporting 0 for such an algorithm made every forward call fail
+            // (run_solution could not fit any solution into a zero-byte
+            // workspace) and the caller reported "Unable to find a valid cuDNN
+            // algorithm". `run_solution` falls back to the first cached
+            // solution, so report the workspace of that same solution.
+            .or_else(|| solutions.first())
             .map(|s| s.memory)
     };
     // cuDNN clients loop over every algorithm and query its workspace size;

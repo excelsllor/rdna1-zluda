@@ -459,3 +459,43 @@ venv\Scripts\python.exe tools\patch_torch_inductor_win.py --check  :: стату
 venv\Scripts\python.exe tools\patch_torch_inductor_win.py --revert :: вернуть как было
 ```
 
+
+## 2026-12-12: cuDNN batch norm, deterministic conv, pyiqa on ZLUDA
+
+- `zluda_dnn` had no batch normalization at all: every BN network (NIMA,
+  CLIP-IQA, TOPIQ, MANIQA, HyperIQA) failed with
+  `cuDNN error: CUDNN_STATUS_NOT_SUPPORTED`.
+- Implemented on top of MIOpen: `cudnnBatchNormalizationForwardInference`,
+  `...ForwardTraining`, `...Backward`, `cudnnDeriveBNTensorDescriptor` and the
+  cuDNN-8 "Ex" wrappers (`...ForwardTrainingEx`, `...BackwardEx`, workspace and
+  reserve-space size getters), which is the API PyTorch 2.7 actually calls.
+- Training-mode BN reaches MIOpen but its spatial HIP kernel does not compile
+  with this ROCm preview's hiprtc (`MIOpenBatchNormFwdTrainSpatial.cpp` ->
+  `reduction_functions.hpp` invalid operands), reported as
+  `CUDNN_STATUS_INTERNAL_ERROR`. Inference BN and the whole conv path work.
+- Second bug found: pyiqa evaluates under
+  `torch.backends.cudnn.flags(enabled=True, benchmark=False, deterministic=True)`.
+  The deterministic filter asks for convolution algorithm 5
+  (IMPLICIT_PRECOMP_GEMM), MIOpen never offers it, the workspace getter
+  returned 0 and `cudnnConvolutionForward` could not fit any cached solution
+  (`Unable to find a valid cuDNN algorithm to run convolution`). The workspace
+  getter now falls back to the first cached solution (the one `run_solution`
+  would pick) and the algorithm descriptor reports DETERMINISTIC.
+- Verified numerically against CPU: BN inference maxdiff 4.8e-07, conv 1x7 and
+  3x3 under deterministic flags 1.7e-06 / 2.4e-06, resnet18 eval 2.6e-06.
+- Remaining: PyTorch's memory-efficient attention kernels
+  (`fmha_cutlassF_*_sm80`) are built for sm80+ and abort on ZLUDA with
+  `FATAL: kernel ... is for sm80-sm100` followed by
+  `unspecified launch failure`. `tools/patch_pyiqa_sdpa.py` wraps pyiqa metric
+  evaluation in `torch.backends.cuda.sdp_kernel(enable_flash=False,
+  enable_math=True, enable_mem_efficient=False)`; all seven metrics then pass:
+
+  | metric | result |
+  | --- | --- |
+  | musiq | 49.4985 |
+  | nima | 4.9253 |
+  | clipiqa | 0.6004 |
+  | topiq_nr | 0.3989 |
+  | maniqa | 0.3238 |
+  | hyperiqa | 0.2670 |
+  | brisque | 92.3845 |

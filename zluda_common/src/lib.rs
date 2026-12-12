@@ -234,6 +234,7 @@ from_cuda_nop!(
     u64,
     i64,
     f32,
+    f64,
     usize,
     cuda_types::cuda::CUdevprop,
     CUdevice_attribute,
@@ -881,6 +882,43 @@ impl<'a, E: CudaErrorType> FromCuda<'a, cudnn9::cudnnDataType_t, E> for miopenDa
             cudnn9::cudnnDataType_t::CUDNN_DATA_INT64 => miopenDataType_t::miopenInt64,
             _ => return Err(E::NOT_SUPPORTED),
         })
+    }
+}
+
+impl<'a, E: CudaErrorType> FromCuda<'a, cudnn9::cudnnBatchNormMode_t, E>
+    for miopenBatchNormMode_t
+{
+    fn from_cuda(format: &'a cudnn9::cudnnBatchNormMode_t) -> Result<Self, E> {
+        Ok(match *format {
+            cudnn9::cudnnBatchNormMode_t::CUDNN_BATCHNORM_PER_ACTIVATION => {
+                miopenBatchNormMode_t::miopenBNPerActivation
+            }
+            cudnn9::cudnnBatchNormMode_t::CUDNN_BATCHNORM_SPATIAL => {
+                miopenBatchNormMode_t::miopenBNSpatial
+            }
+            // MIOpen has no persistent variant; the spatial kernel is numerically
+            // equivalent, it only differs in how cuDNN fuses the passes.
+            cudnn9::cudnnBatchNormMode_t::CUDNN_BATCHNORM_SPATIAL_PERSISTENT => {
+                miopenBatchNormMode_t::miopenBNSpatial
+            }
+            _ => return Err(E::NOT_SUPPORTED),
+        })
+    }
+}
+
+// The "Ex" batch norm entry points take an operator selector and an activation
+// descriptor because cuDNN can fuse batch norm with an activation/add. MIOpen
+// only implements plain batch norm, so ZLUDA accepts a null activation
+// descriptor and the plain BATCHNORM_OPS_BN selector and rejects fused variants.
+impl<'a, E: CudaErrorType> FromCuda<'a, cudnn9::cudnnBatchNormOps_t, E> for u32 {
+    fn from_cuda(ops: &'a cudnn9::cudnnBatchNormOps_t) -> Result<Self, E> {
+        Ok(ops.0)
+    }
+}
+
+impl<'a, E: CudaErrorType> FromCuda<'a, cudnn9::cudnnActivationDescriptor_t, E> for usize {
+    fn from_cuda(desc: &'a cudnn9::cudnnActivationDescriptor_t) -> Result<Self, E> {
+        Ok(*desc as usize)
     }
 }
 
