@@ -814,3 +814,15 @@ guarantee selection; transforms add memory traffic and may lose accuracy.
   (1.16x), маркер `.inductor_parallel` включает потоки через `run-zluda.cmd`. Детали —
   `docs/COMPAT_MATRIX.md`.
 
+
+## 2026-12-12
+
+- **cuDNN batch norm + deterministic convolution.** `zluda_dnn` implements BN
+  inference/training/backward, `cudnnDeriveBNTensorDescriptor` and the cuDNN-8
+  Ex entry points on MIOpen; the convolution workspace getter falls back to
+  the cached solution for deterministic mode. Numerics match CPU to ~1e-6.
+  MIOpen's spatial BN training kernel does not compile with this hiprtc build
+  (documented limitation). See `docs/COMPAT_MATRIX.md`.
+- **pyiqa on ZLUDA.** `tools/patch_pyiqa_sdpa.py` forces the math SDPA backend
+  for pyiqa metrics (PyTorch's CUTLASS fmha kernels are sm80+ only); all seven
+  metrics (musiq, nima, clipiqa, topiq_nr, maniqa, hyperiqa, brisque) pass.
