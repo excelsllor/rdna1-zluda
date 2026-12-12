@@ -179,3 +179,8 @@ bench/*/_old*.ll
 bench/tensile_gfx1010/libs/
 bench/*/libs/
 bench/*/scratch/
+
+# model artefacts from the flip-refinement runs: never in git
+bench/q4k_fliprefine/*.gguf
+bench/q4k_fliprefine/*.npz
+lmstudio-packs/**/*.dll
