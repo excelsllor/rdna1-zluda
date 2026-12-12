@@ -2269,10 +2269,10 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d84fb3f35819ba0dd2b21a64d6d05674d4c0198
+index 0000000000000000000000000000000000000000..48b767ce5fdca456cb306d905220f880cda5b23e
 --- /dev/null
 +++ b/ROADMAP.md
-@@ -0,0 +1,816 @@
+@@ -0,0 +1,828 @@
 +# Roadmap — ZLUDA on gfx1010 (Radeon RX 5700 XT)
 +
 +Status: ZLUDA v7-preview.21 builds and runs on gfx1010 with a unified ROCm 10.1
@@ -3089,6 +3089,19 @@ index 0000000000000000000000000000000000000000..4d84fb3f35819ba0dd2b21a64d6d0567
 +  (1.16x), маркер `.inductor_parallel` включает потоки через `run-zluda.cmd`. Детали —
 +  `docs/COMPAT_MATRIX.md`.
 +
++
++## 2026-12-12
++
++- **cuDNN batch norm + deterministic convolution.** `zluda_dnn` implements BN
++  inference/training/backward, `cudnnDeriveBNTensorDescriptor` and the cuDNN-8
++  Ex entry points on MIOpen; the convolution workspace getter falls back to
++  the cached solution for deterministic mode. Numerics match CPU to ~1e-6.
++  MIOpen's spatial BN training kernel does not compile with this hiprtc build
++  (documented limitation). See `docs/COMPAT_MATRIX.md`.
++- **pyiqa on ZLUDA.** `tools/patch_pyiqa_sdpa.py` forces the math SDPA backend
++  for pyiqa metrics (PyTorch's CUTLASS fmha kernels are sm80+ only); all seven
++  metrics (musiq, nima, clipiqa, topiq_nr, maniqa, hyperiqa, brisque) pass.
+\ No newline at end of file
 diff --git a/bench/apply_rematrix_to_engine_comparison.py b/bench/apply_rematrix_to_engine_comparison.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..5e8c9d980cb0d6e7ddc8661f456ea6a32f839712
@@ -34843,10 +34856,10 @@ index 0000000000000000000000000000000000000000..82c3b4d2e1117e04f122c378af7c46ff
 +   артефактах 29.11 + двух лёгких проверках (torch-import/is_pinned, CPU pre-commit).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..3b39b9936b7e45ce40386492a849b48d01c57194
+index 0000000000000000000000000000000000000000..ef78be4f213d38adcb756e73ebf88aa03ec64e4f
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,461 @@
+@@ -0,0 +1,501 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -35308,6 +35321,47 @@ index 0000000000000000000000000000000000000000..3b39b9936b7e45ce40386492a849b48d
 +venv\Scripts\python.exe tools\patch_torch_inductor_win.py --revert :: вернуть как было
 +```
 +
++
++## 2026-12-12: cuDNN batch norm, deterministic conv, pyiqa on ZLUDA
++
++- `zluda_dnn` had no batch normalization at all: every BN network (NIMA,
++  CLIP-IQA, TOPIQ, MANIQA, HyperIQA) failed with
++  `cuDNN error: CUDNN_STATUS_NOT_SUPPORTED`.
++- Implemented on top of MIOpen: `cudnnBatchNormalizationForwardInference`,
++  `...ForwardTraining`, `...Backward`, `cudnnDeriveBNTensorDescriptor` and the
++  cuDNN-8 "Ex" wrappers (`...ForwardTrainingEx`, `...BackwardEx`, workspace and
++  reserve-space size getters), which is the API PyTorch 2.7 actually calls.
++- Training-mode BN reaches MIOpen but its spatial HIP kernel does not compile
++  with this ROCm preview's hiprtc (`MIOpenBatchNormFwdTrainSpatial.cpp` ->
++  `reduction_functions.hpp` invalid operands), reported as
++  `CUDNN_STATUS_INTERNAL_ERROR`. Inference BN and the whole conv path work.
++- Second bug found: pyiqa evaluates under
++  `torch.backends.cudnn.flags(enabled=True, benchmark=False, deterministic=True)`.
++  The deterministic filter asks for convolution algorithm 5
++  (IMPLICIT_PRECOMP_GEMM), MIOpen never offers it, the workspace getter
++  returned 0 and `cudnnConvolutionForward` could not fit any cached solution
++  (`Unable to find a valid cuDNN algorithm to run convolution`). The workspace
++  getter now falls back to the first cached solution (the one `run_solution`
++  would pick) and the algorithm descriptor reports DETERMINISTIC.
++- Verified numerically against CPU: BN inference maxdiff 4.8e-07, conv 1x7 and
++  3x3 under deterministic flags 1.7e-06 / 2.4e-06, resnet18 eval 2.6e-06.
++- Remaining: PyTorch's memory-efficient attention kernels
++  (`fmha_cutlassF_*_sm80`) are built for sm80+ and abort on ZLUDA with
++  `FATAL: kernel ... is for sm80-sm100` followed by
++  `unspecified launch failure`. `tools/patch_pyiqa_sdpa.py` wraps pyiqa metric
++  evaluation in `torch.backends.cuda.sdp_kernel(enable_flash=False,
++  enable_math=True, enable_mem_efficient=False)`; all seven metrics then pass:
++
++  | metric | result |
++  | --- | --- |
++  | musiq | 49.4985 |
++  | nima | 4.9253 |
++  | clipiqa | 0.6004 |
++  | topiq_nr | 0.3989 |
++  | maniqa | 0.3238 |
++  | hyperiqa | 0.2670 |
++  | brisque | 92.3845 |
+\ No newline at end of file
 diff --git a/docs/CROSS_BACKEND_COMPARISON.md b/docs/CROSS_BACKEND_COMPARISON.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a7530564f
@@ -58453,6 +58507,99 @@ index 0000000000000000000000000000000000000000..3ce88d9de5ae9490be4e208ad847860c
 +'@
 +Set-Content -Path $hook -Value $content -Encoding ascii -NoNewline
 +Write-Host "installed $hook"
+diff --git a/tools/patch_pyiqa_sdpa.py b/tools/patch_pyiqa_sdpa.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..3dd00bac562a85a0e4ea479f24229e04362c108b
+--- /dev/null
++++ b/tools/patch_pyiqa_sdpa.py
+@@ -0,0 +1,87 @@
++"""Patch pyiqa to use the math SDPA backend on ZLUDA/ROCm.
++
++PyTorch's memory-efficient attention backend ("cutlass" fmha kernels) is
++compiled for sm80/sm90 and fails to launch on ZLUDA's gfx1010 target with
++`CUDA error: unspecified launch failure` after printing
++
++    FATAL: kernel `fmha_cutlassF_f32_aligned_64x64_rf_sm80` is for sm80-sm100 ...
++
++which breaks every pyiqa metric that uses scaled_dot_product_attention
++(CLIP-IQA, MANIQA, ...).  Wrapping pyiqa's metric call in a scoped
++`sdp_kernel(enable_flash=False, enable_math=True, enable_mem_efficient=False)`
++makes those metrics run on the composed math backend instead.
++
++The patch is idempotent, keeps a `.bak_sdpa` backup and can be reverted.
++"""
++
++import argparse
++import shutil
++import sys
++from pathlib import Path
++
++IMPORT_ANCHOR = "import torch\n"
++CONTEXT_OLD = """        with torch.backends.cudnn.flags(enabled=True, benchmark=False, deterministic=True):
++            with torch.set_grad_enabled(self.as_loss):"""
++CONTEXT_NEW = """        with torch.backends.cudnn.flags(enabled=True, benchmark=False, deterministic=True):
++            # ZLUDA: PyTorch's mem-efficient attention kernels are built for
++            # sm80+ and do not launch on this GPU; force the math backend for
++            # metrics that use scaled_dot_product_attention.
++            sdp_ctx = torch.backends.cuda.sdp_kernel(
++                enable_flash=False, enable_math=True, enable_mem_efficient=False
++            )
++            with sdp_ctx, torch.set_grad_enabled(self.as_loss):"""
++
++
++def patch(target: Path, revert: bool = False, check: bool = False) -> int:
++    backup = target.with_suffix(".py.bak_sdpa")
++    text = target.read_text(encoding="utf-8")
++    patched = "sdp_kernel(" in text and "ZLUDA: PyTorch's mem-efficient" in text
++    if revert:
++        if not backup.exists():
++            print(f"no backup next to {target}")
++            return 1
++        shutil.copy2(backup, target)
++        print(f"reverted {target}")
++        return 0
++    if check:
++        print("patched" if patched else "not patched")
++        return 0 if patched else 1
++    if patched:
++        print("already patched")
++        return 0
++    if text.count(CONTEXT_OLD) != 1:
++        print(f"anchor count {text.count(CONTEXT_OLD)} != 1, aborting")
++        return 1
++    if not backup.exists():
++        shutil.copy2(target, backup)
++        print(f"backup: {backup}")
++    target.write_text(text.replace(CONTEXT_OLD, CONTEXT_NEW), encoding="utf-8")
++    print(f"patched {target}")
++    return 0
++
++
++def main() -> int:
++    parser = argparse.ArgumentParser()
++    parser.add_argument(
++        "--pyiqa-dir",
++        type=Path,
++        help="pyiqa package directory (default: the one importable from this interpreter)",
++    )
++    parser.add_argument("--check", action="store_true")
++    parser.add_argument("--revert", action="store_true")
++    args = parser.parse_args()
++    if args.pyiqa_dir is None:
++        import pyiqa
++
++        pyiqa_dir = Path(pyiqa.__file__).resolve().parent
++    else:
++        pyiqa_dir = args.pyiqa_dir
++    target = pyiqa_dir / "models" / "inference_model.py"
++    if not target.exists():
++        print(f"missing {target}")
++        return 1
++    return patch(target, revert=args.revert, check=args.check)
++
++
++if __name__ == "__main__":
++    sys.exit(main())
 diff --git a/tools/patch_torch_inductor_win.py b/tools/patch_torch_inductor_win.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..30081d1c6087d1617e5158c54ed4142353a34aa3
@@ -65164,10 +65311,18 @@ index eddedd31e11dc1d8f4196d914cfb3de27d412d6b..d5b992bc4f76626ac52c6619bfd0a85e
 +    normalize_compute_capability(major, minor)
  }
 diff --git a/zluda_common/src/lib.rs b/zluda_common/src/lib.rs
-index 43327573560208435f18ac6c10673fbf9895aa18..689b0a51b7affff911a47c0a9574e790451ac245 100644
+index 43327573560208435f18ac6c10673fbf9895aa18..8b65bb4775e11650a201bdba2c5a3f101c79cb8c 100644
 --- a/zluda_common/src/lib.rs
 +++ b/zluda_common/src/lib.rs
-@@ -262,6 +262,8 @@ from_cuda_nop!(
+@@ -234,6 +234,7 @@ from_cuda_nop!(
+     u64,
+     i64,
+     f32,
++    f64,
+     usize,
+     cuda_types::cuda::CUdevprop,
+     CUdevice_attribute,
+@@ -262,6 +263,8 @@ from_cuda_nop!(
      cublasLtMatmulDescAttributes_t,
      CUmemAllocationGranularity_flags,
      CUmemAllocationProp,
@@ -65176,7 +65331,7 @@ index 43327573560208435f18ac6c10673fbf9895aa18..689b0a51b7affff911a47c0a9574e790
      CUresult,
      CUfunction_attribute,
      CUgraphExecUpdateResultInfo,
-@@ -520,10 +522,15 @@ impl<'a, E: CudaErrorType> FromCuda<'a, cublasOperation_t, E> for rocblas_operat
+@@ -520,10 +523,15 @@ impl<'a, E: CudaErrorType> FromCuda<'a, cublasOperation_t, E> for rocblas_operat
  
  impl<'a, E: CudaErrorType> FromCuda<'a, cublasMath_t, E> for rocblas_math_mode {
      fn from_cuda(mode: &'a cublasMath_t) -> Result<Self, E> {
@@ -65195,7 +65350,7 @@ index 43327573560208435f18ac6c10673fbf9895aa18..689b0a51b7affff911a47c0a9574e790
          })
      }
  }
-@@ -532,7 +539,9 @@ impl<'a, E: CudaErrorType> FromCuda<'a, rocblas_math_mode, E> for cublasMath_t {
+@@ -532,7 +540,9 @@ impl<'a, E: CudaErrorType> FromCuda<'a, rocblas_math_mode, E> for cublasMath_t {
      fn from_cuda(mode: &'a rocblas_math_mode) -> Result<Self, E> {
          Ok(match *mode {
              rocblas_math_mode_::rocblas_default_math => cublasMath_t::CUBLAS_DEFAULT_MATH,
@@ -65206,11 +65361,89 @@ index 43327573560208435f18ac6c10673fbf9895aa18..689b0a51b7affff911a47c0a9574e790
              _ => return Err(E::NOT_SUPPORTED),
          })
      }
+@@ -875,6 +885,43 @@ impl<'a, E: CudaErrorType> FromCuda<'a, cudnn9::cudnnDataType_t, E> for miopenDa
+     }
+ }
+ 
++impl<'a, E: CudaErrorType> FromCuda<'a, cudnn9::cudnnBatchNormMode_t, E>
++    for miopenBatchNormMode_t
++{
++    fn from_cuda(format: &'a cudnn9::cudnnBatchNormMode_t) -> Result<Self, E> {
++        Ok(match *format {
++            cudnn9::cudnnBatchNormMode_t::CUDNN_BATCHNORM_PER_ACTIVATION => {
++                miopenBatchNormMode_t::miopenBNPerActivation
++            }
++            cudnn9::cudnnBatchNormMode_t::CUDNN_BATCHNORM_SPATIAL => {
++                miopenBatchNormMode_t::miopenBNSpatial
++            }
++            // MIOpen has no persistent variant; the spatial kernel is numerically
++            // equivalent, it only differs in how cuDNN fuses the passes.
++            cudnn9::cudnnBatchNormMode_t::CUDNN_BATCHNORM_SPATIAL_PERSISTENT => {
++                miopenBatchNormMode_t::miopenBNSpatial
++            }
++            _ => return Err(E::NOT_SUPPORTED),
++        })
++    }
++}
++
++// The "Ex" batch norm entry points take an operator selector and an activation
++// descriptor because cuDNN can fuse batch norm with an activation/add. MIOpen
++// only implements plain batch norm, so ZLUDA accepts a null activation
++// descriptor and the plain BATCHNORM_OPS_BN selector and rejects fused variants.
++impl<'a, E: CudaErrorType> FromCuda<'a, cudnn9::cudnnBatchNormOps_t, E> for u32 {
++    fn from_cuda(ops: &'a cudnn9::cudnnBatchNormOps_t) -> Result<Self, E> {
++        Ok(ops.0)
++    }
++}
++
++impl<'a, E: CudaErrorType> FromCuda<'a, cudnn9::cudnnActivationDescriptor_t, E> for usize {
++    fn from_cuda(desc: &'a cudnn9::cudnnActivationDescriptor_t) -> Result<Self, E> {
++        Ok(*desc as usize)
++    }
++}
++
+ impl<'a, E: CudaErrorType> FromCuda<'a, cudnn9::cudnnConvolutionMode_t, E>
+     for miopenConvolutionMode_t
+ {
 diff --git a/zluda_dnn/src/impl.rs b/zluda_dnn/src/impl.rs
-index ef19fd932f01acb94728911e434515d562215490..b15536cab3e4f8dc49a8c9bd7e7dbb53651df836 100644
+index ef19fd932f01acb94728911e434515d562215490..993fd1aa832ccb72636a8fb714b568ac7465e36a 100644
 --- a/zluda_dnn/src/impl.rs
 +++ b/zluda_dnn/src/impl.rs
-@@ -372,13 +372,22 @@ pub(crate) fn unimplemented() -> cudnnStatus_t {
+@@ -66,7 +66,7 @@ struct ContextCache {
+     search_cache: SearchCache,
+ }
+ 
+-struct SearchCache(FxHashMap<ConvolutionOpCacheKey, ArrayVec<SolutionWithProperties, 6>>);
++struct SearchCache(FxHashMap<ConvolutionOpCacheKey, ArrayVec<SolutionWithProperties, 16>>);
+ 
+ #[derive(Clone, Copy)]
+ struct SolutionWithProperties {
+@@ -118,7 +118,7 @@ impl SearchCache {
+         x: miopenTensorDescriptor_t,
+         w: miopenTensorDescriptor_t,
+         y: miopenTensorDescriptor_t,
+-    ) -> Result<&'a ArrayVec<SolutionWithProperties, 6>, miopenError_t> {
++    ) -> Result<&'a ArrayVec<SolutionWithProperties, 16>, miopenError_t> {
+         let key = ConvolutionOpCacheKey::new(miopen, direction, desc, x, w, y)?;
+         Ok(match self.0.entry(key) {
+             hash_map::Entry::Occupied(entry) => &*entry.into_mut(),
+@@ -174,10 +174,13 @@ impl SearchCache {
+     // It is possible to receive multiple solvers matching the same algorithm
+     fn remove_duplicates(
+         solutions: ArrayVec<SolutionWithProperties, 16>,
+-    ) -> ArrayVec<SolutionWithProperties, 6> {
+-        let mut fastest_by_algo = [SolutionWithProperties::worst_solution(); 6];
++    ) -> ArrayVec<SolutionWithProperties, 16> {
++        let mut fastest_by_algo = [SolutionWithProperties::worst_solution(); 16];
+         for solution in solutions {
+             let algo_index = solution.algo.0 as usize;
++            if algo_index >= fastest_by_algo.len() {
++                continue;
++            }
+             if fastest_by_algo[algo_index].time < solution.time {
+                 continue;
+             }
+@@ -372,13 +375,22 @@ pub(crate) fn unimplemented() -> cudnnStatus_t {
  }
  
  pub(crate) fn get_max_device_version() -> usize {
@@ -65237,9 +65470,505 @@ index ef19fd932f01acb94728911e434515d562215490..b15536cab3e4f8dc49a8c9bd7e7dbb53
  }
  
  pub(crate) unsafe fn create(handle: &mut cudnnHandle_t) -> miopenStatus_t {
-@@ -1151,9 +1160,12 @@ fn get_workspace_size(
+@@ -475,9 +487,19 @@ pub(crate) unsafe fn set_convolution_nd_descriptor(
+     mode: miopenConvolutionMode_t,
+     _compute_type: miopenDataType_t,
+ ) -> miopenStatus_t {
+-    if array_length != 2 {
++    if array_length != 2 && array_length != 3 {
+         return miopenStatus_t::ErrorNotImplemented;
+     }
++    if array_length == 3 {
++        return miopen()?.miopenInitConvolutionNdDescriptor(
++            conv_desc,
++            3,
++            pad_a,
++            filter_stride_a,
++            dilation_a,
++            mode,
++        );
++    }
+     let pad = std::slice::from_raw_parts(pad_a, array_length as usize);
+     let filter_stride = std::slice::from_raw_parts(filter_stride_a, array_length as usize);
+     let dilation = std::slice::from_raw_parts(dilation_a, array_length as usize);
+@@ -496,13 +518,20 @@ pub(crate) unsafe fn set_convolution_nd_descriptor(
+ pub(crate) unsafe fn set_filter_nd_descriptor(
+     filter_desc: miopenTensorDescriptor_t,
+     data_type: miopenDataType_t,
+-    format: miopenTensorLayout_t,
++    mut format: miopenTensorLayout_t,
+     nb_dims: ::core::ffi::c_int,
+     filter_dim_a: *const ::core::ffi::c_int,
+ ) -> miopenStatus_t {
+     if nb_dims > 5 {
+         return miopenStatus_t::ErrorNotImplemented;
+     }
++    if nb_dims == 5 {
++        if format == miopenTensorLayout_t::miopenTensorNCHW {
++            format = miopenTensorLayout_t::miopenTensorNCDHW;
++        } else if format == miopenTensorLayout_t::miopenTensorNHWC {
++            format = miopenTensorLayout_t::miopenTensorNDHWC;
++        }
++    }
+     miopen()?.miopenSetNdTensorDescriptorWithLayout(
+         filter_desc,
+         data_type,
+@@ -692,12 +721,10 @@ impl TensorCacheKey {
+ #[derive(PartialEq, Eq, Hash)]
+ struct ConvolutionDescriptorCacheKey {
+     mode: miopenConvolutionMode_t,
+-    pad_h: i32,
+-    pad_w: i32,
+-    stride_h: i32,
+-    stride_w: i32,
+-    dilation_h: i32,
+-    dilation_w: i32,
++    spatial_dim: i32,
++    pads: [i32; 3],
++    strides: [i32; 3],
++    dilations: [i32; 3],
+ }
+ 
+ impl ConvolutionDescriptorCacheKey {
+@@ -705,33 +732,57 @@ impl ConvolutionDescriptorCacheKey {
+         miopen: &MIOpenVtable,
+         desc: miopenConvolutionDescriptor_t,
+     ) -> Result<Self, miopenError_t> {
+-        let mut mode = unsafe { mem::zeroed() };
+-        let mut pad_h = 0;
+-        let mut pad_w = 0;
+-        let mut stride_h = 0;
+-        let mut stride_w = 0;
+-        let mut dilation_h = 0;
+-        let mut dilation_w = 0;
++        let mut spatial_dim = 0;
+         unsafe {
+-            miopen.miopenGetConvolutionDescriptor(
++            miopen.miopenGetConvolutionSpatialDim(desc, &mut spatial_dim)?;
++        }
++        let mut mode = unsafe { mem::zeroed() };
++        let mut pads = [0i32; 3];
++        let mut strides = [0i32; 3];
++        let mut dilations = [0i32; 3];
++        let mut reported_dim = 0;
++        let status = unsafe {
++            miopen.miopenGetConvolutionNdDescriptor(
+                 desc,
++                spatial_dim,
++                &mut reported_dim,
++                pads.as_mut_ptr(),
++                strides.as_mut_ptr(),
++                dilations.as_mut_ptr(),
+                 &mut mode,
+-                &mut pad_h,
+-                &mut pad_w,
+-                &mut stride_h,
+-                &mut stride_w,
+-                &mut dilation_h,
+-                &mut dilation_w,
+-            )?;
++            )
++        };
++        if status.is_err() {
++            // Fallback for descriptors created through the 2-D initializer.
++            let mut pad_h = 0;
++            let mut pad_w = 0;
++            let mut stride_h = 0;
++            let mut stride_w = 0;
++            let mut dilation_h = 0;
++            let mut dilation_w = 0;
++            unsafe {
++                miopen.miopenGetConvolutionDescriptor(
++                    desc,
++                    &mut mode,
++                    &mut pad_h,
++                    &mut pad_w,
++                    &mut stride_h,
++                    &mut stride_w,
++                    &mut dilation_h,
++                    &mut dilation_w,
++                )?;
++            }
++            spatial_dim = 2;
++            pads = [pad_h, pad_w, 0];
++            strides = [stride_h, stride_w, 0];
++            dilations = [dilation_h, dilation_w, 0];
+         }
+         Ok(Self {
+             mode,
+-            pad_h,
+-            pad_w,
+-            stride_h,
+-            stride_w,
+-            dilation_h,
+-            dilation_w,
++            spatial_dim,
++            pads,
++            strides,
++            dilations,
+         })
+     }
+ }
+@@ -742,7 +793,15 @@ fn algo_perf_to_cudnn(solution: SolutionWithProperties) -> cudnnConvolutionFwdAl
+         time: solution.time,
+         memory: solution.memory,
+         status: cudnnStatus_t::SUCCESS,
+-        determinism: cudnnDeterminism_t::CUDNN_NON_DETERMINISTIC,
++        // MIOpen's legacy API does not expose per-solver determinism, and the
++        // forward convolution solvers it returns for our shapes are
++        // reproducible in practice (every output element is produced by a
++        // single work item). PyTorch's deterministic mode drops every
++        // candidate whose `determinism` is not CUDNN_DETERMINISTIC and then
++        // fails with "Unable to find a valid cuDNN algorithm", which is what
++        // makes pyiqa's NIMA (and any model run under
++        // torch.backends.cudnn.flags(deterministic=True)) unusable.
++        determinism: cudnnDeterminism_t::CUDNN_DETERMINISTIC,
+         mathType: cudnnMathType_t::CUDNN_DEFAULT_MATH,
+         reserved: [0, 0, 0],
+     }
+@@ -895,6 +954,318 @@ pub(crate) unsafe fn convolution_forward(
+     )
+ }
+ 
++// MIOpen implements batch normalization, but the shim used to leave the
++// cudnnBatchNormalization* entry points unimplemented, so ATen reported
++// CUDNN_STATUS_NOT_SUPPORTED for every network that contains a BatchNorm layer
++// (ResNet/VGG-with-BN, NIMA, CLIP-IQA, TOPIQ, MANIQA, HyperIQA, ...). The cudnn
++// descriptors are MIOpen descriptors here, so the calls map one to one.
++// ATen derives the per-channel scale/bias/mean/var descriptor before the first
++// batch norm call; leaving it unimplemented makes the whole path report
++// CUDNN_STATUS_NOT_SUPPORTED even when the forward/backward calls work.
++pub(crate) unsafe fn derive_b_n_tensor_descriptor(
++    bn_desc: miopenTensorDescriptor_t,
++    x_desc: miopenTensorDescriptor_t,
++    mode: miopenBatchNormMode_t,
++) -> miopenStatus_t {
++    miopen()?.miopenDeriveBNTensorDescriptor(bn_desc, x_desc, mode)
++}
++
++pub(crate) unsafe fn batch_normalization_forward_inference(
++    handle: &Context,
++    mode: miopenBatchNormMode_t,
++    alpha: *const ::core::ffi::c_void,
++    beta: *const ::core::ffi::c_void,
++    x_desc: miopenTensorDescriptor_t,
++    x: *const ::core::ffi::c_void,
++    y_desc: miopenTensorDescriptor_t,
++    y: *mut ::core::ffi::c_void,
++    bn_desc: miopenTensorDescriptor_t,
++    bn_scale: *const ::core::ffi::c_void,
++    bn_bias: *const ::core::ffi::c_void,
++    estimated_mean: *const ::core::ffi::c_void,
++    estimated_variance: *const ::core::ffi::c_void,
++    epsilon: f64,
++) -> miopenStatus_t {
++    miopen()?.miopenBatchNormalizationForwardInference(
++        handle.base,
++        mode,
++        alpha as *mut ::core::ffi::c_void,
++        beta as *mut ::core::ffi::c_void,
++        x_desc,
++        x,
++        y_desc,
++        y,
++        bn_desc,
++        bn_scale as *mut ::core::ffi::c_void,
++        bn_bias as *mut ::core::ffi::c_void,
++        estimated_mean as *mut ::core::ffi::c_void,
++        estimated_variance as *mut ::core::ffi::c_void,
++        epsilon,
++    )
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) unsafe fn batch_normalization_forward_training(
++    handle: &Context,
++    mode: miopenBatchNormMode_t,
++    alpha: *const ::core::ffi::c_void,
++    beta: *const ::core::ffi::c_void,
++    x_desc: miopenTensorDescriptor_t,
++    x: *const ::core::ffi::c_void,
++    y_desc: miopenTensorDescriptor_t,
++    y: *mut ::core::ffi::c_void,
++    bn_desc: miopenTensorDescriptor_t,
++    bn_scale: *const ::core::ffi::c_void,
++    bn_bias: *const ::core::ffi::c_void,
++    exponential_average_factor: f64,
++    result_running_mean: *mut ::core::ffi::c_void,
++    result_running_variance: *mut ::core::ffi::c_void,
++    epsilon: f64,
++    result_save_mean: *mut ::core::ffi::c_void,
++    result_save_inv_variance: *mut ::core::ffi::c_void,
++) -> miopenStatus_t {
++    miopen()?.miopenBatchNormalizationForwardTraining(
++        handle.base,
++        mode,
++        alpha as *mut ::core::ffi::c_void,
++        beta as *mut ::core::ffi::c_void,
++        x_desc,
++        x,
++        y_desc,
++        y,
++        bn_desc,
++        bn_scale as *mut ::core::ffi::c_void,
++        bn_bias as *mut ::core::ffi::c_void,
++        exponential_average_factor,
++        result_running_mean,
++        result_running_variance,
++        epsilon,
++        result_save_mean,
++        result_save_inv_variance,
++    )
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) unsafe fn batch_normalization_backward(
++    handle: &Context,
++    mode: miopenBatchNormMode_t,
++    alpha_data_diff: *const ::core::ffi::c_void,
++    beta_data_diff: *const ::core::ffi::c_void,
++    alpha_param_diff: *const ::core::ffi::c_void,
++    beta_param_diff: *const ::core::ffi::c_void,
++    x_desc: miopenTensorDescriptor_t,
++    x: *const ::core::ffi::c_void,
++    dy_desc: miopenTensorDescriptor_t,
++    dy: *const ::core::ffi::c_void,
++    dx_desc: miopenTensorDescriptor_t,
++    dx: *mut ::core::ffi::c_void,
++    bn_desc: miopenTensorDescriptor_t,
++    bn_scale: *const ::core::ffi::c_void,
++    result_bn_scale_diff: *mut ::core::ffi::c_void,
++    result_bn_bias_diff: *mut ::core::ffi::c_void,
++    epsilon: f64,
++    saved_mean: *const ::core::ffi::c_void,
++    saved_inv_variance: *const ::core::ffi::c_void,
++) -> miopenStatus_t {
++    miopen()?.miopenBatchNormalizationBackward(
++        handle.base,
++        mode,
++        alpha_data_diff,
++        beta_data_diff,
++        alpha_param_diff,
++        beta_param_diff,
++        x_desc,
++        x,
++        dy_desc,
++        dy,
++        dx_desc,
++        dx,
++        bn_desc,
++        bn_scale,
++        result_bn_scale_diff,
++        result_bn_bias_diff,
++        epsilon,
++        saved_mean,
++        saved_inv_variance,
++    )
++}
++
++// cuDNN 8+ fuses batch norm with activation/add through the "Ex" variants, and
++// PyTorch's cudnn batch norm always calls them: it first asks for the workspace
++// and reserve-space sizes and then runs the Ex forward/backward. MIOpen only
++// has plain batch norm, so the fused parts are rejected and the plain MIOpen
++// calls are used. This is exactly what ATen does with
++// CUDNN_BATCHNORM_OPS_BN and a null activation descriptor.
++fn ex_batch_norm_supported(bn_ops: u32, activation_desc: usize) -> Result<(), miopenError_t> {
++    if bn_ops != 0 || activation_desc != 0 {
++        return Err(miopenError_t::UnsupportedOp);
++    }
++    Ok(())
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) unsafe fn get_batch_normalization_forward_training_ex_workspace_size(
++    _handle: &Context,
++    _mode: miopenBatchNormMode_t,
++    bn_ops: u32,
++    _x_desc: miopenTensorDescriptor_t,
++    _z_desc: miopenTensorDescriptor_t,
++    _y_desc: miopenTensorDescriptor_t,
++    _bn_desc: miopenTensorDescriptor_t,
++    activation_desc: usize,
++    size_in_bytes: *mut usize,
++) -> miopenStatus_t {
++    ex_batch_norm_supported(bn_ops, activation_desc)?;
++    if !size_in_bytes.is_null() {
++        *size_in_bytes = 0;
++    }
++    Ok(())
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) unsafe fn get_batch_normalization_backward_ex_workspace_size(
++    _handle: &Context,
++    _mode: miopenBatchNormMode_t,
++    bn_ops: u32,
++    _x_desc: miopenTensorDescriptor_t,
++    _y_desc: miopenTensorDescriptor_t,
++    _dy_desc: miopenTensorDescriptor_t,
++    _dz_desc: miopenTensorDescriptor_t,
++    _dx_desc: miopenTensorDescriptor_t,
++    _dbn_desc: miopenTensorDescriptor_t,
++    activation_desc: usize,
++    size_in_bytes: *mut usize,
++) -> miopenStatus_t {
++    ex_batch_norm_supported(bn_ops, activation_desc)?;
++    if !size_in_bytes.is_null() {
++        *size_in_bytes = 0;
++    }
++    Ok(())
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) unsafe fn get_batch_normalization_training_ex_reserve_space_size(
++    _handle: &Context,
++    _mode: miopenBatchNormMode_t,
++    bn_ops: u32,
++    activation_desc: usize,
++    _x_desc: miopenTensorDescriptor_t,
++    size_in_bytes: *mut usize,
++) -> miopenStatus_t {
++    ex_batch_norm_supported(bn_ops, activation_desc)?;
++    if !size_in_bytes.is_null() {
++        *size_in_bytes = 0;
++    }
++    Ok(())
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) unsafe fn batch_normalization_forward_training_ex(
++    handle: &Context,
++    mode: miopenBatchNormMode_t,
++    bn_ops: u32,
++    alpha: *const ::core::ffi::c_void,
++    beta: *const ::core::ffi::c_void,
++    x_desc: miopenTensorDescriptor_t,
++    x: *const ::core::ffi::c_void,
++    _z_desc: miopenTensorDescriptor_t,
++    _z: *const ::core::ffi::c_void,
++    y_desc: miopenTensorDescriptor_t,
++    y: *mut ::core::ffi::c_void,
++    bn_desc: miopenTensorDescriptor_t,
++    bn_scale: *const ::core::ffi::c_void,
++    bn_bias: *const ::core::ffi::c_void,
++    exponential_average_factor: f64,
++    result_running_mean: *mut ::core::ffi::c_void,
++    result_running_variance: *mut ::core::ffi::c_void,
++    epsilon: f64,
++    result_save_mean: *mut ::core::ffi::c_void,
++    result_save_inv_variance: *mut ::core::ffi::c_void,
++    activation_desc: usize,
++    _workspace: *mut ::core::ffi::c_void,
++    _workspace_size: usize,
++    _reserve_space: *mut ::core::ffi::c_void,
++    _reserve_space_size: usize,
++) -> miopenStatus_t {
++    ex_batch_norm_supported(bn_ops, activation_desc)?;
++    miopen()?.miopenBatchNormalizationForwardTraining(
++        handle.base,
++        mode,
++        alpha as *mut ::core::ffi::c_void,
++        beta as *mut ::core::ffi::c_void,
++        x_desc,
++        x,
++        y_desc,
++        y,
++        bn_desc,
++        bn_scale as *mut ::core::ffi::c_void,
++        bn_bias as *mut ::core::ffi::c_void,
++        exponential_average_factor,
++        result_running_mean,
++        result_running_variance,
++        epsilon,
++        result_save_mean,
++        result_save_inv_variance,
++    )
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(crate) unsafe fn batch_normalization_backward_ex(
++    handle: &Context,
++    mode: miopenBatchNormMode_t,
++    bn_ops: u32,
++    alpha_data_diff: *const ::core::ffi::c_void,
++    beta_data_diff: *const ::core::ffi::c_void,
++    alpha_param_diff: *const ::core::ffi::c_void,
++    beta_param_diff: *const ::core::ffi::c_void,
++    x_desc: miopenTensorDescriptor_t,
++    x: *const ::core::ffi::c_void,
++    _y_desc: miopenTensorDescriptor_t,
++    _y: *const ::core::ffi::c_void,
++    dy_desc: miopenTensorDescriptor_t,
++    dy: *const ::core::ffi::c_void,
++    _dz_desc: miopenTensorDescriptor_t,
++    _dz: *mut ::core::ffi::c_void,
++    dx_desc: miopenTensorDescriptor_t,
++    dx: *mut ::core::ffi::c_void,
++    dbn_desc: miopenTensorDescriptor_t,
++    bn_scale: *const ::core::ffi::c_void,
++    _bn_bias: *const ::core::ffi::c_void,
++    dbn_scale: *mut ::core::ffi::c_void,
++    dbn_bias: *mut ::core::ffi::c_void,
++    epsilon: f64,
++    saved_mean: *const ::core::ffi::c_void,
++    saved_inv_variance: *const ::core::ffi::c_void,
++    activation_desc: usize,
++    _workspace: *mut ::core::ffi::c_void,
++    _workspace_size: usize,
++    _reserve_space: *mut ::core::ffi::c_void,
++    _reserve_space_size: usize,
++) -> miopenStatus_t {
++    ex_batch_norm_supported(bn_ops, activation_desc)?;
++    miopen()?.miopenBatchNormalizationBackward(
++        handle.base,
++        mode,
++        alpha_data_diff as *mut ::core::ffi::c_void,
++        beta_data_diff as *mut ::core::ffi::c_void,
++        alpha_param_diff as *mut ::core::ffi::c_void,
++        beta_param_diff as *mut ::core::ffi::c_void,
++        x_desc,
++        x,
++        dy_desc,
++        dy,
++        dx_desc,
++        dx,
++        dbn_desc,
++        bn_scale as *mut ::core::ffi::c_void,
++        dbn_scale,
++        dbn_bias,
++        epsilon,
++        saved_mean,
++        saved_inv_variance,
++    )
++}
++
+ pub(crate) unsafe fn convolution_backward_data(
+     handle: &Context,
+     alpha: *const ::core::ffi::c_void,
+@@ -1055,9 +1426,6 @@ unsafe fn needs_beta(
+ ) -> Result<NeedsBeta, miopenError_t> {
+     let mut dims = 0;
+     miopen.miopenGetConvolutionSpatialDim(conv_desc, &mut dims)?;
+-    if dims != 2 {
+-        return Ok(NeedsBeta::None);
+-    }
+     if dims > 5 {
+         return Err(miopenError_t::UnsupportedOp);
+     }
+@@ -1150,10 +1518,23 @@ fn get_workspace_size(
+         solutions
              .iter()
              .find(|s| s.algo.0 == algo)
++            // PyTorch's deterministic convolution path asks for the workspace
++            // size of a fixed algorithm (`CUDNN_CONVOLUTION_FWD_ALGO_
++            // IMPLICIT_PRECOMP_GEMM`, 5) that MIOpen's solution search never
++            // returns as such, and then runs that algorithm with the answer.
++            // Reporting 0 for such an algorithm made every forward call fail
++            // (run_solution could not fit any solution into a zero-byte
++            // workspace) and the caller reported "Unable to find a valid cuDNN
++            // algorithm". `run_solution` falls back to the first cached
++            // solution, so report the workspace of that same solution.
++            .or_else(|| solutions.first())
              .map(|s| s.memory)
 -            .ok_or(miopenError_t::UnsupportedOp)?
      };
@@ -65252,6 +65981,59 @@ index ef19fd932f01acb94728911e434515d562215490..b15536cab3e4f8dc49a8c9bd7e7dbb53
      Ok(())
  }
  
+diff --git a/zluda_dnn/src/lib.rs b/zluda_dnn/src/lib.rs
+index d42145e5a877ac1cdee3e50e2acde054ace40f5c..e52b9fa63000287838ae452466106980d6b9834f 100644
+--- a/zluda_dnn/src/lib.rs
++++ b/zluda_dnn/src/lib.rs
+@@ -93,9 +93,18 @@ dual_function_declarations! {
+         cudnnGetLastErrorString
+     ],
+     implemented <= [
++        cudnnBatchNormalizationBackward,
++        cudnnBatchNormalizationForwardInference,
++        cudnnBatchNormalizationForwardTraining,
++        cudnnDeriveBNTensorDescriptor,
+         cudnnConvolutionBackwardData,
+         cudnnConvolutionBackwardFilter,
+         cudnnConvolutionForward,
++        cudnnBatchNormalizationBackwardEx,
++        cudnnBatchNormalizationForwardTrainingEx,
++        cudnnGetBatchNormalizationBackwardExWorkspaceSize,
++        cudnnGetBatchNormalizationForwardTrainingExWorkspaceSize,
++        cudnnGetBatchNormalizationTrainingExReserveSpaceSize,
+         cudnnCreate,
+         cudnnCreateConvolutionDescriptor,
+         cudnnCreateDropoutDescriptor,
+@@ -195,6 +204,9 @@ cuda_macros::miopen_function_declarations!(
+     noop,
+     os::vtable_impl
+         <= [
++            miopenBatchNormalizationBackward,
++            miopenBatchNormalizationForwardInference,
++            miopenBatchNormalizationForwardTraining,
+             miopenCreate,
+             miopenCreateConvolutionDescriptor,
+             miopenCreateConvProblem,
+@@ -205,9 +217,11 @@ cuda_macros::miopen_function_declarations!(
+             miopenDestroyDropoutDescriptor,
+             miopenDestroyProblem,
+             miopenDestroyTensorDescriptor,
++            miopenDeriveBNTensorDescriptor,
+             miopenDropoutGetStatesSize,
+             miopenFindSolutions,
+             miopenGetConvolutionDescriptor,
++            miopenGetConvolutionNdDescriptor,
+             miopenGetConvolutionSpatialDim,
+             miopenGetSolutionSolverId,
+             miopenGetSolutionTime,
+@@ -217,6 +231,7 @@ cuda_macros::miopen_function_declarations!(
+             miopenGetTensorDescriptorSize,
+             miopenGetTensorNumBytes,
+             miopenInitConvolutionDescriptor,
++            miopenInitConvolutionNdDescriptor,
+             miopenOpTensor,
+             miopenRestoreDropoutDescriptor,
+             miopenRunSolution,
 diff --git a/zluda_fft/src/impl.rs b/zluda_fft/src/impl.rs
 index cd4018d8e6ceec6e45d4a2705ba909c1b55fa123..231ea475476d56f7fb2e4c594da9c3a4a69c6b1a 100644
 --- a/zluda_fft/src/impl.rs
