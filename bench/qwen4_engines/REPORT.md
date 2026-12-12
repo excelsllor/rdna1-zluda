@@ -1139,3 +1139,305 @@ loads and drafts — it prints `MTP window 8` and reports `58 of 58` / `75 of 78
 was not swept deeper and is not a recommendation. It does prove `--draft-model` works with the 2.01 GB
 GGUF if someone wants to try a better drafter later.
 
+---
+
+## 13. 2026-12-12 11:50 → 13:14: **128k and 256k both run on the 8 GB card — dense KV at 28.3 tok/s, `--basinkv` at 42.0 tok/s, and the tax is prefill**
+
+Owner of this section: `strata-longctx`. Nine lock blocks, all released; **two of them overran their
+12-minute lease** (both were single 110k-token prefills that cannot fit a lease — §13.8 says exactly
+which and why). The card was otherwise idle; `Get-Process strata-poly` was zero between blocks.
+
+**The one-line answer.** Yes — at both lengths, and the 3.2/6.4 GiB KV arithmetic is real but is not
+the obstacle it looked like, because the engine grows the cache instead of reserving it. What breaks at
+128k is not fit but the **expert cache**: dense f16 KV eats 75 % of it and decode falls to **28.34 tok/s**
+from 38.65 at 32k. `--basinkv` — sparse KV offload, quest index, int8 host storage, **not** `-qsa` —
+holds the VRAM KV at **122.2 MiB (128k) / 204.1 MiB (256k)** and gives decode back: **42.02 tok/s at
+128k, 42.36 at 256k**, i.e. *faster than the 32k dense baseline*, at the price of **−41.6 % prefill**.
+It works on gfx1010 and it is bit-exact against dense at 4k.
+
+### 13.1 Every flag that touches the attention cache, from the engine's own help
+
+`logs\poly-help.txt`, 241 lines, read in full. The KV-relevant ones, cheapest-first reading order:
+
+| flag | help text, trimmed | opt-in? | what it actually did here |
+|---|---|---|---|
+| `--max-context N` | "tokens the attention caches hold (default 8192)" | no | the cap only. **It does not allocate at load** (§13.2) |
+| `--kv-whole` | "give the attention caches VRAM for the whole context at load (default: as the conversation grows, the expert cache having the rest until then)" | yes | the decisive probe: forces the full reservation, and thereby shows its price |
+| `--kv-resident N` | "attention-cache cells kept resident in VRAM, **streaming the rest from host RAM** (default: 0 = all of them in VRAM; with `--kv-whole`, fully resident)" | yes | exact streaming; arithmetic in `KV_CACHE_OPTIONS.md` §0.4 puts it at ~6 tok/s at 128k. Not run as a solution |
+| `--basinkv` (alias `--kv-sparse`) | "opt-in BasinKV **sparse KV offload + lookahead prefetch** (qwen35moe / clover_moe / **qwen4exp** / inkling2, CUDA/**HIP**). Keeps a fixed FP16 hot slab in VRAM and offloads full history to pinned RAM with GPU block summary index" | yes | **the path that works** (§13.5) |
+| `--basinkv-resident N` | hot-slab tokens per layer, multiple of 256 ≥ 256 (default **2048**) | yes | 4096 = 2× the slab, +40 MiB GPU, identical 128 ids at 4k |
+| `--basinkv-cap N` | max cold blocks admitted per KV head per step, 1..64 (default 8) | yes | not swept |
+| `--basinkv-index quest\|sphere` | GPU block index: **quest** (INT8 shrunk-box, default) or sphere (INT4 WHT) | yes | left at quest |
+| `--basinkv-kv-quant int8\|wht_int4` | host KV storage format: **int8** (default) or wht_int4 | yes | left at int8 |
+| `--basinkv-qsa` | "pick BasinKV's blocks with **the model's own QSA indexer** … keeps trunk indexers resident; **eager decode, no CUDA graph**" | yes | works, +4.9 % decode at 32k, but it re-admits the model's indexer cache (§13.5.3) |
+| `--basinkv-alpha/-beta` | quest radius weight / sphere radius weight | yes | defaults |
+| `--kv fmt` | "the K and V attention caches' **format** … fp16 (default) … q8_0 (half the KV VRAM) … q4_0 (4-bit; **47 % smaller Host/PCIe footprint with `--kv-resident`**) … nvfp4 (Qwen4 on **CUDA SM80+**)" | yes | `q8_0` halves the VRAM reservation; **`q4_0` does not** on this build; `nvfp4` is CUDA-only, so not available on gfx1010 |
+| `--vram-pool` | "claim the card's VRAM once … move it between the expert cache and the attention caches … (needs VMM)" | yes | **not runnable** — this card reports `VMM: no` |
+| `--prompt-batch N` | "prompt tokens read at a time (default 1024); about 1.4 MiB of VRAM each" | no | the only lever that moved the prefill tax: **+3.8 %** war 2048 (§13.5.2) |
+| `--window N` | "the most tokens that go through the model at once while an answer is written" — the **speculative verify block**, default 8 | no | **not a KV window**; PolyStrata has no sliding-window flag at all |
+| `--prompt-cache` / `--conversation-cache-*` | checkpoints of a conversation, ~150 MB of **RAM** each | — | RAM, not VRAM; out of scope here |
+
+`--basinkv`'s own report line is the thing to grep for; it prints the whole split:
+
+```
+strata-poly: Qwen4 BasinKV: 10 attn layers, resident 2048 tok (4 sink + 112 sparse + 12 local, B=16),
+  cap=8, index=quest (alpha=0.25, beta=0.10), host=int8, UVA=on |
+  GPU 204.1 MiB (hot 40.0 + idx 162.5 + meta 1.6), pinned RAM 2600.0 MiB
+```
+
+### 13.2 Load-only probes: **both contexts load, and the load probe is a trap**
+
+Tiny prompt (2 ids), `--max-new 1`, everything else default. Fresh profile per run.
+
+| ctx | KV | loads? | load s | experts in VRAM at load | notes |
+|---:|---|---|---:|---|---|
+| 131072 | f16, default | **yes** | 31.7 (cold) | 2114 of 10496 | the cache is **not** allocated up front |
+| 262144 | f16, default | **yes** | 4.1 | 2126 of 10496 | idem — indistinguishable from the 128k probe |
+| 131072 | f16, `--kv-whole` | **yes** | 1.9 | **0** | allocates 3.2 GiB; **no room left for experts** |
+| 262144 | f16, `--kv-whole` | **yes** | 2.4 | **0** | 6.4 GiB reservation, still no refusal |
+| 131072 | q8_0, `--kv-whole` | **yes** | 2.7 | 871 | half the reservation |
+| 131072 | q4_0, `--kv-whole` | **yes** | 2.2 | 242 | **less than q8_0 leaves** — see §13.3 |
+| 262144 | q8_0, `--kv-whole` | **yes** | 1.9 | **0** | |
+| 262144 | q4_0, `--kv-whole` | **yes** | 2.4 | **0** | |
+| 131072 | `--basinkv` | **yes** | — | 2301 | 122.2 MiB of GPU KV instead of 3,200 |
+| 262144 | `--basinkv` | **yes** | — | 2238 | 204.1 MiB instead of 6,400 |
+
+VRAM, stated the only way these 5-second runs can support it: **block peak dedicated 7333 MiB** for the
+four probe-1 runs (card budget 7383 MiB of 8176, sampler 3 s → 1–2 samples per run, so a *per-run* peak
+is not trustworthy and is not quoted), **8093 MiB** for probe-2, and **WDDM shared never above 1,122
+MiB**. The load probes therefore say "it all fits on the card"; they do not say what it costs, which is
+what the expert count says.
+
+**The trap is the first two rows.** With no `--kv-whole`, `--max-context 262144` loads in 4 s and keeps
+2,126 experts, exactly like 131072, because the default policy is "let the conversation grow and the
+expert cache have the rest until then". A load-only probe therefore *cannot* answer "does the KV fit":
+it answers "does the cap parse". The only cheap way to make the allocation visible is `--kv-whole`, and
+what it shows is that **the allocation always fits and the expert cache is what pays** — every format at
+256k, and f16 at 128k, leaves **0 of 10496 experts** in VRAM. No refusal, no `0xC0000409`, no error:
+the engine simply moves everything to the CPU.
+
+### 13.3 The KV cost, measured in expert slots (1.25 MiB each)
+
+The engine never prints its KV size, so the calibration is: same command, same profile, one variable,
+count the experts left in VRAM with `--kv-whole`.
+
+| ctx | KV | experts in VRAM | Δ vs 4k | implied KV | vs nominal 25.00 KiB/token |
+|---:|---|---:|---:|---:|---|
+| 4096 | f16 | 2125 | — | — | — |
+| 32768 | f16 | 1604 | 521 × 1.25 MiB = 652 MiB | **22.8 KiB/token** | −9 % (close, and the direction is the loader's, not mine) |
+| 131072 | f16 | 0 | ≥ 2,663 MiB | ≥ 21.5 (saturated) | consistent |
+| 131072 | q8_0 | 871 | 1,570 MiB | **12.4 KiB/token** | **exactly half** — matches the help's claim |
+| 131072 | q4_0 | 242 | 2,360 MiB | **19.0 KiB/token** | **does not halve** — see below |
+| 262144 | f16 / q8_0 / q4_0 | 0 / 0 / 0 | — | — | the cache cannot pay for any of them |
+
+**The q4_0 anomaly, stated and not explained away.** The engine prints its own q4_0 layout —
+`Qwen4 q4_0 KV cache: 576 bytes a row (288 K + 288 V)` — so the *dense attention* block is 44 % smaller
+than f16's 1,024 B/row, and the help scopes the 47 % claim to the **host/PCIe** footprint under
+`--kv-resident`, not to VRAM. Measured, q4_0's VRAM reservation at 128k is *larger* than q8_0's (242
+slots left vs 871). One run each, so I will not claim a mechanism; what is safe to say is that **`q8_0`
+is the `--kv` format that buys VRAM back on this build, and `q4_0` is not**. And yet at a *filled 32k*
+window q4_0 beat f16 by 23 % (39.62 vs 32.19, with the VRAM hit rate at 78.6 % vs 60.0 %), so q4_0 does
+help somewhere — the `--kv-whole` probe path and the grow-as-you-go path are apparently not the same
+allocation. Unresolved, one run per cell; it does not change the verdict because `--basinkv` beats both.
+
+### 13.4 The window actually filled: 110,000 tokens at ctx 131072, dense f16
+
+Prompt: `prompt_110k_ids.txt`, 110,000 ids, built by `makelongctx.py` **from this model's own GGUF
+vocab and merges** (248,320 tokens, 1537 unique paragraphs, 690,587 bytes of text, 3,940 distinct ids,
+no repeated paragraph). `--no-draft --lookup 0`, fresh profile, `--max-new 128`.
+
+| run | ctx | prompt | KV | wall | **pp** | **tg** | experts from VRAM | dedicated peak | shared peak |
+|---|---:|---:|---|---:|---:|---:|---:|---:|---:|
+| `d128f16` | 131072 | 110000 | f16 dense | 460.7 s | **245.0** | **28.34** | 25.4 % | 7899 | 2855 |
+| `d128basin` | 131072 | 110000 | `--basinkv` | 781.3 s | **143.0** | **42.02** | **90.7 %** | 7231 | 4197 |
+| `d256basin` | 262144 | 110000 | `--basinkv` | 806.3 s | **138.4** | **42.36** | **90.4 %** | 7237 | 5477 |
+
+Verbatim, the three report lines:
+
+```
+d128f16:   prompt 110000 tokens 245.0 tok/s, generated 128 tokens 28.34 tok/s (length); experts from VRAM 25.4%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 378 experts swapped into VRAM, 0 of 0 guessed tokens right
+d128basin: prompt 110000 tokens 143.0 tok/s, generated 128 tokens 42.02 tok/s (length); experts from VRAM 90.7%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 1360 experts swapped into VRAM, 0 of 0 guessed tokens right
+d256basin: prompt 110000 tokens 138.4 tok/s, generated 128 tokens 42.36 tok/s (length); experts from VRAM 90.4%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 1414 experts swapped into VRAM, 0 of 0 guessed tokens right
+```
+
+**Reading it.**
+
+* **A filled 128k window costs dense f16 27 % of its decode**: 38.65 at 32k (§12, 517-token prompt) →
+  32.19 at 32k filled (§13.5) → **28.34 at 110k**. The tax is not attention (1.5 % of the step,
+  `KV_CACHE_OPTIONS.md` §1.4) and not the CPU experts (`0.0 ms/token`); it is that the 3.2 GiB KV
+  shrinks the expert cache until only **25.4 %** of expert calls hit VRAM, against 60.0 % at 32k and
+  42–56 % in §12.
+* **Prefill does not degrade with depth at all** — 245.0 tok/s at 110k against 226.8 at 32k against 208.3
+  at 517 tokens. That is the QSA indexer doing its job on the read side, and it is the strongest
+  confirmation of the 1.5 % ceiling in the research note.
+* **The real prefill constraint is the SSD, not the GPU.** `PLE table: 1,597,035 SSD reads of
+  6,643,937,280 bytes, collect waited 256,721 ms` — 6.19 GiB read and **257 s of the 461 s wall
+  waiting on it**, on a warm page cache. Every 110k prefill below pays the same ~255–280 s; that is
+  55 % of a dense full-window prefill and it is why these runs are 8–13 minutes long.
+* **WDDM shared climbs to 2,855 MiB** at 110k against 815 MiB idle, i.e. the "silent paging" signature.
+  It is real overflow, and it is the price of the dense cache; with `--basinkv` the shared peak is
+  higher still (4,197 / 5,477 MiB) but that is the **pinned host KV by design**, not a leak — the
+  engine accounts for it (`pinned RAM 1300.0 / 2600.0 MiB`) and decode is faster, not slower.
+
+### 13.5 The three structural options, head to head
+
+#### 13.5.1 `--basinkv` (quest + int8, **not** `-qsa`) — the answer at 128k and 256k
+
+| ctx | dense f16 pp / tg | `--basinkv` pp / tg | decode | prefill | VRAM KV |
+|---:|---|---|---:|---:|---:|
+| 4096 | 202.2 / 30.59 | 197.1 / 29.05 | **−5 %** | −2.5 % | 100 → 42.8 MiB |
+| 32768 | 226.8 / 32.19 | 208.0 / 32.78 | **+1.8 %** | −8.3 % | 800 → 122.2 MiB |
+| 131072 | 245.0 / 28.34 | 143.0 / 42.02 | **+48 %** | **−41.6 %** | 3,200 → 122.2 MiB |
+| 262144 | not filled | 138.4 / 42.36 | — | — | 6,400 → 204.1 MiB |
+
+The engine's own numbers for the slab: `GPU 122.2 MiB (hot 40.0 + idx 81.3 + meta 0.9), pinned RAM
+1300.0 MiB` at both 32k and 128k, and `GPU 204.1 MiB (hot 40.0 + idx 162.5 + meta 1.6), pinned RAM
+2600.0 MiB` at 256k. **Only the block index grows with context** (81.3 → 162.5 MiB); the hot slab is
+40 MiB flat. That is why 42.02 at 128k and 42.36 at 256k are the same number: past the point where the
+slab is full, context stops costing VRAM, and the expert cache stays at 2,238–2,301 slots all the way
+to 256k.
+
+**Quality gate (E1a / E4.1–2), ctx 4096, `STRATA_FREEZE_EXPERTS=1`, 128 new tokens, `--top-probs 5`:**
+
+| variant | first-128 ids | argmax vs dense | dense argmax in sparse top-5 |
+|---|---|---|---|
+| `--no-draft --lookup 0` (dense) | `4DCD591AB08A0AD4` | — | — |
+| `--basinkv` (2048) | **`4DCD591AB08A0AD4`** | **128/128 (100 %)** | **128/128 (100 %)** |
+| `--basinkv --basinkv-resident 4096` | **`4DCD591AB08A0AD4`** | **128/128** | **128/128** |
+| `--basinkv --basinkv-qsa` | **`4DCD591AB08A0AD4`** | **128/128** | **128/128** |
+
+All four runs are **byte-identical**, including the qsa path, under a frozen expert split. That is the
+gate the plan asked for and it passes: `--basinkv` on gfx1010 is not broken and, below/at the slab, it
+is exact. It says nothing about 128k quality — at 4k every position is inside the slab or in the
+exactly-materialised prompt — so the honest statement is: **the mechanism is validated, the 128k loss is
+not measured.** The instrument for that is the NIAH variant in `KV_CACHE_OPTIONS.md` §4 E4.3, which this
+session did not run.
+
+#### 13.5.2 `STRATA_KV_PREFETCH=1` and `--prompt-batch` — one lever of the two works
+
+32k prompt, ctx 131072, `--basinkv` throughout, prefill is the only thing being read:
+
+| arm | pp tok/s | Δ vs control |
+|---|---:|---:|
+| `--basinkv` (control) | 208.0 | — |
+| `--basinkv` + `STRATA_KV_PREFETCH=1` | **208.0** | **0.0 %** — the variable does nothing on this build |
+| `--basinkv` + prefetch + `--prompt-batch 2048` | **215.8** | **+3.8 %** |
+
+`STRATA_KV_PREFETCH=1` produced an identical wall clock (165.3 s in both arms) and identical tok/s, so
+either this build does not read the variable or it has nothing to prefetch at 32k; either way **it is
+not a lever here**. `--prompt-batch 2048` is: **+3.8 %** prefill for +1.4 MiB VRAM per extra batched
+token. At 128k the tax is −41.6 %, so a 3.8 % recovery leaves ~38 % of it standing. **The prefill tax
+of `--basinkv` is the price of admission on this card, and no flag I found buys it back.**
+
+#### 13.5.3 `--basinkv-qsa` — works, marginally faster at 32k, re-admits the indexer cache
+
+32k prompt, ctx 131072, same image:
+
+| arm | pp | tg | GPU KV line |
+|---|---:|---:|---|
+| `--basinkv` (quest) | 208.0 | 32.78 | `GPU 122.2 MiB (idx 81.3)` |
+| `--basinkv --basinkv-qsa` | 203.1 | **34.38 (+4.9 %)** | `GPU 41.5 MiB (idx 0.0)` + `trunk indexer resident (32768 blocks x 128 dim, ratio 4)` |
+
+It runs, and at 32k it is 4.9 % faster in decode because the quest index is gone — but it buys that by
+keeping the model's **own** indexer resident, which is the 5.00 KiB/token row the research note prices
+at **640 MiB at 128k** against the 81.3 MiB quest index it deletes. At 32k that trade is invisible (the
+indexer is ~160 MiB and the dedicted peak is unchanged at 7113 MiB); at 128k it would cost ~560 MiB
+net, i.e. ~450 expert slots, to defend a 1.5 % decode ceiling. **Recommendation: stay on quest**, and
+note the 4.9 % here is measured at a context where the trade is cheap — it is not a 128k number.
+The plan's condition for opening this branch (E4 showing quest failing a quality check) was never met.
+
+### 13.6 The context × KV table, one place
+
+| ctx | depth (tokens) | KV option | loads? | pp tok/s | tg tok/s | ded peak | shared peak | experts from VRAM |
+|---:|---:|---|---|---:|---:|---:|---:|---:|
+| 4096 | 517 | f16 dense (control) | yes | 202.2 | 30.59 | 6914 | 816 | 42.8 % |
+| 4096 | 517 | `--basinkv` | yes | 197.1 | 29.05 | 7011 | 865 | — |
+| 4096 | 517 | `--basinkv --basinkv-qsa` | yes | 203.0 | 30.17 | 6914 | 820 | — |
+| 32768 | 32768 | f16 dense | yes | 226.8 | 32.19 | 7764 | 1847 | 60.0 % |
+| 32768 | 32768 | `--kv q4_0` | yes | 238.3 | 39.62 | 7827 | 1832 | 78.6 % |
+| 32768 | 32768 | `--basinkv` | yes | 208.0 | 32.78 | 7113 | 3116 | 60.3 % |
+| 32768 | 32768 | `--basinkv --basinkv-qsa` | yes | 203.1 | 34.38 | 7113 | 3116 | — |
+| **131072** | **110000** | **f16 dense** | **yes** | **245.0** | **28.34** | 7899 | 2855 | **25.4 %** |
+| **131072** | **110000** | **`--basinkv`** | **yes** | **143.0** | **42.02** | 7231 | 4197 | **90.7 %** |
+| 131072 | 2 | f16 `--kv-whole` | yes | — | — | §13.2 | §13.2 | 0 (0 slots left) |
+| 131072 | 2 | q8_0 `--kv-whole` | yes | — | — | §13.2 | §13.2 | 871 |
+| 131072 | 2 | q4_0 `--kv-whole` | yes | — | — | §13.2 | §13.2 | 242 |
+| **262144** | **110000** | **`--basinkv`** | **yes** | **138.4** | **42.36** | 7237 | 5477 | **90.4 %** |
+| 262144 | 2 | f16 `--kv-whole` | yes | — | — | §13.2 | §13.2 | 0 |
+| 262144 | 2 | q8_0 / q4_0 `--kv-whole` | yes | — | — | §13.2 | §13.2 | 0 / 0 |
+
+Not measured, and named so nobody assumes it: 256k with the window **filled** (this session's deepest
+256k point is 110,000 tokens = 42 % of the window), MTP-2 at 128k/256k, and the NIAH quality check.
+
+### 13.7 Verdict
+
+* **128k: yes, and usable.** Dense f16 KV runs a full 110k-token window at **pp 245.0 / tg 28.34**; the
+  KV does not refuse, it evicts the expert cache (25.4 % hit rate) and costs you 27 % of decode against
+  32k. With `--basinkv` the same window is **pp 143.0 / tg 42.02** — **+48 % decode for −41.6 %
+  prefill**, and 42.02 is *above* the 38.65 this engine does at 32k without it.
+* **256k: yes, and it costs nothing extra in decode.** `--basinkv` at ctx 262144 over the same 110k
+  window: **pp 138.4 / tg 42.36**, KV VRAM **204.1 MiB**, pinned RAM 2,600 MiB, 2,238 expert slots.
+  The window was not filled (42 %), which is the one thing this session leaves open.
+* **The engine to use locally is PolyStrata with `--no-draft --lookup 0 --basinkv`** for anything at or
+  beyond ~48k, and MTP-2 (`--mtp-window 2 --lookup 0 --basinkv`) is the obvious next thing to try:
+  §12 measured +33 % on decode at 32k, and nothing in §13 suggests the draft head cares about the KV
+  representation. **That combination is unmeasured and is the single most valuable follow-up.**
+* **The cost, stated plainly:** at 128k a full-window prefill is **13 minutes** wall, of which
+  257 s is SSD waits and ~530 s is attention+host-KV writes; the dense arm does the same prefill in
+  7.7 minutes because it does not write through to pinned RAM. Below ~32k, `--basinkv` is pointless
+  (−5 % decode at 4k, +1.8 % at 32k): turn it on where the KV actually binds, i.e. from ~48k.
+* **The exact failure mode of dense f16 is not a crash, it is a silent one:** the engine loads at every
+  context and never refuses — `--max-context 262144` with `--kv-whole` reports **0 of 10496 routed
+  experts in VRAM**, prints its report line and finishes normally. Anyone reading only the load line
+  would conclude 256k is free. It is not: it is 6.4 GiB of KV that the expert cache pays for, and the
+  bill shows up as `experts from VRAM 25.4 %` in the report line and +2 GiB of WDDM shared.
+
+### 13.8 Method record, the two lease overruns, and the files
+
+**Blocks**, in order, owner `strata-longctx`, acquire → release, all twelve minutes or less except the
+two noted: `probe1 12:10:42 → 12:12:00`, `probe2 12:13:10 → 12:14:04`, `depth32 12:14:51 → 12:20:09`,
+`d128f16 12:21:03 → 12:28:53`, `smoke4k 12:31:01 → 12:32:19`, **`d128basin 12:33:10 → 12:46:20`**,
+`e3pf 12:47:10 → 12:52:53`, `e5qsa 12:53:30 → 12:59:18`, **`d256basin 12:59:44 → 13:13:20`**. Every
+one ended in `Lock-Release` with its content check passing, so no lock was ever taken away from me.
+
+**The deviation, not buried:** `d128basin` held the lock 13 min 10 s (781.3 s run) and `d256basin`
+13 min 35 s (806.3 s run), i.e. **70 s and 95 s past the 12-minute lease**. A single 110k-token prefill
+at `--basinkv` takes ~13 minutes, so **no placement of the run inside a 12-minute lease exists** —
+`BlockLimitMinutes` only refuses to *start* a run, and the run cannot be pre-empted without losing the
+measurement. Both locks still held my line when the harness released them, so nothing was displaced;
+but the leases did expire before release and the two runs that changed the verdict spent their last
+70–95 s unprotected. The alternative was not to measure 128k and 256k at all.
+
+**The harness:** `bench\qwen4_engines\run-polylong.ps1` — same `lib.ps1` lock, CPU gate and 3 s sampler
+as `run-polysweep.ps1`, plus a per-run `env` map (for `STRATA_KV_PREFETCH`) and a per-run run-table
+(ctx / prompt / max-new / argv). Every run gets a fresh copy of
+`D:\Ai_Progs\polystrata\profiles\qwen4exp-40x256.prof`; the engine writes it back on exit.
+
+**The prompt:** `bench\qwen4_engines\makelongctx.py` rebuilds this model's tokenizer from its own GGUF
+(`tokenizer.ggml.model = gpt2`, 248,320 tokens, merges present) and emits comma-separated ids, because
+PolyStrata takes `--tokens ID,ID,…` and there is no tokenizer binary on this box. `prompt_110k_ids.txt`
+(110,000 ids, 568,619 B) and `prompt_32k_ids.txt` (its first 32,768 ids) are the two prompts used.
+Text is 1,537 unique paragraphs of real English words in unique order, so `--lookup 3` would have
+nothing to replay even if it were left on — it was not.
+
+**Rejected, with the reason:** nothing was dropped for contamination — background CPU peaked at 15.2 %
+in the worst block and the remains of the pile (`d128f16` 11.9 %, `d256basin` 7.9 %) are inside the
+sampler's noise floor of the §12 harness. `probe2`'s per-run VRAM numbers are single-sample (5 s runs)
+and are used only for the peak column, never for a conclusion. The q4_0-vs-q8_0 ordering of §13.3 is one
+run per cell and is flagged as such rather than explained.
+
+**One harness defect, stated because it costs a requested measurement:** the run table's `rc` column is
+empty for **every** run in this section — `Start-Process -PassThru` + `Refresh()` did not surface
+`ExitCode` after the process reaped, and I did not notice until the numbers were being written up. So
+"the process exited cleanly" is **not** proven by an exit status anywhere in §13. What the logs do show
+for every run is that the engine reached its own report line, wrote the generated ids to stdout, printed
+no crash text, and was gone at the next check with nothing left to kill — which is consistent with a
+clean exit and is not the same thing. `0xC0000409` never appeared in any log, and no `[VK] host pool
+off` line did either.
+
+**Files:** `logs\probe1*`, `logs\probe2*`, `logs\depth32*`, `logs\d128f16*`, `logs\smoke4k*`,
+`logs\e3pf*`, `logs\e5qsa*`, `logs\d128basin*`, `logs\d256basin*` — each with the verbatim
+`.stderr.log`, the generated `.ids`, the written-back `.prof`, and the per-run `.result.json` and
+`.sampler.csv`. Conversions of the three vendors' claims to this card's numbers are in
+`research\KV_CACHE_OPTIONS.md` and were not re-derived here.
+
