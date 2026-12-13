@@ -38,3 +38,26 @@ This file is the single arbiter. Read it before every block.
 
 Both need the same card, so they interleave by the lock, not by wishful thinking. If the lock is
 held, do file work (read logs, prepare commands, write report sections) instead of starting a run.
+
+## Long blocks: 2026-12-13
+
+A single measurement sometimes cannot fit 12 minutes: an 110k-token prefill on Qwen4 measured
+**781 s wall** (257 s of it SSD waits for 6.19 GiB of PLE reads), and two blocks overran the lease
+by 70 and 95 s before this rule existed.
+
+So there are now two kinds of block:
+
+* **normal** — 12-minute TTL, the default, everything else unchanged.
+* **long** — TTL up to **30 minutes**, allowed only when the block is *one* run whose prefill alone
+  cannot fit 12 minutes. The lock line says so explicitly:
+
+  `<owner> long <HH:mm:ss> 30`
+
+  Rules that still apply: never extend a lease in place (release, wait 60 s, re-acquire), release
+  the moment the block ends, and record in the report that the block was a long one and how long it
+  actually took. A long block may not be taken while any other block is live, and it must not be
+  used to chain several runs — one prefill, one decode, done.
+
+**Exit codes are mandatory from now on.** A block that reports "clean exit" must prove it:
+`$p.WaitForExit(); $p.ExitCode`. The PolyStrata harness never captured them, so its "clean exit"
+rests only on the report line having been printed — that is not evidence.
