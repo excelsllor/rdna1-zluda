@@ -2,10 +2,10 @@
   "archive": "95 Архив/Журнал (исходный).md",
   "builder": "vault/tools/build_vault.py",
   "format": 1,
-  "journal_rows": 103,
-  "notes": 21,
+  "journal_rows": 109,
+  "notes": 22,
   "source": "EXPERIMENTS_RDNA1.md",
-  "source_bytes": 271545,
-  "source_lines": 528,
-  "source_sha256": "cdfb652a8aabf3c059602295ad50fcdf956b18f56f1126626e26639a76271b4e"
+  "source_bytes": 289130,
+  "source_lines": 534,
+  "source_sha256": "43ea3978d9835650959696b2a4e3be65e27cdf238df9a758756b5cb7b1ef8d64"
 }

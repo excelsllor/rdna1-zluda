@@ -41,6 +41,7 @@ FILES = {
     "32 arXiv-обзор и Ginkgo.md": N.note32,
     "33 llama.cpp-баттл (OmniCoder-9B).md": N.note33,
     "34 Исследования декабря — VIctory, Lyra, 27 репозиториев.md": N.note34,
+    "35 KV-кэш без квантования (BasinKV).md": N.note35,
     "40 Тупики и почему (сводка).md": N.note40,
     "50 Методика измерений.md": N.note50,
     "60 Треки и планы (E, F, G, B).md": N.note60,

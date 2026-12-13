@@ -253,6 +253,12 @@ TITLES = {
     274: "Прорыв: префилл Q4_K_T +13.1% — дело было в occupancy",
     275: "HIP-билд доведён до рабочего бенча",
     276: "HIP-билд доведён до рабочего бенча",
+    312: "MIOpen conv3d: im2col + rocBLAS в 5.7×",
+    313: "ComfyUI: chunked attention вдвое снижает пик",
+    314: "GGUF-деквант: кэш хостовой копии 6.8×",
+    315: "Flip-Refinement: 0.07–0.4 % PPL — не шипить",
+    316: "origin/main: replay-движок и tf32-MMA",
+    317: "Qwen4 128k/256k: `--basinkv` и MTP-2",
 }
 
 KIND = {
@@ -271,6 +277,8 @@ KIND = {
     264: "failure", 265: "info", 266: "failure", 267: "failure",
     268: "success", 269: "failure", 270: "failure", 271: "success",
     272: "success", 273: "failure", 274: "success", 275: "success", 276: "success",
+    312: "success", 313: "success", 314: "success", 315: "failure",
+    316: "info", 317: "info",
 }
 
 KIND_LABEL = {
