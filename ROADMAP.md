@@ -826,3 +826,13 @@ guarantee selection; transforms add memory traffic and may lose accuracy.
 - **pyiqa on ZLUDA.** `tools/patch_pyiqa_sdpa.py` forces the math SDPA backend
   for pyiqa metrics (PyTorch's CUTLASS fmha kernels are sm80+ only); all seven
   metrics (musiq, nima, clipiqa, topiq_nr, maniqa, hyperiqa, brisque) pass.
+- **Compressed fatbin payloads patched in memory.** `dark_api` now detects LZ4-decoded
+  PTX that is no longer valid UTF-8 (the runtime patches two bytes of the mapped
+  `torch_cuda.dll` image) and re-reads the pristine payload from the PE file on disk
+  before decompressing. Fixes `torch.relu`/`clamp` modules failing with
+  `named symbol not found` after a clean rebuild. See `docs/COMPAT_MATRIX.md`.
+- **Graph replay vs VRAM.** Captured graphs keep their allocator pool; with the pool
+  nearly filling the card, both eager and replay steps run ~3x slower. Call
+  `torch.cuda.empty_cache()` before capture (DSA model: replay 1230 -> 377 ms, eager
+  post-capture 1142 -> 459 ms). The "replayed kernels serialize on a stream" hypothesis
+  was refuted. See `docs/CUDA_GRAPHS_ZLUDA.md`.
