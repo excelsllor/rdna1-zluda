@@ -499,3 +499,25 @@ venv\Scripts\python.exe tools\patch_torch_inductor_win.py --revert :: верну
   | maniqa | 0.3238 |
   | hyperiqa | 0.2670 |
   | brisque | 92.3845 |
+## 2026-12-13: compressed fatbin payloads patched in memory (relu/clamp modules)
+
+After a clean rebuild, `torch.relu` (and every kernel from `TensorCompareKernel.cu`,
+e.g. `clamp`) failed with `CUDA error: named symbol not found`, while `zeros`, `add` and
+`mm` worked. Dumps showed the module compiling to `amdhsa.kernels: []`.
+
+Root cause: the fatbin entry for that module is LZ4-compressed and lives inside the
+mapped `torch_cuda.dll` image. Something in the process (the CUDA runtime marks
+compressed chunks it already handled) patches two bytes of that image before ZLUDA sees
+it, so the LZ4 stream decompresses into a corrupted PTX text (72 non-ASCII bytes, no
+`define amdgpu_kernel`). The DLL on disk still holds the original bytes and decodes to
+valid UTF-8; comparing our in-memory payload with the file showed exactly two differing
+bytes (XOR 0x10 each), deterministically on every run.
+
+Fix: `dark_api/src/fatbin.rs` now validates LZ4-decoded PTX as UTF-8 and, when it is not
+valid, locates the same payload in the mapped PE file (VirtualQuery ->
+GetModuleFileNameW -> PE section table -> file offset) and decompresses the pristine
+bytes from disk instead.
+
+Verified: `torch.relu` and the op battery pass, `tmp/dnn_numeric.py` (BN, deterministic
+conv, resnet18) stays at ~1e-6, `bench/graph_lib_entries.py` 8/8 `maxdiff 0.0`, GPU CI
+green.

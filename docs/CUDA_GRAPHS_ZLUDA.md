@@ -378,3 +378,40 @@ total. GDN-2 numbers with the probe: CPU 0.06 ms, GPU 1.9 ms per replay — i.e.
 the plan itself is not the bottleneck; the remaining step time is outside the
 replay (Python/autograd/framework overhead). Do not leave the probe enabled: it
 serializes host and device.
+
+## 2026-12-13: replay is only fast while there is free VRAM
+
+Diagnosing a user report ("DSA model: eager 377 ms, graph replay 1230 ms") produced a
+clean attribution and one important operational rule.
+
+The same plan (10,623 commands: 9,631 kernels, 650 library calls, 342 copies) measured
+376-379 ms right after a capture, i.e. exactly eager (377-383 ms) and exactly the vendor
+`hipGraphLaunch` (377-383 ms). When the capture-time allocator pool was close to full the
+identical replays took 1230-1312 ms, and eager steps after the capture degraded to
+1142-1173 ms as well, so the graph was not the slow part.
+
+Root cause: `torch.cuda.graph` keeps every transient allocation of the captured steps
+alive in its private pool. For this model the pool reserved ~6 GiB of the 8 GiB card and
+left only ~388 MiB free. Any subsequent work (eager or replay) then allocates inside that
+small window, and `hipMalloc`/`hipFree` churn makes everything roughly 3x slower. Calling
+`torch.cuda.empty_cache()` after the capture cannot help: the pool is owned by the graph.
+
+Mitigation that works: call `torch.cuda.empty_cache()` **before** capture. Measured with
+the same model: free VRAM pre-capture 7465 MiB (reserved 144 MiB), post-capture free
+3160 MiB, eager after the capture 459-473 ms, replay 376-378 ms. Reproduced twice.
+
+Also refuted here: the "each replayed kernel gets its own stream / implicit
+serialization" hypothesis. Instrumentation in `zluda/src/impl/function.rs` and
+`zluda/src/impl/graph.rs` showed eager launches and the replay running on the same
+stream (`stream=0x0`, the legacy default stream; the capture side stream is an internal
+one). A prototype `ZLUDA_GRAPH_REPLAY_STREAM=1` path (dedicated non-blocking stream with
+an event bridge) measured 1.19x end-to-end on GDN-2 versus 1.25x for the default path -
+no win, and it was reverted.
+
+Per-command GPU events (`ZLUDA_GRAPH_STATS=3`) for the 10,623-command plan: kernels
+556 ms, library calls 98 ms, copies 9 ms (events add ~30 us per command and inflate the
+total, so use them for shares, not absolutes).
+
+Practical rule for graph benchmarks: keep the allocator pool small with
+`torch.cuda.empty_cache()` before capture, compare wall-clock (not event) timings, and
+expect a captured pool to reduce free VRAM for everything that runs afterwards.

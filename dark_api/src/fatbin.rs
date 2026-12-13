@@ -223,6 +223,35 @@ impl<'a> FatbinFile<'a> {
         } else {
             Cow::Borrowed(unsafe { self.get_non_compressed_payload() })
         };
+        // A compressed payload that lives in a mapped module image can be
+        // patched in place before it reaches the driver, which corrupts the
+        // compressed stream: the decompressed text then stops being valid
+        // UTF-8. Fall back to the pristine bytes from the file on disk.
+        #[cfg(windows)]
+        if self
+            .header
+            .flags
+            .contains(FatbinFileHeaderFlags::CompressedLz4)
+        {
+            if let Cow::Owned(ref bytes) = payload {
+                if std::str::from_utf8(bytes).is_err() {
+                    if let Some(disk_payload) =
+                        unsafe { reload_compressed_payload_from_image(self) }
+                    {
+                        if let Ok(decoded) = unsafe {
+                            decompress_lz4_bytes(
+                                &disk_payload,
+                                self.header.uncompressed_payload as usize,
+                            )
+                        } {
+                            if std::str::from_utf8(&decoded).is_ok() {
+                                payload = Cow::Owned(decoded);
+                            }
+                        }
+                    }
+                }
+            }
+        }
         // Remove trailing zeros
         if strip_trailing_zero && self.header.kind == FatbinFileHeader::HEADER_KIND_PTX {
             match payload {
@@ -283,13 +312,23 @@ impl<'a> FatbinFileIterator<'a> {
 const MAX_MODULE_DECOMPRESSION_BOUND: usize = 64 * 1024 * 1024;
 
 pub unsafe fn decompress_lz4(file: FatbinFile) -> Result<Vec<u8>, FatbinError> {
-    let decompressed_size = usize::max(1024, file.header.uncompressed_payload as usize);
+    decompress_lz4_bytes(
+        file.get_compressed_payload(),
+        file.header.uncompressed_payload as usize,
+    )
+}
+
+pub unsafe fn decompress_lz4_bytes(
+    payload: &[u8],
+    uncompressed_payload: usize,
+) -> Result<Vec<u8>, FatbinError> {
+    let decompressed_size = usize::max(1024, uncompressed_payload);
     let mut decompressed_vec = vec![0u8; decompressed_size];
     loop {
         match lz4_sys::LZ4_decompress_safe(
-            file.get_compressed_payload().as_ptr() as *const _,
+            payload.as_ptr() as *const _,
             decompressed_vec.as_mut_ptr() as *mut _,
-            file.header.compressed_size as _,
+            payload.len() as _,
             decompressed_vec.len() as _,
         ) {
             error if error < 0 => {
@@ -305,6 +344,178 @@ pub unsafe fn decompress_lz4(file: FatbinFile) -> Result<Vec<u8>, FatbinError> {
             }
         }
     }
+}
+
+/// Some software patches compressed fatbin payloads that live in a mapped
+/// module image before ZLUDA ever sees them (the CUDA runtime marks chunks it
+/// already decompressed), which silently corrupts the LZ4 stream. The file on
+/// disk still contains the original bytes, so locate the payload's file offset
+/// through the PE section table and read it from disk instead.
+#[cfg(windows)]
+unsafe fn reload_compressed_payload_from_image(file: FatbinFile) -> Option<Vec<u8>> {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    struct MemoryBasicInformation {
+        base_address: *mut c_void,
+        allocation_base: *mut c_void,
+        allocation_protect: u32,
+        partition_id: u16,
+        _padding: u16,
+        region_size: usize,
+        state: u32,
+        protect: u32,
+        region_type: u32,
+        _padding2: u32,
+    }
+
+    extern "system" {
+        fn VirtualQuery(
+            address: *const c_void,
+            buffer: *mut MemoryBasicInformation,
+            length: usize,
+        ) -> usize;
+        fn GetModuleFileNameW(module: *mut c_void, filename: *mut u16, size: u32) -> u32;
+        fn CreateFileW(
+            name: *const u16,
+            desired_access: u32,
+            share_mode: u32,
+            security: *mut c_void,
+            creation_disposition: u32,
+            flags: u32,
+            template: *mut c_void,
+        ) -> *mut c_void;
+        fn SetFilePointerEx(
+            file: *mut c_void,
+            distance: i64,
+            new_position: *mut i64,
+            method: u32,
+        ) -> i32;
+        fn ReadFile(
+            file: *mut c_void,
+            buffer: *mut c_void,
+            size: u32,
+            read: *mut u32,
+            overlapped: *mut c_void,
+        ) -> i32;
+        fn CloseHandle(object: *mut c_void) -> i32;
+    }
+
+    const MEM_IMAGE: u32 = 0x0100_0000;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const FILE_SHARE_ALL: u32 = 0x7;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
+    const FILE_BEGIN: u32 = 0;
+    const INVALID_HANDLE_VALUE: *mut c_void = -1isize as *mut c_void;
+
+    let payload = file.get_compressed_payload();
+    let payload_ptr = payload.as_ptr().cast::<c_void>();
+
+    let mut info = std::mem::zeroed::<MemoryBasicInformation>();
+    if VirtualQuery(
+        payload_ptr,
+        &mut info,
+        std::mem::size_of::<MemoryBasicInformation>(),
+    ) == 0
+        || info.region_type != MEM_IMAGE
+        || info.allocation_base.is_null()
+    {
+        return None;
+    }
+    let mut path = [0u16; 32768];
+    let path_len = GetModuleFileNameW(info.allocation_base, path.as_mut_ptr(), path.len() as u32);
+    if path_len == 0 || path_len as usize >= path.len() {
+        return None;
+    }
+    path[path_len as usize] = 0;
+    let rva = (payload_ptr as usize).checked_sub(info.allocation_base as usize)? as u64;
+
+    let file_handle = CreateFileW(
+        path.as_ptr(),
+        GENERIC_READ,
+        FILE_SHARE_ALL,
+        std::ptr::null_mut(),
+        OPEN_EXISTING,
+        FILE_ATTRIBUTE_NORMAL,
+        std::ptr::null_mut(),
+    );
+    if file_handle == INVALID_HANDLE_VALUE {
+        return None;
+    }
+
+    let mut header = vec![0u8; 4096];
+    let mut read = 0u32;
+    let read_ok = SetFilePointerEx(file_handle, 0, std::ptr::null_mut(), FILE_BEGIN) != 0
+        && ReadFile(
+            file_handle,
+            header.as_mut_ptr().cast(),
+            header.len() as u32,
+            &mut read,
+            std::ptr::null_mut(),
+        ) != 0
+        && read as usize >= 64;
+    if !read_ok {
+        CloseHandle(file_handle);
+        return None;
+    }
+    let read_u16 = |offset: usize| {
+        u16::from_le_bytes([header[offset], header[offset + 1]]) as usize
+    };
+    let read_u32 = |offset: usize| {
+        u32::from_le_bytes([
+            header[offset],
+            header[offset + 1],
+            header[offset + 2],
+            header[offset + 3],
+        ]) as u64
+    };
+    let e_lfanew = read_u32(0x3c) as usize;
+    if e_lfanew + 24 > header.len() {
+        CloseHandle(file_handle);
+        return None;
+    }
+    let number_of_sections = read_u16(e_lfanew + 6);
+    let size_of_optional_header = read_u16(e_lfanew + 20);
+    let section_table = e_lfanew + 24 + size_of_optional_header;
+    let mut file_offset = None;
+    for index in 0..number_of_sections {
+        let entry = section_table + index * 40;
+        if entry + 40 > header.len() {
+            break;
+        }
+        let virtual_size = read_u32(entry + 8);
+        let virtual_address = read_u32(entry + 12);
+        let size_of_raw_data = read_u32(entry + 16);
+        let pointer_to_raw_data = read_u32(entry + 20);
+        let section_size = std::cmp::max(virtual_size, size_of_raw_data);
+        if rva >= virtual_address && rva < virtual_address + section_size {
+            file_offset = Some(pointer_to_raw_data + (rva - virtual_address));
+            break;
+        }
+    }
+    let Some(file_offset) = file_offset else {
+        CloseHandle(file_handle);
+        return None;
+    };
+    let mut disk_payload = vec![0u8; payload.len()];
+    let mut read = 0u32;
+    let read_ok = SetFilePointerEx(
+        file_handle,
+        file_offset as i64,
+        std::ptr::null_mut(),
+        FILE_BEGIN,
+    ) != 0
+        && ReadFile(
+            file_handle,
+            disk_payload.as_mut_ptr().cast(),
+            disk_payload.len() as u32,
+            &mut read,
+            std::ptr::null_mut(),
+        ) != 0
+        && read as usize == disk_payload.len();
+    CloseHandle(file_handle);
+    read_ok.then_some(disk_payload)
 }
 
 pub unsafe fn decompress_zstd(file: FatbinFile) -> Result<Vec<u8>, FatbinError> {
