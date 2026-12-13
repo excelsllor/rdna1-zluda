@@ -29,10 +29,16 @@ function ForeignGpuProcs([string[]]$mine = @()) {
 
 function Lock-State { if (-not (Test-Path $script:LOCK)) { return 'FREE' }; return ((Get-Content $script:LOCK -TotalCount 1) -replace '\s+$', '') }
 function Lock-IsStale($line) {
-    $p = $line -split '\s+'
+    # 2026-12-13: LOCK-RULES.md's long-block line is "<owner> long <HH:mm:ss> <ttl>", so the time
+    # field is not always $p[1].  Without this, every long block read as stale and any agent using
+    # this function would clobber a live lease -- exactly the failure LOCK-RULES.md exists to stop.
+    $p = @($line -split '\s+' | Where-Object { $_ -ne '' })
     if ($p.Count -lt 3) { return $true }
-    try { $t = [datetime]::ParseExact($p[1], 'HH:mm:ss', $null) } catch { return $true }
-    $ttl = 0; if (-not [int]::TryParse($p[2], [ref]$ttl)) { $ttl = 12 }
+    $i = 1
+    if ($p.Count -ge 4 -and $p[1] -eq 'long') { $i = 2 }
+    try { $t = [datetime]::ParseExact($p[$i], 'HH:mm:ss', $null) } catch { return $true }
+    if ($p.Count -le ($i + 1)) { return $true }
+    $ttl = 0; if (-not [int]::TryParse($p[$i + 1], [ref]$ttl)) { $ttl = 12 }
     $age = ((Get-Date) - $t).TotalMinutes
     if ($age -lt -1) { $age += 1440 }
     return ($age -gt $ttl)
@@ -59,7 +65,7 @@ function Wait-CpuGate([int]$MaxPct = 20, [int]$MinConsecutive = 4, [int]$WaitMin
     return [pscustomobject]@{ ok = $false; pct = $null; hist = $hist }
 }
 
-function Acquire-Lock([int]$LeaseMinutes = 12, [int]$WaitMinutes = 40, [int]$PollSeconds = 20, [string]$Owner = '', [switch]$SkipRecheck) {
+function Acquire-Lock([int]$LeaseMinutes = 12, [int]$WaitMinutes = 40, [int]$PollSeconds = 20, [string]$Owner = '', [switch]$SkipRecheck, [switch]$LongLine) {
     # owner name defaults to the shared one so existing callers keep their behaviour; callers
     # that want attribution pass -Owner. Creation is atomic (CreateNew), so a lock that appears
     # between the check and the write is never clobbered -- LOCK-RULES.md rule 2.
@@ -67,7 +73,7 @@ function Acquire-Lock([int]$LeaseMinutes = 12, [int]$WaitMinutes = 40, [int]$Pol
     $mine = ''; $note = ''
     $deadline = (Get-Date).AddMinutes($WaitMinutes)
     while ((Get-Date) -lt $deadline) {
-        $mine = "$Owner $((Get-Date).ToString('HH:mm:ss')) $LeaseMinutes"
+        $mine = if ($LongLine) { "$Owner long $((Get-Date).ToString('HH:mm:ss')) $LeaseMinutes" } else { "$Owner $((Get-Date).ToString('HH:mm:ss')) $LeaseMinutes" }
         $created = $false
         try {
             $fs = [System.IO.File]::Open($script:LOCK, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)

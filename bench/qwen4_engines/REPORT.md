@@ -1441,3 +1441,236 @@ off` line did either.
 `.sampler.csv`. Conversions of the three vendors' claims to this card's numbers are in
 `research\KV_CACHE_OPTIONS.md` and were not re-derived here.
 
+---
+
+## 14. 2026-12-13 12:52 → 15:37: does MTP still pay at 128k? — **yes, +15 %, at depth 2, and the 42.02 baseline does not come back**
+
+Owner of this section: `qwen4-mtp-128k`. Thirteen engine runs, **every one with a captured exit code**
+(12/12 measured runs `rc=0`), 10 long blocks (30-min lease, one 110k-token prefill each, all released
+inside the lease, none renewed in place) and 3 normal blocks. The card was otherwise idle and no other
+agent held the lock at any point.
+
+**The one-line answer.** At 128k with `--basinkv`, MTP-2 gives **39.0 tok/s against a 34.2 plain
+baseline in the same state (+15 %)**, with **60/60 drafts accepted (100 %)**. It is **not** the +33 %
+of 4k/32k and it is **not** 56 tok/s: the sparse-KV verify pass costs 1.62× a plain forward, so two
+tokens per forward cannot buy more than ~1.16. Depth 2 is the depth to use — depth 3 matches it on its
+best run (40.14) but its acceptance fell 72/72 → 60/60 between two identical runs and its mean is 34.5;
+depth 4 is a net loss (32.27). At 256 new tokens the win **holds and acceptance stays at 100 %**
+(124/124), unlike 32k where it fell to 81 %.
+
+### 14.1 The baseline did not reproduce — and the cause is the card, not the harness
+
+§13 measured `--basinkv --no-draft --lookup 0` at ctx 131072 over the same 110,000-token prompt at
+**42.02 tok/s**. Today the same command, same shards, same prompt, same profile source, gave **34.17**
+and **25.08** in two consecutive blocks. Per the standing rule the sweep stopped at that point and the
+difference was chased before anything else ran.
+
+The engine's own load lines name the cause. Same binary, same flags, one variable moved:
+
+| line from the engine | §13 `d128basin` | today `b128` / `b128b` |
+|---|---|---|
+| `other programs hold N MiB of card 0` | **627** | **1594** |
+| `post-cache VRAM audit: +48 MiB … -> effective reserve` | 304 MiB | **560 MiB** |
+| `N of M routed experts in VRAM` | **2301** / 10240 (2.8 GiB) | **1334** / 10240 (1.6 GiB) |
+| `experts from VRAM` (report line) | 90.7 % | 85.8 % |
+| decode | 42.02 | 34.17 / 25.08 |
+
+The arithmetic closes: **+967 MiB held by other programs + 256 MiB of extra reserve = 1,223 MiB ≈
+967 expert slots × 1.25 MiB**, and 2301 − 1334 = 967 slots. The expert cache is exactly what the card
+lost. What holds it (per-process `\GPU Process Memory` counters, at 13:00): **`qemu-system-x86_64` 994
+MiB** (an Android emulator, also burning **1.33 cores** continuously), **`wallpaper64` 426 MiB**,
+`dwm` 319, `DSH NEXT` 238, `chrome` 101. That is a different desktop than §13's (which printed 627,
+766 and 626 MiB in its 128k-`--basinkv`, 128k-dense and 256k blocks); the emulator's own start time is
+**today 12:18**, i.e. 34 minutes before this session's first run, and `wallpaper64`'s is 12:03.
+Background CPU confirms it: **mean 19.0–21.3 %** of 16 logical CPUs over every block today, against
+5–8 % in §12/§13's clean windows.
+
+**This does not explain everything, and the second half matters more.** `b128` and `b128b` are the
+*same command* and the engine's accounting for both is identical — 1334 slots, 85.8 % hit, 1209
+swaps, pp 133.8/134.6 — yet decode is **34.17 vs 25.08**, a 36 % gap, the only visible difference
+being load time (7.8 s vs 14.9 s, i.e. page-cache state). At 128k **~14 % of expert rows are served
+from a host mirror that is over its RAM budget** (`9,130 MiB of RAM for the 10.8 GiB of experts outside
+VRAM`), and one cold row is a 16.7 MB SSD read (~36 ms at this box's ~460 MB/s) — more than a whole
+token at 34 tok/s. So decode at 128k is a page-cache lottery that flips the number by ~1.35×, and the
+historical 42.02 is one draw of that lottery, not a plateau. Stated plainly: **the honest 128k plain
+baseline today is 25–34 tok/s, with a third of spread**, and 42.02 is not reproducible in this state.
+
+**Consequence for reading this section: every absolute number below is comparable only within this
+session** (held VRAM 1510–1614 MiB throughout). The MTP ratios are same-session and are what the
+verdict rests on. The one thing that *did* reproduce is the 32k floor: `--basinkv` at 32768 with the
+32k prompt gave **33.65** against §13's 32.78 (+2.7 %), so the engine and the build are behaving —
+it is the 110k-context regime that moved.
+
+### 14.2 A same-window control at 32k: under `--basinkv` the MTP factor is 1.16, not 1.33
+
+Two runs, one after the other, same window, ctx 131072, 32,768-token prompt, `--basinkv`:
+
+| run | tg tok/s | accepted | experts from VRAM | slots | exit |
+|---|---:|---|---:|---|---:|
+| `b32` `--no-draft --lookup 0` | **33.65** | — | 70.2 % | 1318/10240 | 0 |
+| `m32` `--mtp-window 2 --lookup 0` | **39.11** | **57/59 (96.6 %)** | 72.4 % | 1264/10496 | 0 |
+
+**+16.2 %.** §12's +33 % at 32k was measured **without `--basinkv`** (38.65 → 51.46, dense KV); this
+pair reproduces §13's `--basinkv` 32k baseline and shows the shallow-KV mode is what costs the draft
+its rate. So the 128k result below is not an anomaly of a broken card — it is the same factor measured
+at the same time at a cheap context.
+
+### 14.3 Depth × length at 128k — every run, both runs per cell
+
+All runs: ctx 131072, `--tokens @prompt_110k_ids.txt` (110,000 ids), `--basinkv`, `--lookup 0`,
+temperature 0, fresh copy of `profiles\qwen4exp-40x256.prof`, one process per run.
+
+| depth | new tokens | run 1 | run 2 | mean | spread | acceptance (r1 / r2) | slots / hit | exit codes |
+|---|---:|---:|---:|---:|---:|---|---|---:|
+| `--no-draft` | 128 | 34.17 | 25.08 | **29.6** | **30.7 %** | — | 1334 / 85.8 % | 0, 0 |
+| **`--mtp-window 2`** | 128 | **39.59** | **38.36** | **39.0** | **3.2 %** | 60/60, 60/60 (100 %) | 1253–1264 / 77–78 % | 0, 0 |
+| `--mtp-window 3` | 128 | 40.14 | 28.95 | 34.5 | 32.4 % | 72/72, 60/60 (100 %) | 1264 / 76–78 % | 0, 0 |
+| `--mtp-window 4` | 128 | 32.27 | — | — | — | 73/74 (98.6 %) | 1264 / 76.9 % | 0 |
+| `--mtp-window 2` | **256** | **45.99** | — | — | — | **124/124 (100 %)** | 1320 / 82.6 % | 0 |
+
+Ratios against a plain baseline **in the same state**, which is the only comparison this box supports
+at 128k: `39.59/34.17 = 1.159`, `38.36/34.17 = 1.123`, and in the slow regime
+`28.95/25.08 = 1.154`. For reference the same-state 32k pair is `1.162`. **Call it 1.12–1.16: +15 %.**
+Against the mean baseline (29.6) the ratio looks like 1.32, but that mean mixes the two page-cache
+regimes and is not the quantity to quote.
+
+**Depth.** MTP-2 and MTP-3 are tied inside the noise on their best runs (39.59/38.36 vs 40.14), but
+depth 3's *own* acceptance moved from 72/72 to 60/60 between two identical commands, and when the
+drafter attempts only 60 drafts on a depth-3 block the wider verify is pure cost: its second run is
+28.95 even though the fleet's slow regime is only 1.36×. Depth 2 is the one that stayed inside
+38.4–39.6 in both runs; depth 4 is worse than plain decode in the same window (32.27 vs 34.17).
+
+**Why the win is 15 % and not 33 %** — the per-forward arithmetic, which also explains depth 3 and 4
+falling away. `tg` and the accepted count give the number of forwards (`128 − accepted`) and therefore
+the cost of one verify forward against one plain forward:
+
+| config | ms per forward | verify / plain | tokens per forward | gain |
+|---|---:|---:|---:|---:|
+| plain (b128, fast regime) | 29.3 | 1.00 | 1.000 | 1.00 |
+| MTP-2 @128k | 47.5 / 49.1 | **1.62** | 1.882 | **1.16** |
+| MTP-3 @128k | 56.9 | 1.94 | 2.286 | 1.18 |
+| MTP-4 @128k | 72.1 | 2.46 | 2.327 | 0.95 |
+| MTP-2 @32k (this session) | 46.1 | 1.55 | 1.803 | 1.16 |
+| MTP-2 @32k dense (§12, for contrast) | — | 1.46 | 1.94 | 1.33 |
+
+Each extra token position in the verify block costs ~0.45–0.5 of a plain forward, because every
+position does its own sparse-KV gather out of the 2,048-token hot slab and its own expert fetch — the
+expert work amortises, the gather does not. Deeper drafts add positions faster than they add accepted
+tokens, which is why depth 4's 2.33 tokens/forward at 2.46× cost lands *below* plain decode.
+**Acceptance is not the limiting factor at 128k** (it is 100 % everywhere); the verify block's cost is.
+
+**Length 256.** At 128k acceptance does **not** decay: 124/124 (100 %) at 256 tokens against 60/60 at
+128. The 45.99 tok/s is the fastest number measured in this section, but it must be read with its
+confound stated: that run also had the **best expert split of the session** (82.6 % hit, 1320 slots,
+1,510 MiB held) and its forwards cost 42.2 ms against 47.5–49.1 in the 128-token MTP runs. Part of the
++18 % over the 128-token MTP mean is therefore the split, not the length — the acceptance part of the
+question is answered cleanly, the throughput part is not.
+
+### 14.4 Output identity at 128k — **not proven**, and the fork at token 10 does not follow the draft flag
+
+Two runs with `STRATA_FREEZE_EXPERTS=1` (the engine confirms the freeze: `0 experts swapped into
+VRAM`), same prompt, same seed, temperature 0:
+
+| run | tg | accepted | experts from VRAM | slots | first difference |
+|---|---:|---|---:|---|---|
+| `fz_b128` `--no-draft --lookup 0` | 24.92 | — | 14.1 % | 1438/10240 | — |
+| `fz_m2` `--mtp-window 2 --lookup 0` | 32.09 | 60/60 | 12.7 % | 1351/10496 | **index 9 (token 10): 295 vs 2715** |
+
+So under the freeze the drafted answer **forks from the plain one at token 10** — it does not stay
+byte-identical the way the seven 4k runs of §12.4 did. **But the fork does not track the drafting flag**,
+which is the part that has to be written down before anyone reads this as "MTP changes the answer":
+
+| run | config | group (token 10) |
+|---|---|---|
+| `b128`, `b128b` | unfrozen, `--no-draft` | A (`2715,16451…`) |
+| `m2a` | unfrozen, MTP-2 | **A** |
+| `fz_m2` | **frozen, MTP-2** | **A** |
+| `m2b`, `m3a`, `m3b`, `m4a`, `m2_256` | unfrozen, MTP-2/3/4 | B (`295,564…`) |
+| `fz_b128` | **frozen, `--no-draft`** | **B** |
+
+Drafting runs sit in **both** groups, and the frozen *baseline* lands in B while the frozen *drafting*
+run lands in A. The groups split by expert cache (A: 1253/1334/1334/1351 slots; B: 1264/1264/1264/1264/
+1320/1438), not by `--mtp-window`. The freeze stops swapping but does not equalise the slot count —
+the draft head adds a 256-expert layer and 32 MiB of reserve, so the two frozen arms still got 1438 vs
+1351 slots and 14.1 % vs 12.7 % hit rates. **The honest verdict is therefore: identity at 128k is not
+demonstrated** (the 4k result does not transfer), **and it is not refuted either** — what the 2×2 shows
+is that at 110k the answer is decided by which experts are resident, on both code paths. The
+experiment that would settle it is a slot-count-matched frozen pair (e.g. `--basinkv-resident` +
+`--vram-reserve-mib` pinned identically, or two repeats per arm to show the frozen baseline is itself
+reproducible); it was not run.
+
+### 14.5 Verdict
+
+* **Is MTP worth enabling at 128k? Yes, but it is a 15 % win, not a third.** `--mtp-window 2 --lookup 0
+  --basinkv` gives **39.0 tok/s** against **34.2** for the same-state plain baseline (34.17 best run,
+  25.08 worst, 29.6 mean), acceptance 100 %, run-to-run spread 3.2 %. The machine-state noise is ±30 %,
+  so the ratio — measured four ways (1.123, 1.154, 1.159, 1.162) — is the only stable quantity here.
+* **Depth 2.** Depth 3 ties on one run (40.14) but its acceptance varied 72/72 → 60/60 between
+  identical commands and its mean is 34.5; depth 4 is below plain decode (32.27 vs 34.17). Do not carry
+  a deeper block into long context, exactly as §12 said for 32k.
+* **What to quote for long-context work: 39 tok/s at 128k with MTP-2, 34 tok/s plain, and the range
+  38–46 depending on the expert cache** (the 256-token run hit 45.99 on the session's best split).
+  **56 tok/s is not supported by anything measured.** If the card is restored to §13's state (627 MiB
+  held, 2,301 expert slots, plain 42.02), the same 1.15 factor projects **≈ 48 tok/s**, not 56 — and
+  even that is a projection, because the factor itself was measured only at 77–86 % VRAM hit rates.
+* **Acceptance is not what limits 128k.** It is 100 % at both lengths; the limit is the verify block's
+  per-position cost (1.62× a plain forward at 128k against 1.46× at 4k dense). Any future work on the
+  128k decode should attack the sparse-KV gather in the verify pass, not the drafter's accuracy.
+* **Long-context numbers from this session are only comparable within it.** `other programs hold` 1594
+  MiB (vs 627 in §13) — the Android emulator alone is 994 MiB of VRAM and 1.33 cores on a card whose
+  expert cache is what every decode number here is made of.
+
+### 14.6 Method record: long blocks, exit codes, files
+
+**Exit codes, now actually captured.** `run-mtp128k.ps1` reads `$p.Handle` immediately after
+`Start-Process`, then `$p.WaitForExit(); $p.ExitCode`. Every run in this section carries its code in
+`logs\<tag>.result.json` (`rc`): **12 of 12 measured runs `rc=0`**, plus the harness smoke run
+(`k4smoke`, `rc=0`). The reason §13's column was empty is a Windows PowerShell 5.1 quirk, tested
+directly: with `-RedirectStandard*`, `Start-Process -PassThru` returns a `Process` whose `ExitCode` is
+`$null` after the process reaps **unless the native handle was touched while it was alive** — `cmd /c
+exit 7` gives `$null` without the handle touch and `7` with it. §13 cannot be retrofitted; those runs
+have no exit evidence and this section does not claim any for them.
+
+**Blocks.** 10 long blocks, `qwen4-mtp-128k long <HH:mm:ss> 30`, one 110k prefill each, acquired
+atomically, released the moment the run ended, **never renewed in place**: `12:58:24` (14.0 min),
+`13:14:52` (13.9), `13:29:42` (14.1), `13:45:32` (14.1), `14:08:47` (14.0), `14:23:38` (14.1),
+`14:38:52` (14.2), `14:54:33` (14.1), `15:09:35` (13.4), `15:24:09` (13.4) — longest 14.2 of 30 min,
+no overrun. 3 normal 12-minute blocks: `k4smoke 12:56:11` (1.7 min, the harness smoke test: 4k, 32 new
+tokens on a cold page cache, `tg 15.76` — **not a data row**), `p32kc_b 14:00:17` (3.6) and
+`p32kc_m 14:04:35` (3.0). No block was taken while another was live; `Get-Process strata-poly` was zero
+between blocks.
+
+**Per-block environment.** VRAM dedicated peak 6,825–6,958 MiB; WDDM shared peak 3,365 (32k) /
+4,395–4,946 (128k) MiB; background CPU max 22.0–37.7 %, mean 19.0–21.3 % over every 128k block (the
+emulator). Wall 801–851 s per 128k run, of which `PLE table … collect waited` **270–306 s** was SSD
+wait (32k: 86–106 s) — the prefill tax of §13, unchanged.
+
+**One protocol fix.** `lib.ps1`'s `Lock-IsStale` parsed `$p[1]` as the timestamp, so the new long line
+`<owner> long <HH:mm:ss> 30` read as *stale* to any agent using that helper — i.e. the long-block rule
+as written would have been clobbered by the first agent that checked it. It now skips the optional
+`long` token (and `Acquire-Lock -LongLine` writes the format); both are additive and default-off.
+
+**Verbatim report lines** (one per run, copied from `logs\<tag>\<tag>.<run>.stderr.log`):
+
+```
+b128:     prompt 110000 tokens 133.8 tok/s, generated 128 tokens 34.17 tok/s (length); experts from VRAM 85.8%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 1209 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 0 of 0 guessed tokens right
+b128b:    prompt 110000 tokens 134.6 tok/s, generated 128 tokens 25.08 tok/s (length); experts from VRAM 85.8%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 1209 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 0 of 0 guessed tokens right
+m2a:      prompt 110000 tokens 135.2 tok/s, generated 128 tokens 39.59 tok/s (length); experts from VRAM 77.2%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 1007 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 60 of 60 guessed tokens right
+m2b:      prompt 110000 tokens 135.4 tok/s, generated 128 tokens 38.36 tok/s (length); experts from VRAM 78.4%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 1017 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 60 of 60 guessed tokens right
+m3a:      prompt 110000 tokens 134.2 tok/s, generated 128 tokens 40.14 tok/s (length); experts from VRAM 76.2%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 964 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 72 of 72 guessed tokens right
+m3b:      prompt 110000 tokens 133.9 tok/s, generated 128 tokens 28.95 tok/s (length); experts from VRAM 77.5%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 1011 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 60 of 60 guessed tokens right
+m4a:      prompt 110000 tokens 134.0 tok/s, generated 128 tokens 32.27 tok/s (length); experts from VRAM 76.9%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 988 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 73 of 74 guessed tokens right
+m2_256:   prompt 110000 tokens 135.3 tok/s, generated 256 tokens 45.99 tok/s (length); experts from VRAM 82.6%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 1236 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 124 of 124 guessed tokens right
+fz_b128:  prompt 110000 tokens 139.4 tok/s, generated 128 tokens 24.92 tok/s (length); experts from VRAM 14.1%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 0 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 0 of 0 guessed tokens right
+fz_m2:    prompt 110000 tokens 139.5 tok/s, generated 128 tokens 32.09 tok/s (length); experts from VRAM 12.7%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 0 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 60 of 60 guessed tokens right
+b32:      prompt 32768 tokens 173.8 tok/s, generated 128 tokens 33.65 tok/s (length); experts from VRAM 70.2%, CPU experts 0.0 ms/token, router wait 0.1 ms/token, 1322 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 0 of 0 guessed tokens right
+m32:      prompt 32768 tokens 192.0 tok/s, generated 128 tokens 39.11 tok/s (length); experts from VRAM 72.4%, CPU experts 0.0 ms/token, router wait 0.0 ms/token, 1151 experts swapped into VRAM, 0 experts uploaded ahead for 0 uses, 0 left out, 57 of 59 guessed tokens right
+```
+
+**Files:** `run-mtp128k.ps1` (this section's harness: one run per block, long-or-normal lease, exit-code
+capture, fresh profile copy, per-run env map), `summarize-mtp128k.ps1` (builds
+`logs\mtp128k-summary.csv` from the `.result.json` + stderr logs), `logs\b128*`, `b128b`, `m2a`, `m2b`,
+`m3a`, `m3b`, `m4a`, `m2_256`, `fz_b128`, `fz_m2`, `p32kc_b`, `p32kc_m`, `k4smoke` — each with the
+verbatim `.stderr.log`/`.stdout.log`, the generated `.ids`, the written-back `.prof`, the `.result.json`
+(with `rc`) and the 3-second `.sampler.csv`. `EXPERIMENTS_RDNA1.md`, `vault\*` and git were not touched.
+
