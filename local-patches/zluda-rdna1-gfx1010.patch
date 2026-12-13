@@ -2269,10 +2269,10 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..48b767ce5fdca456cb306d905220f880cda5b23e
+index 0000000000000000000000000000000000000000..8708943abdd920f8bbe3709e1b3d9277a67660f5
 --- /dev/null
 +++ b/ROADMAP.md
-@@ -0,0 +1,828 @@
+@@ -0,0 +1,838 @@
 +# Roadmap — ZLUDA on gfx1010 (Radeon RX 5700 XT)
 +
 +Status: ZLUDA v7-preview.21 builds and runs on gfx1010 with a unified ROCm 10.1
@@ -3101,6 +3101,16 @@ index 0000000000000000000000000000000000000000..48b767ce5fdca456cb306d905220f880
 +- **pyiqa on ZLUDA.** `tools/patch_pyiqa_sdpa.py` forces the math SDPA backend
 +  for pyiqa metrics (PyTorch's CUTLASS fmha kernels are sm80+ only); all seven
 +  metrics (musiq, nima, clipiqa, topiq_nr, maniqa, hyperiqa, brisque) pass.
++- **Compressed fatbin payloads patched in memory.** `dark_api` now detects LZ4-decoded
++  PTX that is no longer valid UTF-8 (the runtime patches two bytes of the mapped
++  `torch_cuda.dll` image) and re-reads the pristine payload from the PE file on disk
++  before decompressing. Fixes `torch.relu`/`clamp` modules failing with
++  `named symbol not found` after a clean rebuild. See `docs/COMPAT_MATRIX.md`.
++- **Graph replay vs VRAM.** Captured graphs keep their allocator pool; with the pool
++  nearly filling the card, both eager and replay steps run ~3x slower. Call
++  `torch.cuda.empty_cache()` before capture (DSA model: replay 1230 -> 377 ms, eager
++  post-capture 1142 -> 459 ms). The "replayed kernels serialize on a stream" hypothesis
++  was refuted. See `docs/CUDA_GRAPHS_ZLUDA.md`.
 \ No newline at end of file
 diff --git a/bench/apply_rematrix_to_engine_comparison.py b/bench/apply_rematrix_to_engine_comparison.py
 new file mode 100644
@@ -33994,6 +34004,252 @@ index 9a775dfba9ee5684edc022489e08cb6e81ee18c7..b9b69800b355cce1e28ac1a8cef28b35
      #[must_use]
      fn cusparseXcsr2coo(
          handle: cuda_types::cusparse::cusparseHandle_t,
+diff --git a/dark_api/src/fatbin.rs b/dark_api/src/fatbin.rs
+index 3b2324435cfc4128bc1a84811e22dcfdb4331c45..0dfdcd8e5875aa3e7ae458cc69732f89cffdc801 100644
+--- a/dark_api/src/fatbin.rs
++++ b/dark_api/src/fatbin.rs
+@@ -223,6 +223,35 @@ impl<'a> FatbinFile<'a> {
+         } else {
+             Cow::Borrowed(unsafe { self.get_non_compressed_payload() })
+         };
++        // A compressed payload that lives in a mapped module image can be
++        // patched in place before it reaches the driver, which corrupts the
++        // compressed stream: the decompressed text then stops being valid
++        // UTF-8. Fall back to the pristine bytes from the file on disk.
++        #[cfg(windows)]
++        if self
++            .header
++            .flags
++            .contains(FatbinFileHeaderFlags::CompressedLz4)
++        {
++            if let Cow::Owned(ref bytes) = payload {
++                if std::str::from_utf8(bytes).is_err() {
++                    if let Some(disk_payload) =
++                        unsafe { reload_compressed_payload_from_image(self) }
++                    {
++                        if let Ok(decoded) = unsafe {
++                            decompress_lz4_bytes(
++                                &disk_payload,
++                                self.header.uncompressed_payload as usize,
++                            )
++                        } {
++                            if std::str::from_utf8(&decoded).is_ok() {
++                                payload = Cow::Owned(decoded);
++                            }
++                        }
++                    }
++                }
++            }
++        }
+         // Remove trailing zeros
+         if strip_trailing_zero && self.header.kind == FatbinFileHeader::HEADER_KIND_PTX {
+             match payload {
+@@ -283,13 +312,23 @@ impl<'a> FatbinFileIterator<'a> {
+ const MAX_MODULE_DECOMPRESSION_BOUND: usize = 64 * 1024 * 1024;
+ 
+ pub unsafe fn decompress_lz4(file: FatbinFile) -> Result<Vec<u8>, FatbinError> {
+-    let decompressed_size = usize::max(1024, file.header.uncompressed_payload as usize);
++    decompress_lz4_bytes(
++        file.get_compressed_payload(),
++        file.header.uncompressed_payload as usize,
++    )
++}
++
++pub unsafe fn decompress_lz4_bytes(
++    payload: &[u8],
++    uncompressed_payload: usize,
++) -> Result<Vec<u8>, FatbinError> {
++    let decompressed_size = usize::max(1024, uncompressed_payload);
+     let mut decompressed_vec = vec![0u8; decompressed_size];
+     loop {
+         match lz4_sys::LZ4_decompress_safe(
+-            file.get_compressed_payload().as_ptr() as *const _,
++            payload.as_ptr() as *const _,
+             decompressed_vec.as_mut_ptr() as *mut _,
+-            file.header.compressed_size as _,
++            payload.len() as _,
+             decompressed_vec.len() as _,
+         ) {
+             error if error < 0 => {
+@@ -307,6 +346,178 @@ pub unsafe fn decompress_lz4(file: FatbinFile) -> Result<Vec<u8>, FatbinError> {
+     }
+ }
+ 
++/// Some software patches compressed fatbin payloads that live in a mapped
++/// module image before ZLUDA ever sees them (the CUDA runtime marks chunks it
++/// already decompressed), which silently corrupts the LZ4 stream. The file on
++/// disk still contains the original bytes, so locate the payload's file offset
++/// through the PE section table and read it from disk instead.
++#[cfg(windows)]
++unsafe fn reload_compressed_payload_from_image(file: FatbinFile) -> Option<Vec<u8>> {
++    use std::ffi::c_void;
++
++    #[repr(C)]
++    struct MemoryBasicInformation {
++        base_address: *mut c_void,
++        allocation_base: *mut c_void,
++        allocation_protect: u32,
++        partition_id: u16,
++        _padding: u16,
++        region_size: usize,
++        state: u32,
++        protect: u32,
++        region_type: u32,
++        _padding2: u32,
++    }
++
++    extern "system" {
++        fn VirtualQuery(
++            address: *const c_void,
++            buffer: *mut MemoryBasicInformation,
++            length: usize,
++        ) -> usize;
++        fn GetModuleFileNameW(module: *mut c_void, filename: *mut u16, size: u32) -> u32;
++        fn CreateFileW(
++            name: *const u16,
++            desired_access: u32,
++            share_mode: u32,
++            security: *mut c_void,
++            creation_disposition: u32,
++            flags: u32,
++            template: *mut c_void,
++        ) -> *mut c_void;
++        fn SetFilePointerEx(
++            file: *mut c_void,
++            distance: i64,
++            new_position: *mut i64,
++            method: u32,
++        ) -> i32;
++        fn ReadFile(
++            file: *mut c_void,
++            buffer: *mut c_void,
++            size: u32,
++            read: *mut u32,
++            overlapped: *mut c_void,
++        ) -> i32;
++        fn CloseHandle(object: *mut c_void) -> i32;
++    }
++
++    const MEM_IMAGE: u32 = 0x0100_0000;
++    const GENERIC_READ: u32 = 0x8000_0000;
++    const FILE_SHARE_ALL: u32 = 0x7;
++    const OPEN_EXISTING: u32 = 3;
++    const FILE_ATTRIBUTE_NORMAL: u32 = 0x80;
++    const FILE_BEGIN: u32 = 0;
++    const INVALID_HANDLE_VALUE: *mut c_void = -1isize as *mut c_void;
++
++    let payload = file.get_compressed_payload();
++    let payload_ptr = payload.as_ptr().cast::<c_void>();
++
++    let mut info = std::mem::zeroed::<MemoryBasicInformation>();
++    if VirtualQuery(
++        payload_ptr,
++        &mut info,
++        std::mem::size_of::<MemoryBasicInformation>(),
++    ) == 0
++        || info.region_type != MEM_IMAGE
++        || info.allocation_base.is_null()
++    {
++        return None;
++    }
++    let mut path = [0u16; 32768];
++    let path_len = GetModuleFileNameW(info.allocation_base, path.as_mut_ptr(), path.len() as u32);
++    if path_len == 0 || path_len as usize >= path.len() {
++        return None;
++    }
++    path[path_len as usize] = 0;
++    let rva = (payload_ptr as usize).checked_sub(info.allocation_base as usize)? as u64;
++
++    let file_handle = CreateFileW(
++        path.as_ptr(),
++        GENERIC_READ,
++        FILE_SHARE_ALL,
++        std::ptr::null_mut(),
++        OPEN_EXISTING,
++        FILE_ATTRIBUTE_NORMAL,
++        std::ptr::null_mut(),
++    );
++    if file_handle == INVALID_HANDLE_VALUE {
++        return None;
++    }
++
++    let mut header = vec![0u8; 4096];
++    let mut read = 0u32;
++    let read_ok = SetFilePointerEx(file_handle, 0, std::ptr::null_mut(), FILE_BEGIN) != 0
++        && ReadFile(
++            file_handle,
++            header.as_mut_ptr().cast(),
++            header.len() as u32,
++            &mut read,
++            std::ptr::null_mut(),
++        ) != 0
++        && read as usize >= 64;
++    if !read_ok {
++        CloseHandle(file_handle);
++        return None;
++    }
++    let read_u16 = |offset: usize| {
++        u16::from_le_bytes([header[offset], header[offset + 1]]) as usize
++    };
++    let read_u32 = |offset: usize| {
++        u32::from_le_bytes([
++            header[offset],
++            header[offset + 1],
++            header[offset + 2],
++            header[offset + 3],
++        ]) as u64
++    };
++    let e_lfanew = read_u32(0x3c) as usize;
++    if e_lfanew + 24 > header.len() {
++        CloseHandle(file_handle);
++        return None;
++    }
++    let number_of_sections = read_u16(e_lfanew + 6);
++    let size_of_optional_header = read_u16(e_lfanew + 20);
++    let section_table = e_lfanew + 24 + size_of_optional_header;
++    let mut file_offset = None;
++    for index in 0..number_of_sections {
++        let entry = section_table + index * 40;
++        if entry + 40 > header.len() {
++            break;
++        }
++        let virtual_size = read_u32(entry + 8);
++        let virtual_address = read_u32(entry + 12);
++        let size_of_raw_data = read_u32(entry + 16);
++        let pointer_to_raw_data = read_u32(entry + 20);
++        let section_size = std::cmp::max(virtual_size, size_of_raw_data);
++        if rva >= virtual_address && rva < virtual_address + section_size {
++            file_offset = Some(pointer_to_raw_data + (rva - virtual_address));
++            break;
++        }
++    }
++    let Some(file_offset) = file_offset else {
++        CloseHandle(file_handle);
++        return None;
++    };
++    let mut disk_payload = vec![0u8; payload.len()];
++    let mut read = 0u32;
++    let read_ok = SetFilePointerEx(
++        file_handle,
++        file_offset as i64,
++        std::ptr::null_mut(),
++        FILE_BEGIN,
++    ) != 0
++        && ReadFile(
++            file_handle,
++            disk_payload.as_mut_ptr().cast(),
++            disk_payload.len() as u32,
++            &mut read,
++            std::ptr::null_mut(),
++        ) != 0
++        && read as usize == disk_payload.len();
++    CloseHandle(file_handle);
++    read_ok.then_some(disk_payload)
++}
++
+ pub unsafe fn decompress_zstd(file: FatbinFile) -> Result<Vec<u8>, FatbinError> {
+     let mut result = Vec::with_capacity(file.header.uncompressed_payload as usize);
+     let payload = file.get_compressed_payload();
 diff --git a/docs/AGENT_AUDIT_REPORT.md b/docs/AGENT_AUDIT_REPORT.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..6095e5692d477ae01e8c69cf7a3f0c0b78acdc03
@@ -34856,10 +35112,10 @@ index 0000000000000000000000000000000000000000..82c3b4d2e1117e04f122c378af7c46ff
 +   артефактах 29.11 + двух лёгких проверках (torch-import/is_pinned, CPU pre-commit).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..ef78be4f213d38adcb756e73ebf88aa03ec64e4f
+index 0000000000000000000000000000000000000000..56d9e2587c5931955e01399af92678f69cdd988b
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,501 @@
+@@ -0,0 +1,523 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -35361,6 +35617,28 @@ index 0000000000000000000000000000000000000000..ef78be4f213d38adcb756e73ebf88aa0
 +  | maniqa | 0.3238 |
 +  | hyperiqa | 0.2670 |
 +  | brisque | 92.3845 |
++## 2026-12-13: compressed fatbin payloads patched in memory (relu/clamp modules)
++
++After a clean rebuild, `torch.relu` (and every kernel from `TensorCompareKernel.cu`,
++e.g. `clamp`) failed with `CUDA error: named symbol not found`, while `zeros`, `add` and
++`mm` worked. Dumps showed the module compiling to `amdhsa.kernels: []`.
++
++Root cause: the fatbin entry for that module is LZ4-compressed and lives inside the
++mapped `torch_cuda.dll` image. Something in the process (the CUDA runtime marks
++compressed chunks it already handled) patches two bytes of that image before ZLUDA sees
++it, so the LZ4 stream decompresses into a corrupted PTX text (72 non-ASCII bytes, no
++`define amdgpu_kernel`). The DLL on disk still holds the original bytes and decodes to
++valid UTF-8; comparing our in-memory payload with the file showed exactly two differing
++bytes (XOR 0x10 each), deterministically on every run.
++
++Fix: `dark_api/src/fatbin.rs` now validates LZ4-decoded PTX as UTF-8 and, when it is not
++valid, locates the same payload in the mapped PE file (VirtualQuery ->
++GetModuleFileNameW -> PE section table -> file offset) and decompresses the pristine
++bytes from disk instead.
++
++Verified: `torch.relu` and the op battery pass, `tmp/dnn_numeric.py` (BN, deterministic
++conv, resnet18) stays at ~1e-6, `bench/graph_lib_entries.py` 8/8 `maxdiff 0.0`, GPU CI
++green.
 \ No newline at end of file
 diff --git a/docs/CROSS_BACKEND_COMPARISON.md b/docs/CROSS_BACKEND_COMPARISON.md
 new file mode 100644
@@ -35498,10 +35776,10 @@ index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a
 \ No newline at end of file
 diff --git a/docs/CUDA_GRAPHS_ZLUDA.md b/docs/CUDA_GRAPHS_ZLUDA.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..569bb2fac83c40d719b212cc9281b31ce26ccd74
+index 0000000000000000000000000000000000000000..1e8229ad7c6fa53357b72ffa93f14f23844a1e80
 --- /dev/null
 +++ b/docs/CUDA_GRAPHS_ZLUDA.md
-@@ -0,0 +1,380 @@
+@@ -0,0 +1,417 @@
 +# CUDA graphs under ZLUDA on gfx1010
 +
 +Status 2026-11-25: **working for PyTorch torch.cuda.CUDAGraph** after adding
@@ -35882,6 +36160,44 @@ index 0000000000000000000000000000000000000000..569bb2fac83c40d719b212cc9281b31c
 +the plan itself is not the bottleneck; the remaining step time is outside the
 +replay (Python/autograd/framework overhead). Do not leave the probe enabled: it
 +serializes host and device.
++
++## 2026-12-13: replay is only fast while there is free VRAM
++
++Diagnosing a user report ("DSA model: eager 377 ms, graph replay 1230 ms") produced a
++clean attribution and one important operational rule.
++
++The same plan (10,623 commands: 9,631 kernels, 650 library calls, 342 copies) measured
++376-379 ms right after a capture, i.e. exactly eager (377-383 ms) and exactly the vendor
++`hipGraphLaunch` (377-383 ms). When the capture-time allocator pool was close to full the
++identical replays took 1230-1312 ms, and eager steps after the capture degraded to
++1142-1173 ms as well, so the graph was not the slow part.
++
++Root cause: `torch.cuda.graph` keeps every transient allocation of the captured steps
++alive in its private pool. For this model the pool reserved ~6 GiB of the 8 GiB card and
++left only ~388 MiB free. Any subsequent work (eager or replay) then allocates inside that
++small window, and `hipMalloc`/`hipFree` churn makes everything roughly 3x slower. Calling
++`torch.cuda.empty_cache()` after the capture cannot help: the pool is owned by the graph.
++
++Mitigation that works: call `torch.cuda.empty_cache()` **before** capture. Measured with
++the same model: free VRAM pre-capture 7465 MiB (reserved 144 MiB), post-capture free
++3160 MiB, eager after the capture 459-473 ms, replay 376-378 ms. Reproduced twice.
++
++Also refuted here: the "each replayed kernel gets its own stream / implicit
++serialization" hypothesis. Instrumentation in `zluda/src/impl/function.rs` and
++`zluda/src/impl/graph.rs` showed eager launches and the replay running on the same
++stream (`stream=0x0`, the legacy default stream; the capture side stream is an internal
++one). A prototype `ZLUDA_GRAPH_REPLAY_STREAM=1` path (dedicated non-blocking stream with
++an event bridge) measured 1.19x end-to-end on GDN-2 versus 1.25x for the default path -
++no win, and it was reverted.
++
++Per-command GPU events (`ZLUDA_GRAPH_STATS=3`) for the 10,623-command plan: kernels
++556 ms, library calls 98 ms, copies 9 ms (events add ~30 us per command and inflate the
++total, so use them for shares, not absolutes).
++
++Practical rule for graph benchmarks: keep the allocator pool small with
++`torch.cuda.empty_cache()` before capture, compare wall-clock (not event) timings, and
++expect a captured pool to reduce free VRAM for everything that runs afterwards.
+\ No newline at end of file
 diff --git a/docs/ENGINE_COMPARISON_REMATRIX.md b/docs/ENGINE_COMPARISON_REMATRIX.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..aa6786a7e4c5d83d96eae7036b392920e4ad7204
