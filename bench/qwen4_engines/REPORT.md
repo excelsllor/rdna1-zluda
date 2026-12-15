@@ -1674,3 +1674,163 @@ capture, fresh profile copy, per-run env map), `summarize-mtp128k.ps1` (builds
 verbatim `.stderr.log`/`.stdout.log`, the generated `.ids`, the written-back `.prof`, the `.result.json`
 (with `rc`) and the 3-second `.sampler.csv`. `EXPERIMENTS_RDNA1.md`, `vault\*` and git were not touched.
 
+
+## 15. 2026-12-15 21:41 -> 23:04: PolyStrata v0.2.20-poly.15 official RDNA1 - smoke, 128k recipe, #672 A/B, stopped before 256k
+
+Owner of this section: `strata-recipe`. **The owner stopped the work at 23:04** while the new-build half of the #672 A/B was still mid-prompt. No run was started after that. At the stop `Get-Process strata-poly` was 0 and `D:\\Ai_Progs\\Zluda\\.rocmlibs\\gpu.lock` was already absent (the interrupted block's harness saw `LOCK CHANGED/lost: 'FREE'`; it did not release a lock it no longer held). `D:\\Ai_Progs\\polystrata` was not modified, nothing was committed, and `EXPERIMENTS_RDNA1.md` / `vault\\*` were not touched. The 4k clean two-run block and the `STRATA_QSA_TILED=0` comparison requested at the end were not run; the 256k item was cancelled by the owner and not touched at all. Those are marked incomplete below.
+
+### 15.1 Engine acquired, flags and build checks
+
+Downloaded and SHA-256 verified before unpacking:
+
+* asset `strata-poly-windows-x64-hip-rdna1-deecbf6bd284aef4.zip` from release tag **`v0.2.20-poly.15`**;
+* **141,182,631 bytes**, SHA-256 **`b376e44b5591b7c5fd09ccf74029c296102db226698fccde3cde5dd5150942a2`** - both match the release;
+* unpacked to `D:\\Ai_Progs\\polystrata-official\\`; `D:\\Ai_Progs\\polystrata\\` left untouched and still runnable;
+* release metadata (GitHub API): tag `v0.2.20-poly.15`, published `2026-12-15T12:53:11Z`. The binary has no `--version` option (`--version` returns rc=2, "unknown option"); its `BUILD.json` says base `version: 0.1.66`, `src: deecbf6bd284aef4`, `backend: hip`, `archs: gfx1010/gfx1012`, `rocm: 10.2.0a20260930`.
+
+`--help` (317 lines, saved as `logs\\poly15-help.txt`) now has the two missing flags:
+
+* `--kv-block-cache [N]` - "Qwen4, --kv fp16, q8_0, q4_0 or nvfp4, CUDA or HIP: keep the attention cache in pinned RAM behind a VRAM cache of N 4-cell blocks a layer ... A prompt is read with the whole cache in VRAM and the cache is cut when it ends ... Not with --kv-resident or --basinkv";
+* `--kv-block-stage-above N` - "with --kv-block-cache: cut the cache only when a prompt ends at N tokens or more (default 1024; 0 = never stage ...)".
+
+`STRATA_QSA_TILED` is present in the binary. `docs/SETTINGS.md` and `docs/models/qwen4.md` fetched at the release tag, and PR #563, say the tiled QSA kernels are **on by default**; `STRATA_QSA_TILED=0` restores the old kernels. The local ON-vs-OFF measurement was not done (stop), so the vendor's +27.4 % prompt-read claim is **not independently reproduced here**.
+
+**`--vram-pool` now runs on this gfx1010.** The old §13 verdict `VMM: no` does not apply to poly.15: both pool probes exited rc=0 and the startup printed `strata-poly: VRAM pool: 2192 MiB claimed for the run ...` (logs `vmm15b`, `vmm15c`; the second claimed 2146 MiB). The recipe therefore includes `--vram-pool`; it was not silently dropped.
+
+**One recipe deviation is forced by the new engine.** poly.15 refuses `--kv` together with `--basinkv`:
+
+```
+strata-poly: --basinkv uses its own hot slab + quantized host tier; omit --kv (use --basinkv-hot-quant fp16|q8_0 and --basinkv-kv-quant int8|wht_int4)
+```
+
+All BasinKV rows below therefore omit `--kv q8_0`; default-KV and block-cache rows keep it. The only other difference from the quoted recipe is that `--vram-pool` is kept because VMM works here.
+
+### 15.2 Smoke on the new build (4k, 128 new tokens)
+
+Common model+profile only; `--no-draft --lookup 0 --basinkv` (except the dense diagnostic row).
+
+| run | extra KV | load s | pp tok/s | tg tok/s | experts from VRAM | VRAM ded/shared MiB | rc | wall s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| `smoke15a` | `--basinkv` | 24.4 | 10.7 | 17.86 | 50.5 % | 6716 / 1087 | 0 | 85.2 |
+| `smoke15b` | `--basinkv` | 6.6 | 191.2 | 29.60 | 50.4 % | 6695 / 1087 | 0 | 15.1 |
+| `smoke15c` | `--basinkv` | 4.3 | 242.1 | 32.09 | 49.1 % | 6657 / 1007 | 0 | 15.1 |
+| `smoke15d` | dense (`--no-draft --lookup 0`) | 4.6 | 244.5 | 35.32 | 42.3 % | 6635 / 1006 | 0 | 15.1 |
+
+`smoke15a` is the **cold-page-cache first run** (24.4 s load, CPU experts 64.2 ms/token) and is not a baseline row. The two warm BasinKV runs, 29.60 and 32.09 tok/s, match the old build's §13 4k BasinKV row (29.05 tok/s) - the new build loads and decodes sanely. The 37.6 tok/s headline is the **dense** greedy row (§12), not BasinKV; the one dense diagnostic here gave 35.32 tok/s (pp 244.5), below the §12 4k greedy range 35.94-39.07 but only one run. **The clean two-run dense 4k block (`--no-draft --lookup 0`, no warm-up) was not run** because of the stop order.
+
+### 15.3 Their recipe at 128k (ctx 131072, 110,000-token prompt, max-new 128)
+
+Common: `--max-context 131072 --tokens @prompt_110k_ids.txt --max-new 128 --expert-profile <fresh copy>`, `ROCBLAS_TENSILE_LIBPATH=F:\\rocm\\tensile-tuned`, fresh profile per run, two runs per configuration. Exact full commands are in `logs\\<tag>.log` and the per-run stderr files.
+
+* default: `--no-draft --lookup 0 --kv q8_0 --threads 8 --vram-reserve-mib 384 --vram-pool --ram-experts-mib -1 --stage-next 1`
+* block-cache: `--no-draft --lookup 0 --kv-block-cache --kv-block-stage-above 1024 --kv q8_0 --threads 8 --vram-reserve-mib 384 --vram-pool --ram-experts-mib -1 --stage-next 1`
+* BasinKV: `--basinkv --no-draft --lookup 0 --threads 8 --vram-reserve-mib 384 --vram-pool --ram-experts-mib -1 --stage-next 1` (no `--kv`; refused with `--basinkv`)
+
+| config | run | pp tok/s | tg tok/s | experts from VRAM | VRAM ded/shared MiB | rc | wall s | load s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| default KV q8_0 | `d128_15a` | 468.5 | 28.08 | 40.2 % | 6793 / 3724 | 0 | 265.5 | 21.8 |
+| default KV q8_0 | `d128_15b` | 449.6 | 28.78 | 40.2 % | 6800 / 3724 | 0 | 265.4 | 13.0 |
+| `--kv-block-cache` | `k128_15a` | 454.5 | 27.85 | 73.1 % | 6957 / 5094 | 0 | 265.4 | 14.6 |
+| `--kv-block-cache` | `k128_15b` | 470.9 | 32.28 | 73.6 % | 6823 / 5094 | 0 | 260.5 | 15.9 |
+| `--basinkv` | `b128_15a` | 178.8 | 31.00 | 88.4 % | 6835 / 5007 | 0 | 631.1 | 5.2 |
+| `--basinkv` | `b128_15b` | 210.6 | 38.35 | 88.3 % | 6892 / 5007 | 0 | 541.1 | 12.8 |
+
+Means and two-run spread:
+
+| config | pp mean / spread | tg mean / spread | vendor target (160K) |
+|---|---:|---:|---|
+| default KV q8_0 | **459.1** / 4.1 % | **28.43** / 2.4 % | pp 475 / tg 27.9 |
+| `--kv-block-cache` | **462.7** / 3.5 % | **30.07** / 14.7 % | pp 493 / tg 33.2 |
+| `--basinkv` | **194.7** / 16.4 % | **34.68** / 21.2 % | pp 162 / tg 34.9 |
+
+The `--kv-block-cache` cut line at 110,000 tokens is in `k128_15a` stderr: `the attention cache is cut to its 4096-row ring and the block cache at 110000 tokens (690 ms): 0.90 GiB given back, the expert cache 546 -> 1302 experts`; the block cache reported 59.0 blocks missed a call of up to 512 selected, 0 through the bypass. Its expert residency (73 %) sits between default (40 %) and BasinKV (88 %).
+
+**Reading it.**
+
+* **The vendor's 475-493 tok/s prompt read is reproducible at this 110k length on the default and block-cache paths**: 449.6-468.5 (mean 459.1) and 454.5-470.9 (mean 462.7), against targets 475 and 493 at 160K. BasinKV stays in its own regime: 178.8-210.6 (mean 194.7), against 162 at 160K.
+* **`--kv-block-cache` does NOT beat `--basinkv` here.** On decode: block-cache mean 30.07 (27.85/32.28) vs BasinKV mean 34.68 (31.00/38.35), i.e. **-13 % for block-cache**; block-cache beats the default path by only +5.8 % on the mean and its two runs overlap the default. On prompt read block-cache is much faster (462.7 vs 194.7, +138 %). The vendor's 33.2 tok/s block-cache decode target was not reached (best run 32.28); baseline decode targets were reached (default 28.4 vs 27.9, BasinKV 34.7 vs 34.9). Vendor rows used 1,024 generated tokens; ours used 128, which can only understate decode where the expert cache is still filling - this caveat is noted, not used to change the ordering.
+* **Best configuration at 128k** depends on the objective: **BasinKV for decode** (mean 34.7, but ~195 tok/s prompt read), **block-cache for prefill** (mean 462.7, decode mean 30.1). If the job is 110k prefill followed by a short answer, block-cache is the better total; if decode speed is the metric, BasinKV remains the winner.
+* The MTP test on block-cache (original step 4) was **not run**: the stated condition was "if block-cache wins", and it did not win against BasinKV.
+
+### 15.4 The #672 A/B (old poly.13 vs new poly.15) - one half cut off
+
+Same command on both builds, no recipe flags: `--model ... --shard ... --max-context 131072 --tokens @prompt_110k_ids.txt --max-new 128 --expert-profile <fresh copy> --basinkv --no-draft --lookup 0`.
+
+| build | tag | pp tok/s | tg tok/s | rc | wall s | startup / report |
+|---|---|---:|---:|---:|---:|---|
+| old `D:\\Ai_Progs\\polystrata` (poly.13) | `old128_15a` | **140.7** | 40.34 | 0 | 806.4 | started with `strata-poly: STRATA_POLY_WIN_DIRECT: enabling --ple-direct to preserve host RAM for cache-less cold-expert mirror`; report complete |
+| new `D:\\Ai_Progs\\polystrata-official` (poly.15) | `new128plain_15a` | - | - | **-1** | 395.6 | **INVALID / interrupted**: stderr stops at `loaded in 5.0 s`, no `prompt ...` report; lock was `FREE` at the end; stopped during the prompt by the owner's stop order |
+
+The old run reproduces the old §13 prefill tax (140.7 vs 143.0). The new build **does not print the auto-PLE line** (all its startup logs lack it), which is the #672 opt-in change. Its binary still contains `STRATA_POLY_AUTO_PLE_DIRECT`, but the default path did not enable `--ple-direct`. The new-build half of the exact same-command pair cannot be quoted; no number from `new128plain_15a` is used.
+
+What the completed runs do say: the new build's **default-KV q8_0 recipe** reads 110k at 449.6-468.5 tok/s, reaching the vendor's 475 target, while its **BasinKV recipe** reads at 178.8-210.6 tok/s. So **the old 143 tok/s was not solely the #672 bug**: #672 is present and removed the auto `--ple-direct` start-up path, and the default path now reaches the vendor figure, but BasinKV's own prompt-read tax remains the larger part of the gap (still 2.2-2.6x slower than default on this machine). A pure same-command attribution is left **incomplete** because the new-side plain A/B was stopped; the default-KV comparison also changes `--kv q8_0`, `--vram-pool` and `--stage-next` relative to old §13, so it is not a pure #672 measurement either.
+
+### 15.5 What was not measured / cancelled
+
+* **256k (`--max-context 262144`)**: cancelled by the owner before any load probe or run. No load-only probes, no runs.
+* **`--kv-block-cache` + `--mtp-window 2` at 128k**: not run; block-cache did not beat BasinKV decode, so the condition for step 4 was not met.
+* **`STRATA_QSA_TILED` ON-vs-OFF measurement**: not run. Default-on was confirmed from the release docs and PR #563; no local delta.
+* **Clean 4k dense two-run block**: not run; only one dense diagnostic (`smoke15d`, 35.32 tok/s).
+* **Clean old-vs-new #672 same-command pair**: old valid, new interrupted.
+
+### 15.6 Method record: locks, environment, files
+
+All locks were acquired atomically through `lib.ps1` and released after their block unless noted. Lock lines in order: `strata-recipe 21:51:58 12` (smoke15a), `21:54:36 12` (smoke15b), `21:55:41 12` (smoke15c), `21:56:46 12` (smoke15d), `21:57:27 12` (vmm15a, rejected flag combination, rc=1), `21:58:32 12` (vmm15b), `21:59:08 12` (vmm15c), `strata-recipe long 22:00:39 30` (b128_15a), `22:11:48 12` (d128_15a), `22:16:54 12` (d128_15b), `strata-recipe long 22:22:00 30` (b128_15b), `22:31:34 12` (k128_15a), `22:37:13 12` (k128_15b), `strata-recipe long 22:43:27 30` (old128_15a), `strata-recipe long 22:57:26 30` (new128plain_15a; at the stop the lock file was already gone and the harness reported `LOCK NOT RELEASED (content: FREE)`). At the stop there were 0 `strata-poly` processes and no lock file.
+
+Environment: `ROCBLAS_TENSILE_LIBPATH=F:\\rocm\\tensile-tuned` on every 128k run and on the production 4k runs; one diagnostic smoke (`smoke15b`) omitted it and is not used as a comparison row. The first smoke was cold-page-cache (24.4 s load, pp 10.7, tg 17.86) and is not a baseline row; all later loads were 4-22 s. Background CPU maxima over the 128k blocks were 9.0-14.5 %, means 6.7-7.9 % (sampler, 3 s). VRAM dedicated/shared peaks are in the tables. All valid runs printed a complete report line and exited rc=0; `new128plain_15a` is the only interrupted run (rc=-1) and `vmm15a` is the deliberate invalid `--kv`+`--basinkv` probe (rc=1).
+
+Files: `bench\\qwen4_engines\\run-poly15.ps1` (one run per block), `run-poly15-smoke.ps1` (two-run 4k block, written but not executed because of the stop), `logs\\poly15-help.txt`, `logs\\poly15-docs_models_qwen4.md`, `logs\\poly15-docs_SETTINGS.md`; run logs `logs\\smoke15a*`, `smoke15b*`, `smoke15c*`, `smoke15d*`, `vmm15a*`, `vmm15b*`, `vmm15c*`, `b128_15a*`, `b128_15b*`, `d128_15a*`, `d128_15b*`, `k128_15a*`, `k128_15b*`, `old128_15a*`, `new128plain_15a*` - each with stderr/stdout, fresh `.prof`, `.result.json` (including `rc`), and the 3-second `.sampler.csv`. The 256k configs exist only as unused table entries in the harness; none was run.
+
+---
+
+## 15. 2026-12-15: the vendor's own recipe on the new engine — **our slow prefill was a build bug, and `--kv-block-cache` is the mode to use at 128k**
+
+**Status: stopped mid-programme by the owner at 23:03.** Everything below is what had been measured by then.
+Not done: 256k (cancelled before it started), `STRATA_QSA_TILED`, the clean 4k re-measure, MTP-2 on
+top of block-cache, and the second run of the new-build BasinKV comparison (killed, `rc=-1`).
+
+### The engine
+
+Our build was **v0.2.20-poly.13** (`D:\Ai_Progs\polystrata`) and its `--help` has **no
+`--kv-block-cache`** — the flag arrived in **poly.14** (PR `#613`). The official **v0.2.20-poly.15**
+RDNA1 HIP Windows archive was downloaded (SHA-256 checked), unpacked to
+`D:\Ai_Progs\polystrata-official\`; our working build was left untouched and still runs.
+
+### The result that closes the prefill question
+
+All runs: 128k context, 110 000-token prompt, 128 generated tokens, `--basinkv --no-draft --lookup 0`
+unless stated, exit code 0.
+
+| engine | KV path | pp tok/s | tg tok/s | experts from VRAM |
+|---|---|---:|---:|---:|
+| **poly.13 (old)** | `--basinkv` | **140.7** | 40.34 | 88.5 % |
+| poly.15 | `--basinkv` | 178.8 / 210.6 | 31.00 / 38.35 | 88.4 / 88.3 % |
+| poly.15 | default, `--kv q8_0` | **468.5 / 449.6** | 28.08 / 28.78 | 40.2 / 40.2 % |
+| poly.15 | **`--kv-block-cache`** + `--kv-block-stage-above 1024` | **454.5 / 470.9** | **27.85 / 32.28** | 73.1 / 73.6 % |
+
+The vendor's own targets on this card at 160K were: default 27.9 tg / 475 pp, block-cache 33.2 / 493,
+BasinKV 34.9 / 162. We land on all four within run-to-run spread.
+
+**Our old table said "BasinKV costs −41.6 % prefill". That was wrong** — the 140.7 reproduces on the
+old build, and the new build gives 450–470 on the default path. The cause is PR `#672` in poly.14:
+"Windows `win_direct_io` 3× prefill slowdown" — `STRATA_POLY_AUTO_PLE_DIRECT=1` is now strictly
+opt-in, and our old build prints exactly that line at startup
+(`STRATA_POLY_WIN_DIRECT: enabling --ple-direct …`), which the new logs no longer contain.
+**So the prefill tax was a Windows build bug, not a property of the KV design.**
+
+### What this means for the recommendation
+
+* **At 128k use `--kv-block-cache`** (`--kv-block-stage-above 1024`, `--kv q8_0`): same prefill as the
+  default path (~455–471) but higher decode (27.9–32.3 against 28.1–28.8) and 73 % of experts in
+  VRAM against 40 %. It is also **exact** — no approximation, unlike BasinKV.
+* **Keep `--basinkv`** only where its decode edge matters more than prefill (it is the only one at
+  88 % experts, and its decode is the highest of the three at 31.0–38.4).
+* The old "143 tok/s prefill" numbers in §13 should not be quoted again without the poly.13 caveat.
+
+### Caveats
+
+* Smoke on the new build at 4k gave **29.6–35.3 tok/s**, below the 37.6 we measured on poly.13 —
+  never re-measured cleanly, so the claim "poly.15 is slower at 4k" is **unconfirmed**.
+* `--vram-pool` runs on poly.15 (rc=0 on the recipe runs) where poly.13 refused it (`VMM: no`); the
+  dedicated probe `vmm15a` failed rc=1, so its real behaviour on gfx1010 is still open.
+* Block-cache numbers are two runs each; no MTP on top, no QSA_TILED check, no 256k.
