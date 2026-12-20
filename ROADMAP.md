@@ -850,3 +850,14 @@ guarantee selection; transforms add memory traffic and may lose accuracy.
   conv/softmax/layernorm, a 5-step AdamW loop and 4 MiB allocation churn. Not yet
   covered: `cuMemPoolCreate`/`Destroy`, `cuMemPoolSetAccess`, `cuMemAllocFromPoolAsync`.
   See `docs/COMPAT_MATRIX.md`.
+
+## 2026-12-21
+
+- **zluda_ops flash attention for sequences multiple of 64.** SDXL 1024x1344
+  self-attention (seq 1344 = 21*64) fell back to math SDPA because the gate required
+  `% 128 == 0` (a backward-kernel restriction). Forward accepts `% 64 == 0` now;
+  `% 128 == 0` is still required when gradients are needed. Verified: UNet output
+  FA vs math max 0.00391 (fp16 noise), isolated UNet forward 6.55 -> 2.55 s,
+  warm ComfyUI run wall 336.95 -> 289.85 s (steady 7.7 s/it); with
+  `--fast fp16_accumulation` 255.04 s wall, 7.06-7.16 s/it. See
+  `docs/COMPAT_MATRIX.md`.
