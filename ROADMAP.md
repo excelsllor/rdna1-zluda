@@ -836,3 +836,17 @@ guarantee selection; transforms add memory traffic and may lose accuracy.
   `torch.cuda.empty_cache()` before capture (DSA model: replay 1230 -> 377 ms, eager
   post-capture 1142 -> 459 ms). The "replayed kernels serialize on a stream" hypothesis
   was refuted. See `docs/CUDA_GRAPHS_ZLUDA.md`.
+
+## 2026-12-20
+
+- **CUDA memory-pool API (cudaMallocAsync allocator).** `cuDeviceGetDefaultMemPool`,
+  `cuDeviceGetMemPool`, `cuMemPoolSetAttribute`, `cuMemPoolGetAttribute` and
+  `cuMemPoolTrimTo` were missing (generated NOT_SUPPORTED stubs), so PyTorch's default
+  `PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync` allocator, and therefore ComfyUI
+  with default settings, failed at the first allocation with
+  `CUDA error: operation not supported`. They now map 1:1 to `hipDeviceGet*MemPool` /
+  `hipMemPool*` (attribute enums share CUDA numbering). Verified with a PyTorch
+  cudaMallocAsync battery: alloc/matmul, `empty_cache` trim, `reset_peak_memory_stats`,
+  conv/softmax/layernorm, a 5-step AdamW loop and 4 MiB allocation churn. Not yet
+  covered: `cuMemPoolCreate`/`Destroy`, `cuMemPoolSetAccess`, `cuMemAllocFromPoolAsync`.
+  See `docs/COMPAT_MATRIX.md`.

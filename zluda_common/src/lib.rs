@@ -289,6 +289,8 @@ CUdeviceptr,
 );
 from_cuda_transmute!(
     CUuuid => hipUUID,
+    CUmemoryPool => hipMemPool_t,
+    CUmemPool_attribute => hipMemPoolAttr,
     CUstream => hipStream_t,
     CUpointer_attribute => hipPointer_attribute,
     CUdeviceptr_v2 => hipDeviceptr_t,

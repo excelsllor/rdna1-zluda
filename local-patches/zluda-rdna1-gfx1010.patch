@@ -2269,10 +2269,10 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..8708943abdd920f8bbe3709e1b3d9277a67660f5
+index 0000000000000000000000000000000000000000..da0361d8e421ce85635ee6ec79071adf121b833b
 --- /dev/null
 +++ b/ROADMAP.md
-@@ -0,0 +1,838 @@
+@@ -0,0 +1,852 @@
 +# Roadmap — ZLUDA on gfx1010 (Radeon RX 5700 XT)
 +
 +Status: ZLUDA v7-preview.21 builds and runs on gfx1010 with a unified ROCm 10.1
@@ -3111,7 +3111,20 @@ index 0000000000000000000000000000000000000000..8708943abdd920f8bbe3709e1b3d9277
 +  `torch.cuda.empty_cache()` before capture (DSA model: replay 1230 -> 377 ms, eager
 +  post-capture 1142 -> 459 ms). The "replayed kernels serialize on a stream" hypothesis
 +  was refuted. See `docs/CUDA_GRAPHS_ZLUDA.md`.
-\ No newline at end of file
++
++## 2026-12-20
++
++- **CUDA memory-pool API (cudaMallocAsync allocator).** `cuDeviceGetDefaultMemPool`,
++  `cuDeviceGetMemPool`, `cuMemPoolSetAttribute`, `cuMemPoolGetAttribute` and
++  `cuMemPoolTrimTo` were missing (generated NOT_SUPPORTED stubs), so PyTorch's default
++  `PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync` allocator, and therefore ComfyUI
++  with default settings, failed at the first allocation with
++  `CUDA error: operation not supported`. They now map 1:1 to `hipDeviceGet*MemPool` /
++  `hipMemPool*` (attribute enums share CUDA numbering). Verified with a PyTorch
++  cudaMallocAsync battery: alloc/matmul, `empty_cache` trim, `reset_peak_memory_stats`,
++  conv/softmax/layernorm, a 5-step AdamW loop and 4 MiB allocation churn. Not yet
++  covered: `cuMemPoolCreate`/`Destroy`, `cuMemPoolSetAccess`, `cuMemAllocFromPoolAsync`.
++  See `docs/COMPAT_MATRIX.md`.
 diff --git a/bench/apply_rematrix_to_engine_comparison.py b/bench/apply_rematrix_to_engine_comparison.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..5e8c9d980cb0d6e7ddc8661f456ea6a32f839712
@@ -12950,6 +12963,83 @@ index 0000000000000000000000000000000000000000..d7d13837a65959bf54ebe94a74bb936a
 +
 +if __name__ == "__main__":
 +    sys.exit(main())
+diff --git a/bench/mempool_async_alloc_check.py b/bench/mempool_async_alloc_check.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..19e6a7a0b370027248791fe691077d74b6b2b5a3
+--- /dev/null
++++ b/bench/mempool_async_alloc_check.py
+@@ -0,0 +1,71 @@
++"""Stress the PyTorch cudaMallocAsync allocator path (mempool APIs) under ZLUDA."""
++import gc
++import torch
++
++print("torch", torch.__version__, "alloc conf:", torch.cuda.get_allocator_backend())
++dev = "cuda"
++
++
++def stats(tag):
++    s = torch.cuda.memory_stats()
++    keys = ["allocated_bytes.all.current", "allocated_bytes.all.peak",
++            "reserved_bytes.all.current", "reserved_bytes.all.peak",
++            "active_bytes.all.current", "inactive_split_bytes.all.current"]
++    print(tag, " ".join(f"{k.split('.')[0]}={(s[k] / 1e6 if k in s else -1):.1f}MB" for k in keys), flush=True)
++
++
++stats("start")
++x = torch.randn(1024, 1024, device=dev, dtype=torch.float16)
++y = torch.randn(1024, 1024, device=dev, dtype=torch.float16)
++for _ in range(3):
++    z = (x @ y) + x
++torch.cuda.synchronize()
++print("matmul ok", float(z.float().abs().mean()), flush=True)
++stats("after matmul")
++
++del z, y
++gc.collect()
++torch.cuda.empty_cache()
++torch.cuda.synchronize()
++stats("after empty_cache (trim)")
++
++torch.cuda.reset_peak_memory_stats()
++stats("after reset_peak")
++
++# conv / softmax / layernorm
++a = torch.randn(4, 3, 32, 32, device=dev, dtype=torch.float16)
++w = torch.randn(8, 3, 3, 3, device=dev, dtype=torch.float16)
++c = torch.nn.functional.conv2d(a, w, padding=1)
++c = torch.softmax(c.reshape(4, -1).float(), dim=-1).half()
++c = torch.nn.functional.layer_norm(c, (c.shape[-1],))
++torch.cuda.synchronize()
++print("conv/softmax/ln ok", float(c.float().abs().mean()), flush=True)
++
++# tiny training loop
++lin = torch.nn.Linear(128, 64, device=dev, dtype=torch.float16)
++opt = torch.optim.AdamW(lin.parameters(), lr=1e-2)
++inp = torch.randn(256, 128, device=dev, dtype=torch.float16)
++target = torch.randn(256, 64, device=dev, dtype=torch.float16)
++for step in range(5):
++    out = lin(inp)
++    loss = torch.nn.functional.mse_loss(out, target)
++    opt.zero_grad()
++    loss.backward()
++    opt.step()
++torch.cuda.synchronize()
++print("train steps ok loss=", float(loss), flush=True)
++stats("after train")
++
++# big alloc/free churn
++tensors = []
++for i in range(20):
++    tensors.append(torch.empty(4 * 1024 * 1024, device=dev, dtype=torch.uint8))
++for t in tensors:
++    t.fill_(1)
++torch.cuda.synchronize()
++del tensors
++gc.collect()
++torch.cuda.empty_cache()
++torch.cuda.synchronize()
++stats("end")
++print("ALL OK", flush=True)
 diff --git a/bench/miopen_db.py b/bench/miopen_db.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..a05eacddf9b6a886f544ebf224221770e5518405
@@ -35112,10 +35202,10 @@ index 0000000000000000000000000000000000000000..82c3b4d2e1117e04f122c378af7c46ff
 +   артефактах 29.11 + двух лёгких проверках (torch-import/is_pinned, CPU pre-commit).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..56d9e2587c5931955e01399af92678f69cdd988b
+index 0000000000000000000000000000000000000000..62c740d62e3dddf471f127e74e494328f50bdd1d
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,523 @@
+@@ -0,0 +1,561 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -35639,7 +35729,44 @@ index 0000000000000000000000000000000000000000..56d9e2587c5931955e01399af92678f6
 +Verified: `torch.relu` and the op battery pass, `tmp/dnn_numeric.py` (BN, deterministic
 +conv, resnet18) stays at ~1e-6, `bench/graph_lib_entries.py` 8/8 `maxdiff 0.0`, GPU CI
 +green.
-\ No newline at end of file
++## 2026-12-20: CUDA memory pools (cudaMallocAsync allocator)
++
++ComfyUI with its default settings and `PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync`
++failed on the simplest GPU nodes (`LoadImage`, `EmptyImage` -> `torch.full`) with
++`CUDA error: operation not supported`; the workaround was `--disable-cuda-malloc`.
++
++Root cause: PyTorch's `CUDAMallocAsyncAllocator::lazy_init_device()` calls
++`cudaDeviceGetDefaultMemPool` and `cudaMemPoolSetAttribute` before the first
++allocation, and ZLUDA exported neither `cuDeviceGetDefaultMemPool` nor any
++`cuMemPool*` entry point; the generated stubs returned `CUDA_ERROR_NOT_SUPPORTED`.
++`cuMemAllocAsync`/`cuMemFreeAsync` were already mapped to `hipMallocAsync`/`hipFreeAsync`.
++
++Fix (driver entry points, all forwarding to the matching HIP calls):
++
++| CUDA | HIP |
++| --- | --- |
++| `cuDeviceGetDefaultMemPool` | `hipDeviceGetDefaultMemPool` |
++| `cuDeviceGetMemPool` | `hipDeviceGetMemPool` |
++| `cuMemPoolSetAttribute` | `hipMemPoolSetAttribute` |
++| `cuMemPoolGetAttribute` | `hipMemPoolGetAttribute` |
++| `cuMemPoolTrimTo` | `hipMemPoolTrimTo` |
++
++`CUmemPool_attribute` and `hipMemPoolAttr` share the same numeric values (1-8:
++reuse flags, release threshold, reserved/used current/high), so the enum is passed
++through unchanged (`from_cuda_transmute!` mappings in `zluda_common/src/lib.rs`,
++wrappers in `zluda/src/impl/device.rs` and `memory.rs`, entries in `zluda/src/lib.rs`).
++
++Verified on 2026-12-20 with `PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync` and
++`ZLUDA_DEBUG_UNIMPLEMENTED=1` (no unimplemented calls reported): `torch.full`/`add`,
++1024^2 fp16 matmul, `empty_cache()` (`reserved` 27.4 -> 10.6 MB, i.e. trim works),
++`reset_peak_memory_stats()`, conv/softmax/layernorm, 5 AdamW steps (loss `nan` equally
++with the native allocator - the script uses fp16 with lr=1e-2), 20 x 4 MiB
++allocate/fill/free churn - all pass. The check is `bench/mempool_async_alloc_check.py`
++(run under `run-zluda.cmd` with `PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync`;
++run once per model compile batch when the GPU is otherwise idle).
++
++Not implemented yet: `cuMemPoolCreate`/`cuMemPoolDestroy`, `cuMemPoolSetAccess`/
++`GetAccess`, `cuMemAllocFromPoolAsync`.
 diff --git a/docs/CROSS_BACKEND_COMPARISON.md b/docs/CROSS_BACKEND_COMPARISON.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a7530564f
@@ -59636,6 +59763,33 @@ index 0000000000000000000000000000000000000000..7a1d0cc085564090765387b4d61164ce
 +Write-Host "SAFE-RUN: exit=$rc log=$log"
 +if ($rc -ne 0) { Recovery }
 +exit $rc
+diff --git a/zluda/src/impl/device.rs b/zluda/src/impl/device.rs
+index 1df0472da5263e98021ad3b263b45d2acfce631c..8dc4ed08e10b8c63d9307828b0b58dcad6905045 100644
+--- a/zluda/src/impl/device.rs
++++ b/zluda/src/impl/device.rs
+@@ -469,6 +469,22 @@ pub(crate) fn get_count(count: &mut ::core::ffi::c_int) -> hipError_t {
+     unsafe { hipGetDeviceCount(count) }
+ }
+ 
++/// cuDeviceGetDefaultMemPool -> hipDeviceGetDefaultMemPool
++pub(crate) fn get_default_memory_pool(
++    pool_out: &mut hipMemPool_t,
++    dev: hipDevice_t,
++) -> hipError_t {
++    unsafe { hipDeviceGetDefaultMemPool(pool_out, dev) }
++}
++
++/// cuDeviceGetMemPool -> hipDeviceGetMemPool
++pub(crate) fn get_memory_pool(
++    pool_out: &mut hipMemPool_t,
++    dev: hipDevice_t,
++) -> hipError_t {
++    unsafe { hipDeviceGetMemPool(pool_out, dev) }
++}
++
+ fn clamp_usize(x: usize) -> i32 {
+     usize::min(x, i32::MAX as usize) as i32
+ }
 diff --git a/zluda/src/impl/driver.rs b/zluda/src/impl/driver.rs
 index d4342e7168a84dcd0329a6073d83163644a56df2..9db8c965aac79304a418039f797aee70637e707e 100644
 --- a/zluda/src/impl/driver.rs
@@ -60693,12 +60847,11 @@ index 98be33e67d006e7b248e7dd3c03c7428feba1c29..607e5047aa49f780eb43a44ed27ab7ea
  }
 +
 diff --git a/zluda/src/impl/memory.rs b/zluda/src/impl/memory.rs
-index f003ce074646f230c96c8cfa48063e6b666b9d9b..e80b5de13808faf88090dba6e2b668ac23e68d95 100644
+index f003ce074646f230c96c8cfa48063e6b666b9d9b..23295cf620e823cf07811ef6e156c90d0afea946 100644
 --- a/zluda/src/impl/memory.rs
 +++ b/zluda/src/impl/memory.rs
 @@ -1,6 +1,8 @@
--use crate::r#impl::{
-+﻿use crate::r#impl::{
+ use crate::r#impl::{
      context,
      driver::{self},
 +    graph,
@@ -61007,7 +61160,7 @@ index f003ce074646f230c96c8cfa48063e6b666b9d9b..e80b5de13808faf88090dba6e2b668ac
  }
  
  pub(crate) unsafe fn alloc_pitch_v2(
-@@ -310,6 +526,82 @@ pub(crate) unsafe fn set_d2d32_async(
+@@ -310,6 +526,106 @@ pub(crate) unsafe fn set_d2d32_async(
      hipMemset2DAsync(dst_device.0, dst_pitch, value as _, width, height, stream)
  }
  
@@ -61066,6 +61219,30 @@ index f003ce074646f230c96c8cfa48063e6b666b9d9b..e80b5de13808faf88090dba6e2b668ac
 +    Ok(())
 +}
 +
++// cuMemPoolTrimTo -> hipMemPoolTrimTo
++pub(crate) unsafe fn pool_trim_to(pool: hipMemPool_t, min_bytes_to_keep: usize) -> hipError_t {
++    hipMemPoolTrimTo(pool, min_bytes_to_keep)
++}
++
++// cuMemPoolSetAttribute -> hipMemPoolSetAttribute.
++// CUmemPool_attribute and hipMemPoolAttr share the same numeric values.
++pub(crate) unsafe fn pool_set_attribute(
++    pool: hipMemPool_t,
++    attr: hipMemPoolAttr,
++    value: *mut ::core::ffi::c_void,
++) -> hipError_t {
++    hipMemPoolSetAttribute(pool, attr, value)
++}
++
++// cuMemPoolGetAttribute -> hipMemPoolGetAttribute.
++pub(crate) unsafe fn pool_get_attribute(
++    pool: hipMemPool_t,
++    attr: hipMemPoolAttr,
++    value: *mut ::core::ffi::c_void,
++) -> hipError_t {
++    hipMemPoolGetAttribute(pool, attr, value)
++}
++
 +pub(crate) unsafe fn set_d2d8_v2(
 +    dst_device: hipDeviceptr_t,
 +    dst_pitch: usize,
@@ -61090,11 +61267,6 @@ index f003ce074646f230c96c8cfa48063e6b666b9d9b..e80b5de13808faf88090dba6e2b668ac
  pub(crate) unsafe fn copy_hto_a_v2(
      dst_array: hipArray_t,
      dst_offset: usize,
-@@ -346,3 +638,4 @@ pub(crate) unsafe fn alloc_host_v2(
- ) -> hipError_t {
-     hipHostMalloc(pp, bytesize, 0)
- }
-+
 diff --git a/zluda/src/impl/module.rs b/zluda/src/impl/module.rs
 index d3a895b0dc474b2c8765b450a0aa9b6e121f3411..376d88976038483447a4dff913f74cbcf46a5faa 100644
 --- a/zluda/src/impl/module.rs
@@ -61554,7 +61726,7 @@ index 708b043726b82c2622c2640260299c3d44c20e22..0cb1a0c2a719e9c25258a129fc2384eb
 +
 +
 diff --git a/zluda/src/lib.rs b/zluda/src/lib.rs
-index 666f926b2797f9f4f86b5ad1e2096161d11e5e65..f8d7ba3e95306f5cb06a354b3e619229d89a0470 100644
+index 666f926b2797f9f4f86b5ad1e2096161d11e5e65..123f9c09492ca23fc869e102acf861ed7c4e6f01 100644
 --- a/zluda/src/lib.rs
 +++ b/zluda/src/lib.rs
 @@ -11,6 +11,13 @@ pub(crate) fn initialized() -> bool {
@@ -61581,7 +61753,17 @@ index 666f926b2797f9f4f86b5ad1e2096161d11e5e65..f8d7ba3e95306f5cb06a354b3e619229
                  Err(r#impl::unimplemented())
              }
          )*
-@@ -142,10 +152,12 @@ cuda_macros::cuda_function_declarations!(
+@@ -111,7 +121,9 @@ cuda_macros::cuda_function_declarations!(
+             cuDeviceGet,
+             cuDeviceGetAttribute,
+             cuDeviceGetCount,
++            cuDeviceGetDefaultMemPool,
+             cuDeviceGetLuid,
++            cuDeviceGetMemPool,
+             cuDeviceGetName,
+             cuDeviceGetPCIBusId,
+             cuDeviceGetProperties,
+@@ -142,10 +154,12 @@ cuda_macros::cuda_function_declarations!(
              cuGetExportTable,
              cuGetProcAddress_v2,
              cuGetProcAddress,
@@ -61594,7 +61776,7 @@ index 666f926b2797f9f4f86b5ad1e2096161d11e5e65..f8d7ba3e95306f5cb06a354b3e619229
              cuGraphInstantiateWithFlags,
              cuGraphLaunch,
              cuInit,
-@@ -159,9 +171,18 @@ cuda_macros::cuda_function_declarations!(
+@@ -159,9 +173,18 @@ cuda_macros::cuda_function_declarations!(
              cuLibraryGetModule,
              cuLibraryLoadData,
              cuLibraryUnload,
@@ -61613,7 +61795,7 @@ index 666f926b2797f9f4f86b5ad1e2096161d11e5e65..f8d7ba3e95306f5cb06a354b3e619229
              cuMemcpy2D_v2,
              cuMemcpy2DUnaligned_v2,
              cuMemcpy3D_v2,
-@@ -176,17 +197,24 @@ cuda_macros::cuda_function_declarations!(
+@@ -176,17 +199,27 @@ cuda_macros::cuda_function_declarations!(
              cuMemcpyHtoD_v2_ptds,
              cuMemcpyHtoD_v2,
              cuMemcpyHtoDAsync_v2,
@@ -61627,6 +61809,9 @@ index 666f926b2797f9f4f86b5ad1e2096161d11e5e65..f8d7ba3e95306f5cb06a354b3e619229
 +            cuMemHostRegister,
 +            cuMemHostRegister_v2,
 +            cuMemHostUnregister,
++            cuMemPoolGetAttribute,
++            cuMemPoolSetAttribute,
++            cuMemPoolTrimTo,
              cuMemHostAlloc,
              cuMemHostGetDevicePointer_v2,
              cuMemRetainAllocationHandle,
@@ -61638,7 +61823,7 @@ index 666f926b2797f9f4f86b5ad1e2096161d11e5e65..f8d7ba3e95306f5cb06a354b3e619229
              cuMemsetD2D32Async,
              cuMemsetD32_v2,
              cuMemsetD32Async,
-@@ -209,11 +237,13 @@ cuda_macros::cuda_function_declarations!(
+@@ -209,11 +242,13 @@ cuda_macros::cuda_function_declarations!(
              cuPointerGetAttributes,
              cuProfilerStart,
              cuProfilerStop,
@@ -65627,7 +65812,7 @@ index eddedd31e11dc1d8f4196d914cfb3de27d412d6b..d5b992bc4f76626ac52c6619bfd0a85e
 +    normalize_compute_capability(major, minor)
  }
 diff --git a/zluda_common/src/lib.rs b/zluda_common/src/lib.rs
-index 43327573560208435f18ac6c10673fbf9895aa18..8b65bb4775e11650a201bdba2c5a3f101c79cb8c 100644
+index 43327573560208435f18ac6c10673fbf9895aa18..4c87c2deb3ddff28f9cf8747d0b0eb40f383f8ab 100644
 --- a/zluda_common/src/lib.rs
 +++ b/zluda_common/src/lib.rs
 @@ -234,6 +234,7 @@ from_cuda_nop!(
@@ -65647,7 +65832,16 @@ index 43327573560208435f18ac6c10673fbf9895aa18..8b65bb4775e11650a201bdba2c5a3f10
      CUresult,
      CUfunction_attribute,
      CUgraphExecUpdateResultInfo,
-@@ -520,10 +523,15 @@ impl<'a, E: CudaErrorType> FromCuda<'a, cublasOperation_t, E> for rocblas_operat
+@@ -286,6 +289,8 @@ from_cuda_nop!(
+ );
+ from_cuda_transmute!(
+     CUuuid => hipUUID,
++    CUmemoryPool => hipMemPool_t,
++    CUmemPool_attribute => hipMemPoolAttr,
+     CUstream => hipStream_t,
+     CUpointer_attribute => hipPointer_attribute,
+     CUdeviceptr_v2 => hipDeviceptr_t,
+@@ -520,10 +525,15 @@ impl<'a, E: CudaErrorType> FromCuda<'a, cublasOperation_t, E> for rocblas_operat
  
  impl<'a, E: CudaErrorType> FromCuda<'a, cublasMath_t, E> for rocblas_math_mode {
      fn from_cuda(mode: &'a cublasMath_t) -> Result<Self, E> {
@@ -65666,7 +65860,7 @@ index 43327573560208435f18ac6c10673fbf9895aa18..8b65bb4775e11650a201bdba2c5a3f10
          })
      }
  }
-@@ -532,7 +540,9 @@ impl<'a, E: CudaErrorType> FromCuda<'a, rocblas_math_mode, E> for cublasMath_t {
+@@ -532,7 +542,9 @@ impl<'a, E: CudaErrorType> FromCuda<'a, rocblas_math_mode, E> for cublasMath_t {
      fn from_cuda(mode: &'a rocblas_math_mode) -> Result<Self, E> {
          Ok(match *mode {
              rocblas_math_mode_::rocblas_default_math => cublasMath_t::CUBLAS_DEFAULT_MATH,
@@ -65677,7 +65871,7 @@ index 43327573560208435f18ac6c10673fbf9895aa18..8b65bb4775e11650a201bdba2c5a3f10
              _ => return Err(E::NOT_SUPPORTED),
          })
      }
-@@ -875,6 +885,43 @@ impl<'a, E: CudaErrorType> FromCuda<'a, cudnn9::cudnnDataType_t, E> for miopenDa
+@@ -875,6 +887,43 @@ impl<'a, E: CudaErrorType> FromCuda<'a, cudnn9::cudnnDataType_t, E> for miopenDa
      }
  }
  
