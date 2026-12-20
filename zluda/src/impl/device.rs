@@ -469,6 +469,22 @@ pub(crate) fn get_count(count: &mut ::core::ffi::c_int) -> hipError_t {
     unsafe { hipGetDeviceCount(count) }
 }
 
+/// cuDeviceGetDefaultMemPool -> hipDeviceGetDefaultMemPool
+pub(crate) fn get_default_memory_pool(
+    pool_out: &mut hipMemPool_t,
+    dev: hipDevice_t,
+) -> hipError_t {
+    unsafe { hipDeviceGetDefaultMemPool(pool_out, dev) }
+}
+
+/// cuDeviceGetMemPool -> hipDeviceGetMemPool
+pub(crate) fn get_memory_pool(
+    pool_out: &mut hipMemPool_t,
+    dev: hipDevice_t,
+) -> hipError_t {
+    unsafe { hipDeviceGetMemPool(pool_out, dev) }
+}
+
 fn clamp_usize(x: usize) -> i32 {
     usize::min(x, i32::MAX as usize) as i32
 }

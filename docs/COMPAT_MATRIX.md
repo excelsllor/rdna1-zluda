@@ -521,3 +521,41 @@ bytes from disk instead.
 Verified: `torch.relu` and the op battery pass, `tmp/dnn_numeric.py` (BN, deterministic
 conv, resnet18) stays at ~1e-6, `bench/graph_lib_entries.py` 8/8 `maxdiff 0.0`, GPU CI
 green.
+## 2026-12-20: CUDA memory pools (cudaMallocAsync allocator)
+
+ComfyUI with its default settings and `PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync`
+failed on the simplest GPU nodes (`LoadImage`, `EmptyImage` -> `torch.full`) with
+`CUDA error: operation not supported`; the workaround was `--disable-cuda-malloc`.
+
+Root cause: PyTorch's `CUDAMallocAsyncAllocator::lazy_init_device()` calls
+`cudaDeviceGetDefaultMemPool` and `cudaMemPoolSetAttribute` before the first
+allocation, and ZLUDA exported neither `cuDeviceGetDefaultMemPool` nor any
+`cuMemPool*` entry point; the generated stubs returned `CUDA_ERROR_NOT_SUPPORTED`.
+`cuMemAllocAsync`/`cuMemFreeAsync` were already mapped to `hipMallocAsync`/`hipFreeAsync`.
+
+Fix (driver entry points, all forwarding to the matching HIP calls):
+
+| CUDA | HIP |
+| --- | --- |
+| `cuDeviceGetDefaultMemPool` | `hipDeviceGetDefaultMemPool` |
+| `cuDeviceGetMemPool` | `hipDeviceGetMemPool` |
+| `cuMemPoolSetAttribute` | `hipMemPoolSetAttribute` |
+| `cuMemPoolGetAttribute` | `hipMemPoolGetAttribute` |
+| `cuMemPoolTrimTo` | `hipMemPoolTrimTo` |
+
+`CUmemPool_attribute` and `hipMemPoolAttr` share the same numeric values (1-8:
+reuse flags, release threshold, reserved/used current/high), so the enum is passed
+through unchanged (`from_cuda_transmute!` mappings in `zluda_common/src/lib.rs`,
+wrappers in `zluda/src/impl/device.rs` and `memory.rs`, entries in `zluda/src/lib.rs`).
+
+Verified on 2026-12-20 with `PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync` and
+`ZLUDA_DEBUG_UNIMPLEMENTED=1` (no unimplemented calls reported): `torch.full`/`add`,
+1024^2 fp16 matmul, `empty_cache()` (`reserved` 27.4 -> 10.6 MB, i.e. trim works),
+`reset_peak_memory_stats()`, conv/softmax/layernorm, 5 AdamW steps (loss `nan` equally
+with the native allocator - the script uses fp16 with lr=1e-2), 20 x 4 MiB
+allocate/fill/free churn - all pass. The check is `bench/mempool_async_alloc_check.py`
+(run under `run-zluda.cmd` with `PYTORCH_CUDA_ALLOC_CONF=backend:cudaMallocAsync`;
+run once per model compile batch when the GPU is otherwise idle).
+
+Not implemented yet: `cuMemPoolCreate`/`cuMemPoolDestroy`, `cuMemPoolSetAccess`/
+`GetAccess`, `cuMemAllocFromPoolAsync`.

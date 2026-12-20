@@ -1,4 +1,4 @@
-﻿use crate::r#impl::{
+use crate::r#impl::{
     context,
     driver::{self},
     graph,
@@ -581,6 +581,30 @@ pub(crate) unsafe fn free_async(dptr: hipDeviceptr_t, stream: hipStream_t) -> CU
     Ok(())
 }
 
+// cuMemPoolTrimTo -> hipMemPoolTrimTo
+pub(crate) unsafe fn pool_trim_to(pool: hipMemPool_t, min_bytes_to_keep: usize) -> hipError_t {
+    hipMemPoolTrimTo(pool, min_bytes_to_keep)
+}
+
+// cuMemPoolSetAttribute -> hipMemPoolSetAttribute.
+// CUmemPool_attribute and hipMemPoolAttr share the same numeric values.
+pub(crate) unsafe fn pool_set_attribute(
+    pool: hipMemPool_t,
+    attr: hipMemPoolAttr,
+    value: *mut ::core::ffi::c_void,
+) -> hipError_t {
+    hipMemPoolSetAttribute(pool, attr, value)
+}
+
+// cuMemPoolGetAttribute -> hipMemPoolGetAttribute.
+pub(crate) unsafe fn pool_get_attribute(
+    pool: hipMemPool_t,
+    attr: hipMemPoolAttr,
+    value: *mut ::core::ffi::c_void,
+) -> hipError_t {
+    hipMemPoolGetAttribute(pool, attr, value)
+}
+
 pub(crate) unsafe fn set_d2d8_v2(
     dst_device: hipDeviceptr_t,
     dst_pitch: usize,
@@ -638,4 +662,3 @@ pub(crate) unsafe fn alloc_host_v2(
 ) -> hipError_t {
     hipHostMalloc(pp, bytesize, 0)
 }
-
