@@ -2269,10 +2269,10 @@ index 0000000000000000000000000000000000000000..940498be32291730eb5c5133abf90d66
 +`bench/quant_prefill.py` reproduces the table.
 diff --git a/ROADMAP.md b/ROADMAP.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..da0361d8e421ce85635ee6ec79071adf121b833b
+index 0000000000000000000000000000000000000000..aa4ecff420b98181c251f5838a28d3ae827f3d33
 --- /dev/null
 +++ b/ROADMAP.md
-@@ -0,0 +1,852 @@
+@@ -0,0 +1,863 @@
 +# Roadmap — ZLUDA on gfx1010 (Radeon RX 5700 XT)
 +
 +Status: ZLUDA v7-preview.21 builds and runs on gfx1010 with a unified ROCm 10.1
@@ -3125,6 +3125,17 @@ index 0000000000000000000000000000000000000000..da0361d8e421ce85635ee6ec79071adf
 +  conv/softmax/layernorm, a 5-step AdamW loop and 4 MiB allocation churn. Not yet
 +  covered: `cuMemPoolCreate`/`Destroy`, `cuMemPoolSetAccess`, `cuMemAllocFromPoolAsync`.
 +  See `docs/COMPAT_MATRIX.md`.
++
++## 2026-12-21
++
++- **zluda_ops flash attention for sequences multiple of 64.** SDXL 1024x1344
++  self-attention (seq 1344 = 21*64) fell back to math SDPA because the gate required
++  `% 128 == 0` (a backward-kernel restriction). Forward accepts `% 64 == 0` now;
++  `% 128 == 0` is still required when gradients are needed. Verified: UNet output
++  FA vs math max 0.00391 (fp16 noise), isolated UNet forward 6.55 -> 2.55 s,
++  warm ComfyUI run wall 336.95 -> 289.85 s (steady 7.7 s/it); with
++  `--fast fp16_accumulation` 255.04 s wall, 7.06-7.16 s/it. See
++  `docs/COMPAT_MATRIX.md`.
 diff --git a/bench/apply_rematrix_to_engine_comparison.py b/bench/apply_rematrix_to_engine_comparison.py
 new file mode 100644
 index 0000000000000000000000000000000000000000..5e8c9d980cb0d6e7ddc8661f456ea6a32f839712
@@ -35202,10 +35213,10 @@ index 0000000000000000000000000000000000000000..82c3b4d2e1117e04f122c378af7c46ff
 +   артефактах 29.11 + двух лёгких проверках (torch-import/is_pinned, CPU pre-commit).
 diff --git a/docs/COMPAT_MATRIX.md b/docs/COMPAT_MATRIX.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..62c740d62e3dddf471f127e74e494328f50bdd1d
+index 0000000000000000000000000000000000000000..1988278837b0dc86ab3b3bbd6bda688984ecd4ad
 --- /dev/null
 +++ b/docs/COMPAT_MATRIX.md
-@@ -0,0 +1,561 @@
+@@ -0,0 +1,592 @@
 +# Compatibility matrix: llama.cpp, torch.compile, attention paths, ComfyUI
 +
 +Date: 2026-11-26. GPU: RX 5700 XT (gfx1010, 8 GB), ZLUDA fork as of this repo.
@@ -35767,6 +35778,37 @@ index 0000000000000000000000000000000000000000..62c740d62e3dddf471f127e74e494328
 +
 +Not implemented yet: `cuMemPoolCreate`/`cuMemPoolDestroy`, `cuMemPoolSetAccess`/
 +`GetAccess`, `cuMemAllocFromPoolAsync`.
++
++## 2026-12-21: zluda_ops flash attention for sequences that are multiples of 64
++
++SDXL 1024x1344 sampling (latent 128x168, WAI-NSFW-Illustrious-17, 20 steps) spent
++~3.0 s of the 6.5 s UNet forward in math SDPA: the 60 self-attention calls with
++`q = k = (1, 20, 1344, 64)` took ~50 ms each. 1344 = 21 * 64 is not a multiple
++of 128, so both `zluda_ops.auto._sdpa` and `zluda_ops.flash_attention._unsupported`
++rejected the Triton path (`q.shape[2] % 128 == 0`), a restriction imposed by the
++backward kernels (`BLOCK_N1 = 128`). The forward kernel uses `BLOCK_M = BLOCK_N = 64`
++with block pointers, so an exact multiple of 64 needs no boundary mask.
++
++Change: the gate now accepts `q.shape[2] % 64 == 0`; `% 128 == 0` is still required
++when gradients are needed (`torch.is_grad_enabled()` and any of q/k/v `requires_grad`).
++Cross-attention (`k` seq 77) still falls back to math; the FA wrapper still rejects
++non-fp16, head_dim != 64, non-cuda.
++
++Verified: micro test (1, 20, 1344, 64) max abs diff vs math 1.22e-4; SDXL UNet
++batch-1 output FA vs math max 0.00391, mean 0.000158, rel_max 0.00072 (fp16 noise);
++isolated UNet forward 6.55 -> 2.55 s (2.57x), self-attention SDPA 3008 -> 334 ms.
++Full warm ComfyUI generation (WAI-NSFW-Illustrious-17 + realcum LoRA, 1024x1344,
++20 steps, euler_ancestral, cfg 6.0): wall 336.95 -> 289.85 s, steady sampler step
++13.28-13.31 -> 7.70-7.75 s/it. Adding `--fast fp16_accumulation`: 255.04 s wall,
++7.06-7.16 s/it (1.32x wall / 1.87x per-step vs baseline). `ZLUDA_CONV_AUTO=1` and
++`--fast fp16_accumulation` alone gave no net gain.
++
++Not covered: cross-attention (KV length 77), sequences that are not multiples of
++64, backward for seq % 128 != 0. PyTorch Inductor (`TorchCompileModel` node) in
++ComfyUI 0.45 + torch 2.7.1 fails here: option `guard_filter_fn` is rejected, after
++that patch the compiled graph fails in `triton ... load_binary` (`Triton Error
++[CUDA]: error`); `--compile-backend cudagraphs` fails with `cudaMallocAsync does
++not yet support checkPoolLiveAllocations`.
 diff --git a/docs/CROSS_BACKEND_COMPARISON.md b/docs/CROSS_BACKEND_COMPARISON.md
 new file mode 100644
 index 0000000000000000000000000000000000000000..365e46afce180406afc4089e6629536a7530564f
@@ -66903,10 +66945,10 @@ index 0000000000000000000000000000000000000000..12534726362e7c34041dfebe41923db9
 +__all__ = ["install_attention", "uninstall_attention", "stats", "reset_stats"]
 diff --git a/zluda_ops/auto.py b/zluda_ops/auto.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..73b5661bd98cbbda6396eb137b7584fe876f951f
+index 0000000000000000000000000000000000000000..cff2cad5c6149cd2f24ba5fc5b99a44035c39675
 --- /dev/null
 +++ b/zluda_ops/auto.py
-@@ -0,0 +1,229 @@
+@@ -0,0 +1,231 @@
 +import os
 +
 +import torch
@@ -67022,7 +67064,9 @@ index 0000000000000000000000000000000000000000..73b5661bd98cbbda6396eb137b7584fe
 +          scale=None, enable_gqa=False):
 +    if (not _compiling() and attn_mask is None and dropout_p == 0.0
 +            and query.is_cuda and query.dtype == torch.float16
-+            and query.shape[-1] == 64 and query.shape[2] % 128 == 0):
++            and query.shape[-1] == 64 and query.shape[2] % 64 == 0
++            and (query.shape[2] % 128 == 0
++                 or not (torch.is_grad_enabled() and _needs_grad(query, key, value)))):
 +        try:
 +            _DISPATCH_STATS["fa"] += 1
 +            return _fa.scaled_dot_product_attention(
@@ -67921,10 +67965,10 @@ index 0000000000000000000000000000000000000000..00a9979b02a8507dd19b36e56b8d4fa2
 +__all__ = ["install", "maybe_install", "uninstall", "installed"]
 diff --git a/zluda_ops/flash_attention.py b/zluda_ops/flash_attention.py
 new file mode 100644
-index 0000000000000000000000000000000000000000..2057cfabac282ea9a70fd6f56e1369495109d0e6
+index 0000000000000000000000000000000000000000..c4e4808bed5c38bde5dbdf8ca317de1031b951c1
 --- /dev/null
 +++ b/zluda_ops/flash_attention.py
-@@ -0,0 +1,654 @@
+@@ -0,0 +1,662 @@
 +import math
 +
 +import torch
@@ -68379,6 +68423,13 @@ index 0000000000000000000000000000000000000000..2057cfabac282ea9a70fd6f56e136949
 +
 +
 +def _unsupported(q, k, v, attn_mask, dropout_p):
++    # Forward uses BLOCK_M = BLOCK_N = 64 and handles exact multiples of 64
++    # (no boundary mask needed: seq 1344 = 21 * 64 is the SDXL self-attention
++    # shape that used to fall back to the slow math SDPA). The backward
++    # kernels still assume multiples of 128, so keep that restriction when
++    # gradients are needed.
++    grad_needed = torch.is_grad_enabled() and (
++        q.requires_grad or k.requires_grad or v.requires_grad)
 +    return (
 +        not (0.0 <= dropout_p < 1.0)
 +        or q.dtype != torch.float16
@@ -68388,7 +68439,8 @@ index 0000000000000000000000000000000000000000..2057cfabac282ea9a70fd6f56e136949
 +        or q.shape[-1] != 64
 +        or q.shape[2] != k.shape[2]
 +        or q.shape[2] != v.shape[2]
-+        or q.shape[2] % 128 != 0
++        or q.shape[2] % 64 != 0
++        or (grad_needed and q.shape[2] % 128 != 0)
 +    )
 +
 +
