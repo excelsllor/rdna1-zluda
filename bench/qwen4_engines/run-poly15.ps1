@@ -78,6 +78,16 @@ $TABLE = @{
     'k256'       = @{ ctx = 262144; tok = '@110k'; new = 128; extra = (@('--no-draft','--lookup','0','--kv-block-cache','--kv-block-stage-above','1024') + $recipe) }
     'km256'      = @{ ctx = 262144; tok = '@110k'; new = 128; extra = (@('--kv-block-cache','--kv-block-stage-above','1024','--mtp-window','2','--lookup','0') + $recipe) }
 
+    # ---- 250k full-window run, winning block-cache + MTP-2 recipe (added 2026-12-20) -----------
+    'f256'       = @{ ctx = 262144; tok = '@D:\Ai_Progs\Zluda\bench\qwen4_engines\prompt_250k_ids.txt'; new = 128; extra = (@('--kv-block-cache','--kv-block-stage-above','1024','--mtp-window','2','--lookup','0') + $recipe) }
+
+    # ---- P6: freeze-expert identity at 128k (block-cache arms; added 2026-12-20) ---------------
+    'fzk128'     = @{ ctx = 131072; tok = '@110k'; new = 128; extra = (@('--no-draft','--lookup','0','--kv-block-cache','--kv-block-stage-above','1024') + $recipe); env = @{ STRATA_FREEZE_EXPERTS = '1' } }
+    'fzkm128'    = @{ ctx = 131072; tok = '@110k'; new = 128; extra = (@('--kv-block-cache','--kv-block-stage-above','1024','--mtp-window','2','--lookup','0') + $recipe); env = @{ STRATA_FREEZE_EXPERTS = '1' } }
+    'fzkm128r'   = @{ ctx = 131072; tok = '@110k'; new = 128; extra = @('--kv-block-cache','--kv-block-stage-above','1024','--mtp-window','2','--lookup','0','--kv','q8_0','--threads','8','--vram-reserve-mib','496','--vram-pool','--ram-experts-mib','-1','--stage-next','1'); env = @{ STRATA_FREEZE_EXPERTS = '1' } }
+    'fzk128np'   = @{ ctx = 131072; tok = '@110k'; new = 128; extra = @('--no-draft','--lookup','0','--kv-block-cache','--kv-block-stage-above','1024','--kv','q8_0'); env = @{ STRATA_FREEZE_EXPERTS = '1' } }
+    'fzkm128np'  = @{ ctx = 131072; tok = '@110k'; new = 128; extra = @('--kv-block-cache','--kv-block-stage-above','1024','--mtp-window','2','--lookup','0','--kv','q8_0'); env = @{ STRATA_FREEZE_EXPERTS = '1' } }
+
 }
 
 function Resolve-Tok([string]$t) {

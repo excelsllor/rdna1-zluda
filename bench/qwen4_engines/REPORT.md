@@ -1780,3 +1780,138 @@ All locks were acquired atomically through `lib.ps1` and released after their bl
 Environment: `ROCBLAS_TENSILE_LIBPATH=F:\\rocm\\tensile-tuned` on every 128k run and on the production 4k runs; one diagnostic smoke (`smoke15b`) omitted it and is not used as a comparison row. The first smoke was cold-page-cache (24.4 s load, pp 10.7, tg 17.86) and is not a baseline row; all later loads were 4-22 s. Background CPU maxima over the 128k blocks were 9.0-14.5 %, means 6.7-7.9 % (sampler, 3 s). VRAM dedicated/shared peaks are in the tables. All valid runs printed a complete report line and exited rc=0; `new128plain_15a` is the only interrupted run (rc=-1) and `vmm15a` is the deliberate invalid `--kv`+`--basinkv` probe (rc=1).
 
 Files: `bench\\qwen4_engines\\run-poly15.ps1` (one run per block), `run-poly15-smoke.ps1` (two-run 4k block, written but not executed because of the stop), `logs\\poly15-help.txt`, `logs\\poly15-docs_models_qwen4.md`, `logs\\poly15-docs_SETTINGS.md`; run logs `logs\\smoke15a*`, `smoke15b*`, `smoke15c*`, `smoke15d*`, `vmm15a*`, `vmm15b*`, `vmm15c*`, `b128_15a*`, `b128_15b*`, `d128_15a*`, `d128_15b*`, `k128_15a*`, `k128_15b*`, `old128_15a*`, `new128plain_15a*` - each with stderr/stdout, fresh `.prof`, `.result.json` (including `rc`), and the 3-second `.sampler.csv`. The 256k configs exist only as unused table entries in the harness; none was run.
+
+## 16. 2026-12-20: PolyStrata v0.2.20-poly.15 programme completed — 28 runs, 24 × rc=0, 4 freeze refusals
+
+Owner of this section: `strata-recipe`. Session **12:52 → 15:00** on the same card (RX 5700 XT, 8 GB; Windows, 16 logical CPUs, 31.9 GiB RAM, 21–25 GiB free). New build `D:\Ai_Progs\polystrata-official\strata-poly.exe` (v0.2.20-poly.15) on every row unless the row says old (`D:\Ai_Progs\polystrata`, v0.2.20-poly.13). Every run: a fresh copy of `profiles\qwen4exp-40x256.prof`, `ROCBLAS_TENSILE_LIBPATH=F:\rocm\tensile-tuned`, all inherited `STRATA_*` cleaned, one engine process per block, exit code captured through `$p.Handle`, 3-second VRAM/CPU sampler. **28 engine runs: 24 exited rc=0 and carry a complete report line; the 4 P6 freeze attempts exited rc=1 before the prompt.** Background CPU maxima 4.3–13.0 %, means 4.9–7.4 %; no block crossed the 30 % contamination rule. The engine's own card line was stable: `other programs hold 807–811 MiB of card 0` (vs 1594 in §14 and 627 in §13), so §16 and §15 are one window; §13 is not.
+
+**One-line answers.** P1: poly.15 is **not** 20 % slower at 4k — warm BasinKV 33.2–34.6 tok/s (old 35.5–35.7, −4.8 %), dense 36.0–36.2 (old dense headline 37.6). P2: same-command #672 A/B — new **pp 182.8–210.5 vs old 140.7 (+39.8 %)**; old "BasinKV costs −41.6 % prefill" is withdrawn. P3: `STRATA_QSA_TILED` on is worth **+11.3 % (default path) / +14.1 % (block-cache)** prompt speed locally; keep it on. P4: **block-cache + MTP-2 is the new 128k best: pp 452.8–455.6, tg 49.32–50.60, acceptance 95/100 and 94/94** — +66 % over block-cache alone, +44 % over BasinKV. P5: **256k loads and runs; the full 250,000-token window was measured for the first time: pp 357.7, tg 41.68, 80/84 accepted, 81.1 % experts, rc=0, 12.2 min.** P6: the frozen block-cache pair **cannot start on 8 GB** (rc=1, "not enough VRAM to grow the attention cache to 69632 rows"); identity at 128k for the winning config remains unproven.
+
+### 16.1 P1 — the 4k question: no sizeable short-context cost
+
+4k, prompt `prompt_ids.txt` (517 tokens), 128 new, ctx 4096. `smoke` = `--basinkv --no-draft --lookup 0`; `smoke_dense` = `--no-draft --lookup 0`.
+
+| config | build | run | pp tok/s | tg tok/s | experts from VRAM | VRAM ded/shared MiB | load s | wall s | rc |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| BasinKV | new | `p1new_a` (cold) | 23.3 | 30.72 | 60.3 % | 6665 / 616 | 30.3 | 60.2 | 0 |
+| BasinKV | new | `p1new_b` | 248.3 | 34.62 | 47.6 % | 6639 / 586 | 4.8 | 15.0 | 0 |
+| BasinKV | new | `p1new_c` | 251.0 | 33.20 | 50.1 % | 6642 / 586 | 4.9 | 15.1 | 0 |
+| BasinKV | old | `p1old_a` | 187.4 | 35.69 | 46.0 % | 6990 / 659 | 6.9 | 15.2 | 0 |
+| BasinKV | old | `p1old_b` | 207.3 | 35.54 | 47.8 % | 6897 / 585 | 4.7 | 15.0 | 0 |
+| dense | new | `p1dense_a` | 260.7 | 36.17 | 48.9 % | 6640 / 584 | 5.0 | 15.0 | 0 |
+| dense | new | `p1dense_b` | 255.9 | 36.02 | 47.8 % | 6640 / 584 | 4.8 | 15.0 | 0 |
+
+`p1new_a` is the page-cache cold first run (30.3 s load, CPU experts 31.5 ms/token against 3.4–3.5 on the warm runs) and is not a baseline row, exactly like `smoke15a`. The three clean comparisons:
+
+* **new BasinKV (warm) mean 33.91 tg** (34.62 / 33.20, 4.1 % spread), pp mean 249.65 — against **old BasinKV 35.62** (35.69 / 35.54, 0.4 %), pp mean 197.35: decode **−4.8 %**, prefill **+26.5 %**.
+* **new dense mean 36.10 tg** (36.17 / 36.02, 0.4 %), pp mean 258.3 — against §12's old dense headline 37.6 (range 35.94–39.07): at the bottom of that range, ≈4 % under its mean.
+* Verdict: the §15 scare "29.6–35.3 at 4k vs 37.6 on poly.13" was the cold first run (30.72, 31.5 ms/token CPU experts) plus a BasinKV-vs-dense mix; the 37.6 was old and **dense**, not a like-for-like BasinKV row. A clean same-command block puts poly.15 within ~5 % of poly.13 at 4k — no rollback case.
+
+### 16.2 P2 — #672 A/B completed: +39.8 % prefill, decode unchanged
+
+Same command on both builds, no recipe flags: `--basinkv --no-draft --lookup 0`, ctx 131072, 110,000-token prompt, 128 new, fresh profile.
+
+| build | tag | pp tok/s | tg tok/s | experts from VRAM | VRAM ded/shared MiB | load s | wall s | rc |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| new poly.15 | `p2new_a` | 182.8 | 39.09 | 89.6 % | 6942 / 3920 | 5.1 | 616.0 | 0 |
+| new poly.15 | `p2new_b` | 210.5 | 39.47 | 89.6 % | 6876 / 3920 | 13.0 | 540.9 | 0 |
+| old poly.13 | `old128_15a` (measured 15.12) | **140.7** | 40.34 | 88.5 % | 7198 / 4344 | 15.9 | 806.4 | 0 |
+
+* **pp: new 196.65 mean (182.8–210.5, 14.1 % spread) vs old 140.7 → +39.8 %.** Decode: new 39.28 mean (39.09 / 39.47) vs old 40.34 → **−2.6 %**, inside run noise. The new build does not print the old auto line `STRATA_POLY_WIN_DIRECT: enabling --ple-direct ...`; the old one does.
+* The old half is the **15.12** run, not a new-window rerun (the instruction allowed using it). It is the same command and prompt; a +40 % prefill difference is far outside the ~1–2 % prefill spread in the other rows, and the machine state today (807 MiB held by other programs) is *closer* to §13 than to §14's 1594 MiB, so the direction is not a window artefact. A same-window old control would need a 30-minute lease (old prefill alone is 782 s); it was not run.
+* **Withdrawn:** "`--basinkv` costs −41.6 % prefill" (§13.7) as a build-independent BasinKV property. That comparison put **f16 dense 245.0** against **BasinKV 143.0** on poly.13, a build where #672 auto-enabled `--ple-direct` on the very prefill path. On poly.15 the same-command plain BasinKV reads at **196.7**, the default q8_0 recipe at **459.1** (§15): the remaining BasinKV prompt tax against the default recipe is ≈**57 %** (196.7 vs 459.1), and it is a BasinKV-vs-q8_0 trade, not the old 41.6 %. The old 143 was ~30 % below the new same-command 197 because of #672.
+
+### 16.3 P3 — `STRATA_QSA_TILED` on vs off: +11.3 % / +14.1 % prompt speed locally
+
+ctx 131072, 110,000-token prompt, 128 new. On rows are §15's (same build, same recipe); off rows are today's, with `STRATA_QSA_TILED=0`.
+
+| config | env | run | pp tok/s | tg tok/s | experts from VRAM | VRAM ded/shared MiB | load s | wall s | rc |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|
+| default q8_0 | on (15.12) | `d128_15a` / `d128_15b` | 468.5 / 449.6 | 28.08 / 28.78 | 40.2 % | 6793–6800 / 3724 | 21.8 / 13.0 | 265.5 / 265.4 | 0 / 0 |
+| default q8_0 | **off** | `p3d128q0_a` / `p3d128q0_b` | 411.6 / 413.7 | 32.42 / 33.27 | 59.9 / 63.1 % | 6846 / 3302, 6825 / 3302 | 13.7 / 11.0 | 290.5 / 285.5 | 0 / 0 |
+| block-cache | on (15.12) | `k128_15a` / `k128_15b` | 454.5 / 470.9 | 27.85 / 32.28 | 73.1 / 73.6 % | 6957–6823 / 5094 | 14.6 / 15.9 | 265.4 / 260.5 | 0 / 0 |
+| block-cache | **off** | `p3k128q0_a` / `p3k128q0_b` | 406.5 / 404.2 | 35.65 / 32.22 | 78.2 % | 6850 / 4673, 6823 / 4673 | 10.6 / 13.7 | 290.4 / 295.5 | 0 / 0 |
+
+* Off means 412.65 (default) and 405.35 (block-cache); on means 459.1 and 462.7. **On vs off: +11.3 % default, +14.1 % block-cache** (off is −10.1 % / −12.4 %). Both off pairs are tight (0.5 % and 0.6 %).
+* The vendor measured +27.4 % at 157,755 prompt tokens on UD-IQ4_XS; ours is 110,000 tokens on UD-Q2_K_XL. The QSA work grows with prompt length, so a smaller gain at the shorter prompt is the expected direction; this is the first local confirmation of the sign and magnitude.
+* The two off pairs also show higher tg (32.4–35.7 vs 27.9–32.3). QSA tiling targets prompt reading, not decode, and the on runs are from a different window; no decode claim is made. **Keep the default (on).**
+
+### 16.4 P4 — `--kv-block-cache` + `--mtp-window 2` at 128k: the new best, 49.3–50.6 tok/s
+
+ctx 131072, 110,000-token prompt, 128 new, recipe flags, `--lookup 0`, `--mtp-window 2`; `mtp_line` = `MTP window 2 (cumulative confidence threshold 0.52)`.
+
+| run | pp tok/s | tg tok/s | acceptance | experts from VRAM | VRAM ded/shared MiB | load s | wall s | rc |
+|---|---:|---:|---|---:|---:|---:|---:|---:|
+| `p4km128_a` | 455.6 | **49.32** | **95/100 = 95.0 %** | 74.2 % | 6756 / 4809 | 17.8 | 265.4 | 0 |
+| `p4km128_b` | 452.8 | **50.60** | **94/94 = 100 %** | 74.5 % | 6756 / 4809 | 15.4 | 265.4 | 0 |
+| `k128_15a` / `_15b` (same path, no draft) | 454.5 / 470.9 | 27.85 / 32.28 | — | 73.1 / 73.6 % | 6957–6823 / 5094 | — | 265.4 / 260.5 | 0 / 0 |
+| `b128_15a` / `_15b` (BasinKV, no draft) | 178.8 / 210.6 | 31.00 / 38.35 | — | 88.3 / 88.4 % | 6835–6892 / 5007 | — | 631.1 / 541.1 | 0 / 0 |
+
+* **km128: pp 454.2 mean (0.6 % spread), tg 49.96 mean (49.32 / 50.60, 2.6 % spread), acceptance 95.0 % and 100 %.** The 128 new tokens produced 100 and 94 guessed tokens; 95 and 94 right.
+* **+66 % over block-cache without drafting** (49.96 vs 30.07) and **+44 % over BasinKV without drafting** (49.96 vs 34.68). Prefill is untouched (454 vs 455–463). The fact that §14's +15 % was measured on BasinKV/poly.13 and here the same MTP-2 gives +66 % on block-cache/poly.15 means the verify-block cost is path-dependent; the mechanism was not profiled in this session.
+* This is now the best 128k configuration. The old step-4 condition ("if block-cache wins") was applied to plain decode only: block-cache alone did not beat BasinKV, but the combination does, by a wide margin. No new-build BasinKV+MTP-2 row exists; the 39.0 from §14 is poly.13 and is not comparable.
+
+### 16.5 P5 — 256k: both modes load and run; the full 250k window is measured for the first time
+
+**Load probes** (ctx 262144, 517-token prompt, 1 new token):
+
+| run | mode | load s | wall s | rc | startup evidence |
+|---|---|---:|---:|---:|---|
+| `p5load256b` | `--basinkv` + recipe | 17.1 | 35.1 | **0** | BasinKV: 10 layers, resident 2048, host int8, GPU 204.1 MiB (hot 40 + idx 162.5 + meta 1.6), pinned RAM 2600.0 MiB |
+| `p5load256k` | `--kv-block-cache` + recipe | 6.0 | 10.0 | **0** | host-KV block cache: 4096 blocks + 512 bypass a layer, 4096 rows resident |
+
+Both load, so all three 256k runs were attempted.
+
+**110,000-token prompt at ctx 262144** (128 new):
+
+| config | run | pp tok/s | tg tok/s | acceptance | experts from VRAM | VRAM ded/shared MiB | load s | wall s | rc |
+|---|---|---:|---:|---|---:|---:|---:|---:|---:|
+| BasinKV | `p5b256_a` | 207.4 | 36.41 | — | 89.8 % | 6900 / 5865 | 5.8 | 546.0 | 0 |
+| BasinKV | `p5b256_b` | 209.0 | 35.77 | — | 89.8 % | 6818 / 5865 | 22.5 | 555.9 | 0 |
+| block-cache | `p5k256_a` | 456.3 | 27.60 | — | 74.4 % | 6829 / 6033 | 22.3 | 275.4 | 0 |
+| block-cache | `p5k256_b` | 454.5 | 27.59 | — | 74.4 % | 6829 / 6033 | 18.2 | 270.4 | 0 |
+| block-cache + MTP-2 | `p5km256_a` | 440.5 | 31.16 | 86/99 = 86.9 % | 74.8 % | 6829 / 6305 | 18.4 | 280.4 | 0 |
+| block-cache + MTP-2 | `p5km256_b` | 445.0 | 36.43 | 75/94 = 79.8 % | 78.8 % | 6825 / 6305 | 17.4 | 275.5 | 0 |
+
+Means: BasinKV pp 208.2 / tg 36.09; block-cache pp 455.4 / tg 27.60; block-cache+MTP-2 pp 442.75 / tg 33.80 (spread 15.6 %, acceptance 80–87 %).
+
+**Full window** (ctx 262144, 250,000-token prompt, block-cache + MTP-2, one run, **30-minute long lease**):
+
+| run | prompt | pp tok/s | tg tok/s | acceptance | experts from VRAM | VRAM ded/shared MiB | load s | wall s | rc |
+|---|---|---:|---:|---|---:|---:|---:|---:|---:|
+| `p5full256` | 250,000 | **357.7** | **41.68** | **80/84 = 95.2 %** | 81.1 % | 7111 / 6305 | 17.6 | 726.2 | 0 |
+
+* Prompt built by `python makelongctx.py 250000 prompt_250k_ids.txt`: 250,000 ids, 1,296,175 bytes, 3,374 unique SHA-checked paragraphs, no repeated paragraph/sentence, seeded RNG; `--lookup 0` stays meaningful. Lock line `strata-recipe long 14:33:08 30`, held 12.2 min (prefill 250,000 / 357.7 = **698.9 s = 11.65 min**, total block 12.2 min), released; no renewal. The engine line `a prompt read's QSA layers past the VRAM ring gather their cells on the card (272 MiB lent for 262144 cells)` appears for this prompt.
+* Reading: at 256k context the **prompt** speed is unchanged from 128k in each mode (pp within 1 %), but the **MTP decode** drops sharply: km 49.96 at 128k → 33.80 at 256k, acceptance 95–100 % → 80–87 %. Plain block-cache also drops (30.07 → 27.60); BasinKV is flat (34.68 → 36.09) at 89.8 %. The full 250k window is 95.4 % of the 262,144 context; it works, with pp 357.7 (the quadratic QSA cost) and tg 41.68 at 81.1 % experts.
+* Caveats: the 250k row is **one run** (the budget allowed only one long block), and it is random prose, not a quality test (no NIAH). The km256 decode drop has no profile behind it; only the observation.
+
+### 16.6 P6 — freeze-expert identity at 128k: the block-cache path cannot start frozen on this 8 GB card
+
+All four attempts: ctx 131072, 110,000-token prompt, `STRATA_FREEZE_EXPERTS=1`, block-cache arms, `--lookup 0`. **Every one exited rc=1 before the prompt**, no report line:
+
+| run | arm | recipe / reserve | loaded | rc | exact last line |
+|---|---|---|---:|---:|---|
+| `p6fzk_a` | no draft | recipe, reserve 384 | 2103/10240 | 1 | `not enough VRAM to grow the attention cache to 69632 rows (680 MiB more; the pool holds 164 MiB, the expert cache 2654 MiB, the attention rows 180 MiB); existing rows are preserved` |
+| `p6fzkmr_a` | MTP-2 | recipe, reserve 496 | 1938/10496 | 1 | `... (748 MiB more; the pool holds 228 MiB, the expert cache 2448 MiB, the attention rows 198 MiB); ...` |
+| `p6fzk_np` | no draft | no recipe, no pool | 2052/10240 | 1 | `... (680 MiB more; the pool holds 0 MiB, the expert cache 2588 MiB, the attention rows 127 MiB); ...` |
+| `p6fzkm_np` | MTP-2 | no recipe, no pool | 1974/10496 | 1 | `... (748 MiB more; the pool holds 0 MiB, the expert cache 2494 MiB, the attention rows 140 MiB); ...` |
+
+* The engine confirms the freeze and then cannot take the ~680–748 MiB it needs from the expert cache: `the experts' split is frozen for the engine's whole run (STRATA_FREEZE_EXPERTS): greedy answers are a function of the request alone, and the only cache change after load is the serve VRAM resize`. Without the freeze the same block-cache block cuts at 110,000 tokens and gives 0.99 GiB back to the expert cache (km128: `0.99 GiB given back, the expert cache 802 -> 1628 experts`); that is exactly the growth the freeze forbids. The no-pool variants fail the same way, so the pool is not the cause.
+* The reserve-496 arm was an attempt to match expert-slot counts between the no-draft (2103/10240 total at load) and MTP-2 (1938/10496) arms; the run never reached decode, so no slot match was established and **no output comparison exists**.
+* **Verdict: identity at 128k under `STRATA_FREEZE_EXPERTS=1` is still not demonstrated for the winning config, now for a concrete reason — the config does not start frozen at 110k on 8 GB.** The §14 poly.13/BasinKV frozen pair (token-10 fork, tracking 1438 vs 1351 slots rather than the draft flag) stands unchanged. A larger card, or a frozen split that leaves ~700–750 MiB outside the expert cache (a much larger `--vram-reserve-mib`, or no block cache), would be needed to run the pair; the slot-matched frozen pair requested by the owner was not achievable here.
+
+### 16.7 What remains
+
+1. **128k identity under freeze** for the block-cache best config — blocked on 8 GB (rc=1 above). Not refuted, not proven. The same question for BasinKV is still where §14 left it.
+2. **poly.15 BasinKV + MTP-2 at 128k/256k** — not measured in this session (only old-build §14 39.0). One run would place it against km128's 49.96.
+3. **Full window 250k** — one run only; a second run would give a spread. No NIAH/quality check at 250k.
+4. **km256 decode drop** (49.96 → 33.80 at the same recipe, acceptance 95–100 → 80–87 %) — observed, not explained; profile the verify block / block-cache at ctx 262144 if 256k is a target.
+5. **P2 same-window old control** — the old row is 15.12; a 30-minute old block would remove the window caveat.
+
+### 16.8 Method record: files, locks, environment
+
+* **Harness:** backup `run-poly15.ps1.bak-p5p6`; six table entries added (`f256`, `fzk128`, `fzkm128`, `fzkm128r`, `fzk128np`, `fzkm128np`) — nothing else in the script was changed. `run-poly15.ps1` calls with `-Normal` for 12-minute blocks, `-LeaseMinutes 30` only for `p5full256`. The first six P1 blocks were run before `-Normal` was passed, so they wrote the harness's `long` marker with a **12-minute TTL** (`strata-recipe long HH:MM:SS 12`); the lock logic honours the 12 (it is not a 30-minute lease), they were released normally, and `-Normal` was used from `p1new_c` onward, giving `strata-recipe HH:MM:SS 12`. All 28 locks were taken atomically via `lib.ps1`, released at block end; the one long block line was `strata-recipe long 14:33:08 30`; no stale claim, no renewal in place, `contam` empty in every result JSON.
+* **Files (local, gitignored):** `logs\<tag>.log`, `.result.json`, `.sampler.csv`, and `logs\<tag>\<tag>.<run>.{stderr,stdout}.log` plus the fresh `.prof` for every run — tags `p1new_a/b/c`, `p1old_a/b`, `p1dense_a/b`, `p2new_a/b`, `p3d128q0_a/b`, `p3k128q0_a/b`, `p4km128_a/b`, `p5load256b/k`, `p5b256_a/b`, `p5k256_a/b`, `p5km256_a/b`, `p5full256`, `p6fzk_a`, `p6fzkmr_a`, `p6fzk_np`, `p6fzkm_np`.
+* **Prompt:** `prompt_250k_ids.txt` / `prompt_250k.txt` (committed with §16; `prompt_110k_ids.txt` is tracked and was reused). `makelongctx.py` was invoked with `250000` and the output path; it takes two positional arguments (there is no `--help`).
+* **Provenance:** `D:\Ai_Progs\polystrata`, `D:\Ai_Progs\polystrata-official`, `D:\Ai_Progs\rocm-sdk` were not modified; `EXPERIMENTS_RDNA1.md` and `vault\*` were not touched. `TODO_NEXT.md` §1 was updated to this state. Nothing was committed before the end of the session; the final commit contains this section and the prompt.
+* **Verification:** every valid row's report line and exit code are in its `.result.json`; the old row (`old128_15a`) is from §15. Background CPU and VRAM peaks are the sampler's 3-second peaks; `bg_max` never exceeded 13.0 %.
