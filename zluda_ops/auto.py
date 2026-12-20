@@ -113,7 +113,9 @@ def _sdpa(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False,
           scale=None, enable_gqa=False):
     if (not _compiling() and attn_mask is None and dropout_p == 0.0
             and query.is_cuda and query.dtype == torch.float16
-            and query.shape[-1] == 64 and query.shape[2] % 128 == 0):
+            and query.shape[-1] == 64 and query.shape[2] % 64 == 0
+            and (query.shape[2] % 128 == 0
+                 or not (torch.is_grad_enabled() and _needs_grad(query, key, value)))):
         try:
             _DISPATCH_STATS["fa"] += 1
             return _fa.scaled_dot_product_attention(

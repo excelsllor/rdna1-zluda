@@ -559,3 +559,34 @@ run once per model compile batch when the GPU is otherwise idle).
 
 Not implemented yet: `cuMemPoolCreate`/`cuMemPoolDestroy`, `cuMemPoolSetAccess`/
 `GetAccess`, `cuMemAllocFromPoolAsync`.
+
+## 2026-12-21: zluda_ops flash attention for sequences that are multiples of 64
+
+SDXL 1024x1344 sampling (latent 128x168, WAI-NSFW-Illustrious-17, 20 steps) spent
+~3.0 s of the 6.5 s UNet forward in math SDPA: the 60 self-attention calls with
+`q = k = (1, 20, 1344, 64)` took ~50 ms each. 1344 = 21 * 64 is not a multiple
+of 128, so both `zluda_ops.auto._sdpa` and `zluda_ops.flash_attention._unsupported`
+rejected the Triton path (`q.shape[2] % 128 == 0`), a restriction imposed by the
+backward kernels (`BLOCK_N1 = 128`). The forward kernel uses `BLOCK_M = BLOCK_N = 64`
+with block pointers, so an exact multiple of 64 needs no boundary mask.
+
+Change: the gate now accepts `q.shape[2] % 64 == 0`; `% 128 == 0` is still required
+when gradients are needed (`torch.is_grad_enabled()` and any of q/k/v `requires_grad`).
+Cross-attention (`k` seq 77) still falls back to math; the FA wrapper still rejects
+non-fp16, head_dim != 64, non-cuda.
+
+Verified: micro test (1, 20, 1344, 64) max abs diff vs math 1.22e-4; SDXL UNet
+batch-1 output FA vs math max 0.00391, mean 0.000158, rel_max 0.00072 (fp16 noise);
+isolated UNet forward 6.55 -> 2.55 s (2.57x), self-attention SDPA 3008 -> 334 ms.
+Full warm ComfyUI generation (WAI-NSFW-Illustrious-17 + realcum LoRA, 1024x1344,
+20 steps, euler_ancestral, cfg 6.0): wall 336.95 -> 289.85 s, steady sampler step
+13.28-13.31 -> 7.70-7.75 s/it. Adding `--fast fp16_accumulation`: 255.04 s wall,
+7.06-7.16 s/it (1.32x wall / 1.87x per-step vs baseline). `ZLUDA_CONV_AUTO=1` and
+`--fast fp16_accumulation` alone gave no net gain.
+
+Not covered: cross-attention (KV length 77), sequences that are not multiples of
+64, backward for seq % 128 != 0. PyTorch Inductor (`TorchCompileModel` node) in
+ComfyUI 0.45 + torch 2.7.1 fails here: option `guard_filter_fn` is rejected, after
+that patch the compiled graph fails in `triton ... load_binary` (`Triton Error
+[CUDA]: error`); `--compile-backend cudagraphs` fails with `cudaMallocAsync does
+not yet support checkPoolLiveAllocations`.

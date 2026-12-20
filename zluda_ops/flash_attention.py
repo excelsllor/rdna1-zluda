@@ -452,6 +452,13 @@ class TritonFlashAttention(torch.autograd.Function):
 
 
 def _unsupported(q, k, v, attn_mask, dropout_p):
+    # Forward uses BLOCK_M = BLOCK_N = 64 and handles exact multiples of 64
+    # (no boundary mask needed: seq 1344 = 21 * 64 is the SDXL self-attention
+    # shape that used to fall back to the slow math SDPA). The backward
+    # kernels still assume multiples of 128, so keep that restriction when
+    # gradients are needed.
+    grad_needed = torch.is_grad_enabled() and (
+        q.requires_grad or k.requires_grad or v.requires_grad)
     return (
         not (0.0 <= dropout_p < 1.0)
         or q.dtype != torch.float16
@@ -461,7 +468,8 @@ def _unsupported(q, k, v, attn_mask, dropout_p):
         or q.shape[-1] != 64
         or q.shape[2] != k.shape[2]
         or q.shape[2] != v.shape[2]
-        or q.shape[2] % 128 != 0
+        or q.shape[2] % 64 != 0
+        or (grad_needed and q.shape[2] % 128 != 0)
     )
 
 
